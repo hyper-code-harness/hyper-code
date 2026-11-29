@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import run from "./run";
 import acceptMessage from "./acceptMessage";
+import submitMessage from "./submitMessage";
 
 function harness() {
     const rows: any[] = [{ idx: 0, role: "user", content: "first" }];
@@ -23,6 +24,9 @@ function harness() {
         llm: { stream: async ({ signal }: any) => { streamCalls++; if (streamCalls === 1) return await new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true })); return { text: "steered answer", usage: {}, finishReason: "stop", toolCalls: [] }; } },
         markdown: { render: async ({ source }: any) => source }, tools: { runs: () => [], call: async () => ({ output: "" }) }, events: { refreshAgentMeta: () => {} },
     } };
+    // acceptMessage parses the request and hands the turn to the real submitMessage.
+    ctx.fns.agent.submitMessage = (opts: any) => submitMessage(ctx, null, opts);
+    ctx.fns.agent.unarchiveOnMessage = async () => ({ unarchived: false });   // this agent is not archived
     return { ctx, agent, rows, get streamCalls() { return streamCalls; } };
 }
 

@@ -7,6 +7,7 @@
  * @param opts.footer Trusted footer HTML.
  * @param opts.flush The body has no padding: records (w.record) and lists run edge to edge.
  * @param opts.tone Border meaning (danger for a danger zone).
+ * @param opts.widgetId Stable instance ID for canvas inspection, unique within the page.
  */
 export default function (ctx: Context, _session: Session | null, opts: {
     /** Title text. */
@@ -23,8 +24,11 @@ export default function (ctx: Context, _session: Session | null, opts: {
     flush?: boolean;
     /** Border meaning (danger for a danger zone). */
     tone?: types.w.Tone;
+    /** Stable instance ID for canvas inspection, unique within the page. */
+    widgetId?: string;
 }): string {
     const esc = (v: unknown) => ctx.fns.w.escape({ text: String(v ?? "") });
     const head = opts.title ? `<div class="w-card-head">${opts.icon ? ctx.fns.w.icon({ name: opts.icon, size: 12 }) : ""}<span>${esc(opts.title)}</span>${opts.actions ? `<span class="w-card-actions">${opts.actions}</span>` : ""}</div>` : "";
-    return `<section class="w-card"${opts.tone ? ` data-tone="${opts.tone}"` : ""}>${head}<div class="w-card-body"${opts.flush ? " data-flush" : ""}>${opts.body}</div>${opts.footer ? `<div class="w-card-foot">${opts.footer}</div>` : ""}</section>`;
+    const identity = opts.widgetId ? ` ${ctx.fns.w.marks({ "widget-id": opts.widgetId })}` : "";
+    return `<section class="w-card"${identity}${opts.tone ? ` data-tone="${opts.tone}"` : ""}>${head}<div class="w-card-body"${opts.flush ? " data-flush" : ""}>${opts.body}</div>${opts.footer ? `<div class="w-card-foot">${opts.footer}</div>` : ""}</section>`;
 }

@@ -7,6 +7,10 @@
  *
  * Attachments: with `files` the form posts multipart, holds a hidden file input and an empty tray
  * ([data-attachments]) a page script fills; the attach button carries [data-attach-button].
+ *
+ * With `popup` it is a small form of the shell popup instead (hx-popup, the text goes to that function as
+ * `text`): a rounded field with the send button inside and nothing else — no attach, tools or meters. Enter
+ * sends, Shift+Enter makes a new line (rpc.js).
  * @param opts.post Where the form posts.
  * @param opts.placeholder Hint in the empty field. @default "Ask the agent…"
  * @param opts.tools Trusted HTML of the tool chips on the left (model, effort).
@@ -24,8 +28,14 @@
  * @param opts.attrs Behaviour hooks on the form (w.hooks): data-*, aria-*.
  */
 export default function (ctx: Context, _session: Session | null, opts: {
-    /** Where the form posts. */
-    post: string;
+    /** Where the form posts. Required unless `popup` is given. */
+    post?: string;
+    /** Send through the shell popup instead: the function the text goes to and its params. The field becomes a small rounded box. */
+    popup?: { method: string; params?: Record<string, unknown> };
+    /** Longest text the field takes. @minimum 1 */
+    maxlength?: number;
+    /** Trusted HTML under the field (a line for an error). */
+    below?: string;
     /** Hint in the empty field. @default "Ask the agent…" */
     placeholder?: string;
     /** Trusted HTML of the tool chips on the left (model, effort). */
@@ -62,6 +72,16 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const attach = ctx.fns.w.iconButton({ icon: "plus", label: "Attach files", action: { action: "attach" }, attrs: files ? { "data-attach-button": true } : undefined });
     const hidden = Object.entries(opts.hidden ?? {}).map(([n, v]) => `<input type="hidden" name="${esc(n)}" value="${esc(v)}">`).join("");
     const picker = files ? `<input type="file" name="files" multiple hidden${a("id", opts.id ? "files" : undefined)}${typeof opts.files === "string" ? a("accept", opts.files) : ""}>` : "";
+    if (opts.popup) {
+        return `<form class="w-composer" data-inline${a("id", opts.id)}${ctx.fns.w.hooks({ attrs: opts.attrs })} hx-popup="${esc(opts.popup.method)}" hx-popup-params="${esc(JSON.stringify(opts.popup.params ?? {}))}" data-popup-enter>`
+            + hidden
+            + `<div class="w-composer-box">`
+            + (opts.above ? `<div class="w-composer-above">${opts.above}</div>` : "")
+            + `<textarea name="text" rows="2" required aria-label="Message"${a("maxlength", opts.maxlength)}${a("id", opts.inputId)} placeholder="${esc(opts.placeholder ?? "Ask the agent…")}"${a("title", opts.hint)}></textarea>`
+            + `<div class="w-composer-bar"><span class="w-composer-tools"></span><span class="w-composer-send">${send}</span></div>`
+            + `</div>${opts.below ?? ""}</form>`;
+    }
+    if (!opts.post) throw new Error("w.composer: pass post or popup");
     return `<form class="w-composer"${opts.compact ? " data-compact" : ""}${a("id", opts.id)}${ctx.fns.w.hooks({ attrs: opts.attrs })} hx-post="${esc(opts.post)}" hx-trigger="submit" hx-swap="none"${files ? ' hx-encoding="multipart/form-data"' : ""}>`
         + hidden
         + (files ? `<div class="w-composer-files" data-attachments></div>` : "")

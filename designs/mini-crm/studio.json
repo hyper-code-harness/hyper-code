@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "title": "Mini CRM",
+  "lang": "ru",
+  "boards": [
+    "overview",
+    "deals",
+    "deal",
+    "contacts",
+    "tasks",
+    "mobile",
+    "popup"
+  ]
+}

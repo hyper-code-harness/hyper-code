@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "title": "Wireframer",
+  "lang": "ru",
+  "boards": [
+    "workspace",
+    "ask",
+    "chat",
+    "folder",
+    "refresh",
+    "errors",
+    "toolbar"
+  ]
+}

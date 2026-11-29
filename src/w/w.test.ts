@@ -276,12 +276,32 @@ test("composer: slots, attachments, ids for the page script; sendButton; disclos
     expect(html).toContain('<span class="w-composer-meters"><i>M</i></span>');
     expect(html).toContain('<input type="hidden" name="requestId" value="">');
     expect(w.composer({ post: "/x" })).not.toContain("multipart");
+    // As a form of the shell popup: a small rounded field with send inside it, no attach, tools or meters.
+    const inline = w.composer({ popup: { method: "demo.send", params: { id: 'a"b' } }, maxlength: 50, above: "<i>A</i>", below: "<i>B</i>", attrs: { "data-popup-stay": true } });
+    expect(inline).toContain('<form class="w-composer" data-inline data-popup-stay hx-popup="demo.send" hx-popup-params="{&quot;id&quot;:&quot;a\\&quot;b&quot;}" data-popup-enter>');
+    expect(inline).toContain('<textarea name="text" rows="2" required aria-label="Message" maxlength="50"');
+    expect(inline).toContain('<button type="submit" class="w-send"');
+    expect(inline).toContain('<div class="w-composer-above"><i>A</i></div>');
+    expect(inline.endsWith("</div><i>B</i></form>")).toBe(true);
+    expect(inline).not.toContain("hx-post");
+    expect(inline).not.toContain("data-attach-button");
+    expect(() => w.composer({})).toThrow("pass post or popup");
     expect(w.sendButton({})).toContain('type="submit" class="w-send"');
     expect(w.sendButton({ running: true, stop: { post: "/stop" } })).toMatch(/w-send-wrap" data-running>.*hx-post="\/stop"/);
     expect(w.disclosure({ label: "Opus", popup: { method: "agent.modelPicker", params: { agentId: "a1" } } })).toContain('hx-popup="agent.modelPicker"');
     expect(() => w.disclosure({ label: "x" })).toThrow();
     const ring = w.ring({ value: 46, action: { popup: { method: "chat.compactPopup" } }, title: "Context 46%" });
     expect(ring).toMatch(/^<button class="w-ring-button" title="Context 46%" aria-label="Context 46%" type="button" hx-popup="chat.compactPopup"/);
+});
+
+
+test("message: a caption is one quiet escaped line under the text, with the source as its tooltip", async () => {
+    const ctx: any = await mkTestCtx();
+    const plain = ctx.fns.w.message({ role: "user", html: "hi" });
+    expect(plain).not.toContain("w-msg-caption");
+    const html = ctx.fns.w.message({ role: "user", html: "hi", caption: "Design › <Row>", captionTitle: 'a.ts · "x"' });
+    expect(html).toContain('<div class="w-msg-text" data-copy-text>hi</div><div class="w-msg-caption" data-no-copy title="a.ts · &quot;x&quot;">Design › &lt;Row&gt;</div></div>');
+    expect(ctx.fns.w.message({ role: "user", html: "hi", caption: "x" })).toContain('<div class="w-msg-caption" data-no-copy>x</div>');
 });
 
 test("eventNote: tone, badge, body and a safe link; message: peer author links and meta", async () => {

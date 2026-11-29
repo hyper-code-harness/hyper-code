@@ -292,6 +292,11 @@ body[data-presentation="sidebar"] #chat-panel > header { padding-left: .55rem !i
   #app-popup[data-popup-kind="file-preview"] { width: min(90rem, calc(100vw - 2rem)) !important; height: 97vh !important; max-height: 97vh !important; }
   #app-popup[data-popup-kind="file-preview"] > div { height: 100%; max-height: 100% !important; }
   #app-popup[data-popup-kind="file-preview"] .app-popup-body { overflow: hidden !important; padding: 0 !important; }
+  /* A popup opened beside a point (hyperPopup.open(title, "anchored", { x, y })): small, not modal, placed by popup.js. */
+  #app-popup[data-popup-kind="anchored"] { position: fixed; inset: auto; margin: 0; z-index: 70; width: min(22rem, calc(100vw - 1rem)) !important; max-height: min(70vh, calc(100vh - 1rem)); border-radius: 0.75rem; }
+  /* It has no title bar: what it is about is said by its content, Esc or a press elsewhere closes it. */
+  #app-popup[data-popup-kind="anchored"] > div > div:first-child { display: none; }
+  #app-popup[data-popup-kind="anchored"] .app-popup-body { padding: 0.375rem !important; background: var(--w-surface-raised, transparent); }
 
 </style>
 ${((ctx.state as any).procs?.styles ?? []).map((st: any) => `<link rel="stylesheet" href="${esc(st.href)}">`).join("\n")}
@@ -303,10 +308,10 @@ ${opts.headExtra ?? ""}
 <script>window.hyperKeymap=${JSON.stringify(await ctx.fns.keys.resolve({}).then(({ keymap, bindings }) => ({ keymap, bindings: bindings.map(({ from: _from, ...b }) => b) })).catch(() => ({ keymap: "default", bindings: [] }))).replace(/</g, "\\u003c")}</script>
 <script src="/keys/keys.js?v=9" defer></script>
 <script src="/ui/hotkeys.js?v=12" defer></script>
-<script src="/ui/rpc.js?v=7" defer></script>
+<script src="/ui/rpc.js?v=10" defer></script>
 <script src="/w/files.js" defer></script>
 <script src="/agent/chat.js" defer></script>
-<script src="/ui/popup.js" defer></script>
+<script src="/ui/popup.js?v=4" defer></script>
 <script src="/w/todo.js" defer></script>
 <script src="/chat/header.js" defer></script>
 <script src="/ui/meta.js" defer></script>
@@ -320,7 +325,7 @@ ${opts.headExtra ?? ""}
   ${hideNavigation ? "" : ctx.fns.w.pressable({ html: '<i class="ph ph-squares-four text-xl" aria-hidden="true"></i>', label: "Open agents and pages", title: "Agents and pages", marks: { action: "open-global-menu-mobile" }, attrs: { id: "mobile-nav-button", onclick: "window.__navOpen?.()" }, class: "hidden" })}
   ${hideNavigation ? "" : await ctx.fns.dock.render({})}
   ${hideNavigation ? "" : ctx.fns.ui.live({ id: "dock-panel", url: "/dock/panel", topic: "agents", every: 120, tag: "aside", swap: "innerHTML", trigger: "load[document.documentElement.dataset.dockMode==='menu'], dock-panel-load, htmx:after:swap[document.documentElement.dataset.dockMode==='menu'&&detail.ctx.target&&detail.ctx.target.id==='main'] from:document", attrs: 'aria-label="Projects and chats" class="dock-panel"' })}
-    <script src="/canvas/canvas.js?v=9" defer></script>
+    <script src="/canvas/canvas.js?v=11" defer></script>
   <!-- This container owns no navigation attributes: live descendants must
        always target themselves, while navigation is handled by the global menu. -->
   <section id="page-view" class="flex min-w-0 flex-1 flex-col bg-base-100">

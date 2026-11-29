@@ -121,7 +121,8 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         // Messenger-style author (only when several people share the chat): name inside the bubble, face beside it.
         const author = (ctx as any).fns.auth?.author ? await (ctx as any).fns.auth.author({ userId: ev.actor ?? null }).catch(() => null) : null;
         const avatar = author ? '<span data-author="' + esc(author.id) + '">' + await ctx.fns.w.avatar({ name: author.name, src: author.picture || undefined, size: 24 }) + '</span>' : undefined;
-        return ctx.fns.w.message({ role: 'user', id, author: author?.name, avatar, html: ev.text ? await mentionChips(ctx, esc(ev.text), 'dark') : '', ts, trail, attachments, actions });
+        // What the message is about (agent.submitMessage caption), e.g. the design element a canvas form was opened on.
+        return ctx.fns.w.message({ role: 'user', id, author: author?.name, avatar, html: ev.text ? await mentionChips(ctx, esc(ev.text), 'dark') : '', ts, trail, attachments, actions, caption: ev.caption || undefined, captionTitle: ev.captionTitle || undefined });
     }
 
     if (ev.type === "assistant") {

@@ -14,6 +14,7 @@
  * @param opts.meta Quiet monospace text right after the label (a short id such as "(da)").
  * @param opts.end Trusted HTML beside the row that shows on hover or focus (a w.iconButton such as a pin); it sits
  *   outside the row's link, so a button is never nested in a link.
+ * @param opts.widgetId Stable instance ID for canvas inspection, unique within the page.
  * @param opts.attrs Behaviour hooks (w.hooks) on the row itself: data-*, aria-*, id.
  */
 export default function (ctx: Context, _session: Session | null, opts: {
@@ -43,6 +44,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
     end?: string;
     /** Behaviour hooks (w.hooks) on the row itself: data-*, aria-*, id. */
     attrs?: Record<string, string | number | boolean | null | undefined>;
+    /** Stable instance ID for canvas inspection, unique within the page. */
+    widgetId?: string;
 }): string {
     const esc = (v: unknown) => ctx.fns.w.escape({ text: String(v ?? "") });
     const { tag, attrs } = ctx.fns.w.actionAttrs({ action: opts.action });
@@ -50,6 +53,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const label = `<span class="w-row-label">${esc(opts.label)}${opts.meta ? ` <span class="w-row-meta">${esc(opts.meta)}</span>` : ""}</span>`;
     const text = `<span class="w-row-text">${label}${opts.detail ? `<span class="w-row-detail">${esc(opts.detail)}</span>` : ""}</span>`;
     const tail = `${opts.hint ? `<span class="w-row-hint">${esc(opts.hint)}</span>` : ""}${opts.dot ? `<span class="w-dot" data-state="${opts.dot}"></span>` : ""}`;
-    const row = `<${tag} class="w-row"${tag === "div" ? " data-static" : ""}${opts.current ? ' aria-current="page"' : ""}${opts.selected ? ' aria-selected="true"' : ""}${opts.tone ? ` data-tone="${opts.tone}"` : ""} title="${esc(opts.label)}"${ctx.fns.w.hooks({ attrs: opts.attrs })}${attrs}>${lead ? `<span class="w-row-lead">${lead}</span>` : ""}${text}${tail}</${tag}>`;
+    const identity = opts.widgetId ? ` ${ctx.fns.w.marks({ "widget-id": opts.widgetId })}` : "";
+    const row = `<${tag} class="w-row"${identity}${tag === "div" ? " data-static" : ""}${opts.current ? ' aria-current="page"' : ""}${opts.selected ? ' aria-selected="true"' : ""}${opts.tone ? ` data-tone="${opts.tone}"` : ""} title="${esc(opts.label)}"${ctx.fns.w.hooks({ attrs: opts.attrs })}${attrs}>${lead ? `<span class="w-row-lead">${lead}</span>` : ""}${text}${tail}</${tag}>`;
     return opts.end ? `<div class="w-row-wrap">${row}<span class="w-row-end">${opts.end}</span></div>` : row;
 }

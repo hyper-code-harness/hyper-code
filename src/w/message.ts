@@ -14,6 +14,8 @@
  * @param opts.attachments Images and files under the text.
  * @param opts.actions Items of the message's right-click menu (w.menu items); { action: "copy-text" } copies the message text. Needs id.
  * @param opts.marks Automation markers on the message (w.marks), e.g. { "agent-message": "at" }.
+ * @param opts.caption One quiet line under the text saying what the message is about (the thing a form was opened on).
+ * @param opts.captionTitle Tooltip of the caption, e.g. the precise source.
  */
 export default function (ctx: Context, _session: Session | null, opts: {
     /** Who speaks. */
@@ -40,6 +42,10 @@ export default function (ctx: Context, _session: Session | null, opts: {
     actions?: Array<"-" | { label: string; icon?: string; keys?: string; action?: types.w.Action; danger?: boolean }>;
     /** Automation markers on the message (w.marks), e.g. { "agent-message": "at" }. */
     marks?: Record<string, string | number | boolean | null | undefined>;
+    /** One quiet line under the text saying what the message is about (the thing a form was opened on). */
+    caption?: string;
+    /** Tooltip of the caption, e.g. the precise source. */
+    captionTitle?: string;
 }): string {
     const esc = (v: unknown) => ctx.fns.w.escape({ text: String(v ?? "") });
     const id = opts.id ? String(opts.id).replace(/[^a-zA-Z0-9_-]/g, "-") : "";
@@ -59,7 +65,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const text = opts.role === "agent"
         ? `<div class="w-msg-text w-markdown" data-size="regular" data-copy-text>${body}</div>`
         : `<div class="w-msg-text" data-copy-text>${body}</div>`;
+    const caption = opts.caption ? `<div class="w-msg-caption" data-no-copy${opts.captionTitle ? ` title="${esc(opts.captionTitle)}"` : ""}>${esc(opts.caption)}</div>` : "";
     const menu = id && opts.actions?.length ? ctx.fns.w.menu({ id: `${id}-menu`, label: "Message actions", contextOf: `#${id}`, items: opts.actions }) : "";
     const marks = opts.marks ? ctx.fns.w.marks(opts.marks) : "";
-    return `<div${id ? ` id="${id}"` : ""} class="w-msg" data-role="${opts.role}"${marks ? " " + marks : ""}>${opts.role === "peer" ? (opts.avatar ?? "") : ""}<div class="w-msg-body">${author}${files ? `<div class="w-msg-files">${files}</div>` : ""}${text}</div>${opts.role === "user" ? (opts.avatar ?? "") : ""}${menu}</div>`;
+    return `<div${id ? ` id="${id}"` : ""} class="w-msg" data-role="${opts.role}"${marks ? " " + marks : ""}>${opts.role === "peer" ? (opts.avatar ?? "") : ""}<div class="w-msg-body">${author}${files ? `<div class="w-msg-files">${files}</div>` : ""}${text}${caption}</div>${opts.role === "user" ? (opts.avatar ?? "") : ""}${menu}</div>`;
 }

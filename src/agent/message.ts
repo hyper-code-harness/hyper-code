@@ -5,7 +5,7 @@
  * message_type `agent_message`, wrapped in an `<agent-message from=... hop=...>` envelope so the
  * receiving model knows who wrote it and whom to answer (with agent.message back to `from`).
  * The UI shows it as a separate bubble with the sender agent's name and a link to it.
- * Any active non-hidden agent may be addressed directly by id. A hop counter
+ * Any non-hidden agent may be addressed directly by id; an archived one is unarchived by the message. A hop counter
  * and a per-pair rate limit stop ping-pong loops. Use agent.search to resolve
  * names to ids, agent.delegate for new sub-tasks and agent.steer for team progress.
  * @param opts.agent Sending agent (its id becomes the author).
@@ -37,12 +37,12 @@ export default async function (
     if (to === sender.id) throw new Error("agent.message: cannot message yourself");
 
     const rows = (await ctx.fns.procs.db.select({
-        sql: "SELECT id, title, parent_id, created_by, visibility FROM agents WHERE id IN (?, ?) AND archived_at IS NULL",
+        sql: "SELECT id, title, parent_id, created_by, visibility, archived_at FROM agents WHERE id IN (?, ?)",
         params: [sender.id, to],
     })) as any[];
     const target = rows.find((r) => r.id === to);
     const from = rows.find((r) => r.id === sender.id);
-    if (!target) throw new Error("agent.message: target agent not found or archived: " + to);
+    if (!target) throw new Error("agent.message: target agent not found: " + to);
     if (target.visibility === "hidden") throw new Error("agent.message: target agent is hidden/internal: " + to);
 
     // Hop = length of the agent-to-agent reply chain. If the sender is currently answering an
@@ -69,6 +69,8 @@ export default async function (
     const attrs = `from="${sender.id}" title="${title}" hop="${hop}"` + (ownerName ? ` on-behalf-of="${String(ownerName).replace(/["<>\n]/g, " ")}"` : "");
     const content = `<agent-message ${attrs}>\n${text}\n\n<reply-guidance>If a reply is requested or useful, answer the sender with await ctx.fns.agent.message({ agent, to: "${sender.id}", text: "..." }). Do not answer only in your own chat because the sender will not receive it.</reply-guidance>\n</agent-message>`;
 
+    // A message to an archived agent brings it back: it is on the rail again and can be woken below.
+    if (target.archived_at != null) await ctx.fns.agent.unarchiveOnMessage({ id: to });
     const out = await ctx.fns.session.appendUserMessage({
         id: to,
         text: content,

@@ -12,6 +12,12 @@
 @container (max-width: 30rem) { [data-file-meta] { display: none; } }
 [data-file-card] > .w-pane-header .w-switch { min-height: 0; font-size: var(--w-text-small); }
 [data-file-prose] { flex: 1; overflow: auto; padding: var(--w-s6); } [data-file-prose] > .w-markdown { margin: 0 auto; }
+/* Documents read as pages (canvas, wide): use the pane width, and keep table cells from splitting words letter by letter. */
+[data-file-page][data-wide] [data-file-prose] { padding: var(--w-s6) var(--w-s6) var(--w-s6); }
+[data-file-page][data-wide] [data-file-prose] > .w-markdown { max-width: 120ch; }
+[data-file-prose] .w-markdown table { overflow-wrap: normal; word-break: normal; }
+[data-file-prose] .w-markdown :is(th, td) { min-width: 6ch; }
+[data-file-prose] .w-markdown td code { overflow-wrap: anywhere; }
 [data-file-code] { flex: 1; overflow: auto; } [data-file-code] > .w-code { border: 0; border-radius: 0; }
 [data-file-editor] { flex: 1; overflow: hidden; }
 [data-file-frame] { flex: 1; width: 100%; border: 0; background: var(--w-surface-chrome); }
@@ -24,5 +30,3 @@
 [data-file-status] { font-size: var(--w-text-small); }
 [data-file-vim] { flex: none; padding: 2px var(--w-s3); font-family: var(--w-mono); font-size: var(--w-text-small); background: var(--w-ink); color: var(--w-on-ink); }
 [data-canvas-files], [data-files-page] { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; }
-
-[data-file-page][data-wide] [data-file-prose] > .w-markdown { max-width: 120ch; }

@@ -1,0 +1,12 @@
+{
+  "name": "wireframer",
+  "version": "0.1.0",
+  "type": "module",
+  "procs": {
+    "src": "src",
+    "label": "Wireframer",
+    "icon": "ph-layout",
+    "description": "Preview code-defined interface boards built from Hyper widgets, with pan, zoom, element selection, and contextual agent feedback."
+  },
+  "private": true
+}

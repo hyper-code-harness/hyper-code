@@ -105,6 +105,34 @@ a `view` tab at `/rpc/memory.view?{"key":"pages/…"}`. `memory.view` shows a sa
 and bumps `state.page` on the same tab, so the frame reloads. Pages with scripts (`hyper.setState`, `ping`, an animation,
 server `load`) stay `html` tabs in their sandboxed frame.
 
+## A plugin's own sandboxed page, and its popup
+
+A kind that needs code running in the browser (a pannable design canvas, a board) does not borrow the `html`
+kind. It declares two things in its `$canvas_<name>.ts` (`types.canvas.Kind`):
+
+- `frame(ctx, { agentId, item })` → `{ html, data }`. `canvas.htmlFrame` serves that page at
+  `GET /canvas/:id/item/:itemId/frame` under the same sandboxing CSP as an html tab, with the `window.hyper`
+  bridge, the app styles and the icons the page names (`canvas.frameIcons` inlines the font: a frame cannot
+  fetch it). `render` draws the tab with `canvas.frameTag`. `frame` runs on every load of the frame, so the page
+  shows fresh data; `hyper.reload()` asks for that load from inside the page.
+- `popup: "module.function"`. The page calls `hyper.popup(params, { x, y })`; canvas.js posts the params to
+  `POST /canvas/:id/item/:itemId/popup`, the server calls only the function the kind declared — with the
+  page's params plus `agentId` and `itemId`, which the page cannot set — and the shell popup opens beside the
+  point (`ui.popupContent({ kind: "anchored" })`: small, not modal, closed by Esc or a click elsewhere). A kind
+  without `popup` cannot open one. The form inside is an ordinary `hx-popup` form; `data-popup-stay` keeps it on
+  screen while it is sent (locked, sent once) and shows an error in its `[data-popup-error]` line. For a chat-like
+  field use `w.composer({ popup: { method, params } })`: the round send button inside the field, Enter sends,
+  Shift+Enter makes a new line. An anchored popup has no title bar; it never replaces a modal that is open, and an
+  answer that comes back after it was closed or opened on something else is dropped (`ctx.popupGeneration`).
+  A press inside the frame closes it (the bridge reports `press`).
+
+The bridge holds the page's messages until canvas.js has spoken to the frame (it says `ready` when it starts
+and on every frame load), so what a page says in its first moments is not lost on a fresh page load.
+
+A form that speaks for the person sends through `agent.submitMessage({ agentId, text, context, caption })`:
+`text` is what the person typed, `context` goes to the model only, `caption` is the quiet line under the bubble
+(`w.message` caption). Nothing is parsed out of typed text. Example: `plugins/wireframer`.
+
 ## Writing a view
 
 ```ts

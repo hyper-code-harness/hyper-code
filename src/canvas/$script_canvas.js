@@ -224,9 +224,13 @@
         const theme = document.documentElement.dataset.theme;
         if (theme === 'dark' || theme === 'light') frame.contentWindow?.postMessage({ hyperCanvas: 1, type: 'theme', theme }, '*');
     };
+    // A framed page holds its messages until it hears from us (canvas.htmlFrame bridge): said on every load of
+    // a frame, and once now for the frames that were loaded before this script ran.
+    const greet = frame => { frame.contentWindow?.postMessage({ hyperCanvas: 1, type: 'ready' }, '*'); sendTheme(frame); };
     document.addEventListener('load', event => {
-        if (event.target instanceof HTMLIFrameElement && themeFrames().includes(event.target)) sendTheme(event.target);
+        if (event.target instanceof HTMLIFrameElement && themeFrames().includes(event.target)) greet(event.target);
     }, true);
+    themeFrames().forEach(greet);
     new MutationObserver(() => themeFrames().forEach(sendTheme)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
     // ── url tabs: with the canvas-frames extension the framed site reports where it is now ─────────
@@ -284,6 +288,42 @@
             msg.type = 'state'; msg.state = msg.params;
         }
         if (!frame.hasAttribute('data-canvas-frame')) return;
+        // The page asks for its popup (hyper.popup). Which function draws it is declared by the tab's kind and
+        // resolved on the server; the page gives only params and a point in its own coordinates, and the shell
+        // popup opens beside that point. Only while that frame holds the focus — a real gesture inside it —
+        // so a page in the background cannot pop anything up.
+        if (msg.type === 'popup') {
+            if (!body?.hasAttribute('data-canvas-popup') || !document.hasFocus() || document.activeElement !== frame || !window.htmx || !window.hyperPopup) return;
+            let params = '{}';
+            try { params = JSON.stringify(msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params) ? msg.params : {}); } catch { return; }
+            if (params.length > 4096) return;
+            // One popup request of a frame is in flight at a time; while it is, only the latest further one is kept
+            // and made when the first comes back. Drawing a popup is real work on the server.
+            const info = frameInfo(frame);
+            const ask = (params, x, y) => {
+                if (!frame.isConnected) return;
+                if (info.popupBusy) { info.popupNext = [params, x, y]; return; }
+                const rect = frame.getBoundingClientRect();
+                const axis = (value, size) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(size, value)) : size / 2;
+                if (window.hyperPopup.loading('', 'anchored', { x: rect.left + axis(x, rect.width), y: rect.top + axis(y, rect.height) }) === false) return;
+                info.popupBusy = true;
+                let freed = false;
+                const free = () => { if (freed) return; freed = true; info.popupBusy = false; const next = info.popupNext; info.popupNext = null; if (next && document.hasFocus() && document.activeElement === frame) ask(...next); };
+                setTimeout(free, 15000);
+                Promise.resolve(window.htmx.ajax('POST', `/canvas/${encodeURIComponent(agentOf(root))}/item/${encodeURIComponent(itemId)}/popup`, { target: '#app-popup-body', swap: 'innerHTML', values: { params }, headers: window.hyperRpcCsrfHeaders?.() || {}, popupGeneration: window.hyperPopup.generation?.() })).then(free, free);
+            };
+            ask(params, msg.x, msg.y);
+            return;
+        }
+        // A press inside the frame is a press outside the popup that was opened beside it: the shell page never
+        // sees pointer events of a frame, so the frame says so.
+        if (msg.type === 'press') {
+            // The person moved on: a popup that was still waiting its turn is not wanted any more.
+            frameInfo(frame).popupNext = null;
+            const dialog = document.getElementById('app-popup');
+            if (dialog?.open && dialog.dataset.popupKind === 'anchored') window.hyperPopup?.close(true);
+            return;
+        }
         const url = `/canvas/${encodeURIComponent(agentOf(root))}/item/${encodeURIComponent(itemId)}`;
         const post = body => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
             .then(async r => { if (!r.ok) console.warn(`canvas tab ${itemId}:`, await r.text()); return r.ok ? r.json() : null; }).catch(() => null);
@@ -306,6 +346,10 @@
             });
         } else if (msg.type === 'ping') {
             post({ ping: { text: String(msg.text ?? ''), data: msg.data } });
+        } else if (msg.type === 'reload') {
+            // The page asks to be loaded again (its server data changed). Only after its state writes have
+            // landed, so the new document starts from what the page just saved.
+            frameInfo(frame).chain.then(() => { if (frame.isConnected) frame.src = frame.getAttribute('src'); });
         } else if (msg.type === 'error') {
             console.warn(`canvas tab ${itemId}:`, msg.message);
         }

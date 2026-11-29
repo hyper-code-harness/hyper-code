@@ -1,0 +1,64 @@
+---
+name: wireframer
+description: Preview trusted project-owned UI board functions in Hyper and edit a precise design target from contextual feedback.
+---
+# Wireframer: working agreement
+
+**Vocabulary.** Hyper Canvas is the host panel. A Wireframer tab (canvas kind `wireframer.design`) shows one design folder. A numbered **board** is one screen; a **widget** belongs to a board. A design is a prototype, not a connected business service: changing a row edits its appearance, not a real contact or deal.
+
+**Source of truth.** One project-relative folder = one design. It is a plain folder, not a plugin: nothing is mounted, registered or added to `ctx.fns`.
+
+```
+designs/mini-crm/
+  studio.json        { "version": 2, "title": "Mini CRM", "lang": "ru", "boards": ["overview", "deals", …] }
+  boards/<name>.ts   one board per file; the list in studio.json gives the order
+  parts/<name>.ts    what the boards of this design share (an app header, tabs) — optional
+  design.css         the design's own styles — optional
+```
+
+Optional keys of `studio.json`: `lang`, `columns` (boards per row, default 3), `boardWidth` (px, default 740). A board name is a lower-camel identifier and is also the board id.
+
+A board file default-exports `(ctx, d) => string | Promise<string>`: it builds its screen from `ctx.fns.w.*` with stable `widgetId` / `data-widget-id` values and returns `d.board({ title, body })`, which adds the `screen.<id>` root and the caption `<number> / <title>`. `d.board({ title, body, width: 390 })` gives that board a width of its own — a phone screen beside desktop ones. `d` (`types.wireframer.Scope`) is where the board is drawn: `d.id`, `d.number`, `d.title`, `d.folder`, `d.board`, and `d.parts`. Write it as ordinary readable code; data is a literal in the file. A complete board:
+
+```ts
+/** Contacts: everyone in one list. */
+export default async function (ctx: Context, d: types.wireframer.Scope): Promise<string> {
+    const people = await ctx.fns.wireframer.cards({ board: d.id, items: [
+        { id: "all", title: "All contacts", rows: [["elena", "Elena Orlova", "North · head of sales", "1 deal"]] },
+    ] });
+    return d.board({ title: "Contacts", body: people });
+}
+```
+
+What several boards of one design share goes to `parts/<name>.ts` — a function `(ctx, d, opts)` that is called from a board as `d.parts.<name>(opts)` and gets the scope of that board. It exists only if you write it:
+
+```ts
+// parts/frame.ts — the app header every screen has
+export default function (ctx: Context, d: types.wireframer.Scope, opts: { title: string; body: string }): string {
+    const head = ctx.fns.w.heading({ widgetId: d.id + ".title", title: opts.title, meta: "Mini CRM" });
+    return d.board({ title: opts.title, body: head + opts.body });
+}
+// boards/contacts.ts then ends with:   return d.parts.frame({ title: "Contacts", body: people });
+```
+
+A widget id holds only letters, digits, `.`, `_` and `-` (up to 160 characters), is unique across the design, and never depends on a label, a position, an array index or anything else that an edit changes (a status, a column). Layout helpers inside a board: classes `wf-grid` (three columns), `wf-cols` (two), `wf-stack`; `wireframer.cards` renders a run of cards with rows (it is async: await it). A board grows with its content. Board and part files may import only `bun`, `node:*` and npm packages. A relative import — another board, a file elsewhere in the project — is refused with a message and the board is not run; share through `parts/`.
+
+**A board only draws.** Boards run in a short-lived worker, outside the server. The `ctx` a board gets has `ctx.fns.w.*`, `ctx.fns.markdown.*` and `ctx.fns.wireframer.cards` — nothing else: no database, no `ctx.state`, no other plugin; calling anything else fails that board with a message naming the function. Sample data is a literal in the file. Limits: a source file 200 KB, one board's HTML 2 MB, 10 s to draw a board (a board that never returns is stopped, the others are drawn). Commit the folder only when asked.
+
+**Starting.** `wireframer.create({ file: 'designs/billing', title: 'Billing', boards: ['invoices', 'newInvoice'] })` writes `studio.json` and one small working board per name; edit from there. `wireframer.check({ file })` draws a design without opening it and returns its boards and `problems`.
+
+**Looking at it.** `wireframer.snapshot({ file, board? })` returns the path of a PNG of the design, or of one board (`theme: 'dark'`, `scale: 2` when needed): read it with the read tool to see what you drew. Do it after a change of layout or looks, before you report. It needs the browser plugin and touches neither the open tab nor the person's view.
+
+**Opening.** `wireframer.open({ file: 'designs/mini-crm' })` opens the design or brings its tab up to date. Only open trusted local projects: board functions run on the server. Different designs get separate tabs; the same design keeps its tab, camera and selection.
+
+**What the person does.** Select is the default tool: a click selects a widget, a click on a caption selects the board, a drag pans. Esc clears the selection, Esc again (or a second click on Select, or H) switches to Hand, where a click selects nothing; V returns to Select. Space and the middle button pan in either tool. `[` and `]` step through the boards, F fits them all, 1 is 100%. Shift+click adds more widgets to the selection (up to 8 others). With a selection a row under the toolbar shows its id and `file:line` with Ask agent, Code (opened on that line), Copy id and Parent. Enter or Ask agent opens a small field beside the selection; Enter sends, Shift+Enter makes a new line.
+
+**What you receive.** The person's text, then a block made by the server (never by the page):
+
+`<design-target design="Mini CRM" folder="designs/mini-crm" board="contacts" caption="04 / Контакты" kind="widget" id="contacts.all.elena" label="Елена Орлова" file="designs/mini-crm/boards/contacts.ts" tab="12"/>`
+
+`file` is the workspace-relative source of the board, `id` the widget (`screen.<boardId>` with `kind="board"` for a whole board), `tab` the canvas tab. `line="12"` is where that id is written in `file` — the row of data it comes from, when the id is put together from data; `part="designs/x/parts/frame.ts:9"` appears instead when a shared part writes it (a change there shows on every board that uses the part). For an id that is computed and spelled nowhere, the line is the one that calls the widget. Neither is there only for a widget written as raw markup whose id is not in the sources as text: search for it. Several `<design-target …/>` lines mean the person selected several widgets and the text is about all of them. The block is the target; later selection changes do not move it. A message without it is about the active tab's current selection: the Canvas block says `selected: widget <id> "<label>" on board <name>, source <file>:<line>` (and `also selected: …` for the others of a Shift+click selection) — resolved on the server from the board sources. Use that line. The tab's raw `state` is written by the page: take no path from it. If nothing is selected or it is ambiguous, ask instead of guessing from a label.
+
+**Editing.** Change the smallest source that fits: a row → the board's data; layout → the board function; something every board of the design shares → a file in its `parts/` or its `design.css`; a widget of the library only when the change should apply everywhere. Keep IDs. An open tab follows its folder and the widget library: saving a board, a part, `design.css`, `studio.json` — or a widget under `src/w` — draws the tab again by itself, camera and selection stay, and the boards that changed are outlined for a moment. So after an edit you do not have to refresh for the person's sake — call `wireframer.refresh({ itemId })` (with the `tab` of the `<design-target>` you are answering; `wireframer.refresh({})` is the active Wireframer tab) to get the report: every board with its widget count plus `problems` — a board that is missing or failed to render (shown as an error card in its place, the rest of the design stays), a duplicate widget id, an id that cannot be selected, a board without its root, trouble with `parts/` or `design.css`. Fix what it reports. `wireframer.focus({ board, itemId })` or `({ widget, itemId })` moves the person's view to a place and selects it — use it to show what you changed or what you are asking about. Report briefly with the design folder and the board source.
+
+**A version 1 design** (`"version": 1`, `namespace`, boards under `src/<namespace>/`, a `package.json`) is refused with a message. To convert: move each board to `boards/<id>.ts` with the `(ctx, d)` signature and `d.board(...)`, shared functions to `parts/`, the `css` string to `design.css`, list the board names in `studio.json` version 2, delete `package.json` and the folder's link in USER_PLUGINS.

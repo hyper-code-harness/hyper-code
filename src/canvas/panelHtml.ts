@@ -142,7 +142,7 @@ export default async function (
     return `<section id="canvas-panel" data-canvas-panel data-agent-id="${id}" data-canvas-rev="${rev.panel}" aria-label="Canvas" class="canvas-panel">
   ${rail}
   ${header}
-  <div data-canvas-body data-canvas-item="${active?.id ?? ""}" data-canvas-kind="${esc(active?.kind ?? "")}" data-canvas-body-rev="${rev.body}"${state}${active ? "" : " data-empty"}>${body}</div>
+  <div data-canvas-body data-canvas-item="${active?.id ?? ""}" data-canvas-kind="${esc(active?.kind ?? "")}" data-canvas-body-rev="${rev.body}"${state}${active && kinds[active.kind]?.popup ? " data-canvas-popup" : ""}${active ? "" : " data-empty"}>${body}</div>
 </section>
 <div class="canvas-resizer" data-canvas-resizer role="separator" aria-orientation="vertical" aria-label="Resize chat" tabindex="0"></div>`;
 }

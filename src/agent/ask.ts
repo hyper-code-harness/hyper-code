@@ -1,7 +1,7 @@
 /**
  * Ask a follow-up question to an existing delegated child agent
  *
- * Resumes a direct child agent on its preserved transcript and returns its concise answer while also steering that answer into the parent. Use when a delegation summary lacks detail and repeating the original investigation would waste context.
+ * Resumes a direct child agent (an archived one is unarchived) on its preserved transcript and returns its concise answer while also steering that answer into the parent. Use when a delegation summary lacks detail and repeating the original investigation would waste context.
  * @param opts.agent Parent agent that owns the delegated child.
  * @param opts.member Direct child agent ID returned by agent.delegate.
  * @param opts.question Focused follow-up question for the child.
@@ -21,8 +21,10 @@ export default async function (
     const member = String(opts.member ?? "").trim();
     const question = String(opts.question ?? "").trim();
     if (!member || !question) throw new Error("ask: member and question are required");
-    const rows = (await ctx.fns.procs.db.select({ sql: "SELECT parent_id FROM agents WHERE id = ? AND archived_at IS NULL", params: [member] })) as any[];
+    const rows = (await ctx.fns.procs.db.select({ sql: "SELECT parent_id FROM agents WHERE id = ?", params: [member] })) as any[];
     if (!rows[0] || String(rows[0].parent_id ?? "") !== opts.agent.id) throw new Error("ask: member is not a direct child of this agent");
+    // A question to an archived child brings it back.
+    await ctx.fns.agent.unarchiveOnMessage({ id: member });
     const now = Date.now();
     const claimed = await ctx.fns.procs.db.select({
         sql: "UPDATE agents SET run_state = 'running', run_started_at = ?, updated_at = ? WHERE id = ? AND parent_id = ? AND archived_at IS NULL AND run_state = 'idle' RETURNING id",

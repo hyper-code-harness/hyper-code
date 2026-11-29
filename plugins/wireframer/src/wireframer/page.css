@@ -1,0 +1,289 @@
+/* The styles of a Wireframer tab's page (wireframer.workspace inlines them). The widget library's own sheet and
+   the theme tokens (--w-*) are added by canvas.htmlFrame; a design's own design.css comes after these. */
+* {
+    box-sizing: border-box;
+}
+body {
+    position: relative;
+    margin: 0;
+    font: 14px system-ui;
+    color: var(--w-ink);
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: var(--w-surface-document);
+}
+.tools {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    height: 29px;
+    padding: 3px 8px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    background: var(--w-surface-chrome);
+    color: var(--w-ink);
+    border-bottom: 1px solid var(--w-border);
+}
+.tools > button {
+    flex: none;
+}
+.tools > .w-btn {
+    height: 22px;
+    min-height: 22px;
+    min-width: 24px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1;
+}
+.tools > .w-btn:hover {
+    background: var(--w-hover);
+}
+.tools > .w-btn:focus-visible {
+    outline: 2px solid var(--w-focus);
+    outline-offset: -1px;
+}
+.tools > .w-btn[aria-pressed="true"] {
+    background: var(--w-ink);
+    color: var(--w-on-ink);
+}
+.tools > .w-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+.tools #reset {
+    min-width: 42px;
+    font-variant-numeric: tabular-nums;
+}
+.wf-sep {
+    flex: none;
+    width: 1px;
+    height: 14px;
+    margin: 0 3px;
+    background: var(--w-border);
+}
+#wf-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 12px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#inspect-label {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-inline-start: 6px;
+    font-size: 11px;
+    color: var(--w-ink-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.tools > #wf-problems {
+    color: var(--w-danger);
+}
+.wf-context[hidden] {
+    display: none;
+}
+#wf-selected {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--w-mono, ui-monospace, monospace);
+    font-size: 11px;
+    color: var(--w-ink-muted);
+}
+.tools > #wf-ask {
+    background: var(--w-ink);
+    color: var(--w-on-ink);
+}
+.tools > #wf-ask:hover {
+    opacity: 0.88;
+}
+#view {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    background: color-mix(in oklab, var(--w-surface-document) 86%, var(--w-ink));
+}
+#view[data-mode="hand"],
+#view[data-mode="hand"] * {
+    cursor: grab;
+}
+#view[data-mode="drag"],
+#view[data-mode="drag"] * {
+    cursor: grabbing;
+    user-select: none;
+}
+#scene {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+}
+.wf-sheet {
+    display: grid;
+    gap: 26px;
+    align-items: start;
+}
+.wf-caption {
+    display: block;
+    width: 100%;
+    padding: 0 0 10px 3px;
+    border: 0;
+    background: transparent;
+    font: 700 13px system-ui;
+    color: var(--w-ink-muted);
+    text-align: start;
+    cursor: pointer;
+}
+.wf-caption:focus-visible {
+    outline: 2px solid var(--w-focus);
+}
+.wf-page {
+    min-height: 300px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: var(--w-surface-document);
+    border: 1px solid var(--w-border);
+    border-radius: 12px;
+    box-shadow: 0 8px 22px #1c212914;
+}
+.wf-page[data-flush] {
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+}
+.wf-board[data-wf-error] .wf-page {
+    border-color: var(--w-danger);
+    justify-content: center;
+}
+.wf-grid {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.wf-cols {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.wf-stack {
+    display: grid;
+    gap: 8px;
+    align-content: start;
+}
+[data-hovered] {
+    outline: 2px solid var(--w-focus) !important;
+    outline-offset: 1px;
+    cursor: crosshair !important;
+}
+[data-picked] {
+    outline: 3px solid var(--w-focus) !important;
+    outline-offset: 1px;
+}
+.wf-board[data-picked] {
+    outline-offset: 5px;
+}
+.wf-board[data-picked] .wf-page {
+    border-color: var(--w-focus);
+}
+.wf-pop {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    position-area: none;
+    min-width: 200px;
+    max-width: min(520px, 92vw);
+    max-height: 70vh;
+    overflow: auto;
+}
+.wf-problem {
+    display: block;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 12px;
+    text-align: start;
+    cursor: pointer;
+}
+.wf-problem:hover {
+    background: var(--w-hover);
+}
+.wf-problem b {
+    display: block;
+    font-weight: 600;
+}
+#wf-code {
+    width: min(800px, 93vw);
+    max-height: 80vh;
+    padding: 12px;
+    border: 1px solid var(--w-border);
+    border-radius: 8px;
+    background: var(--w-surface-raised);
+    color: var(--w-ink);
+}
+#wf-code pre {
+    overflow: auto;
+    max-height: 64vh;
+    margin: 8px 0 0;
+    font: 12px/1.55 var(--w-mono, ui-monospace, monospace);
+    user-select: text;
+}
+#wf-code select {
+    margin-inline-end: 8px;
+}
+
+/* A board whose picture changed in the last redraw. */
+.wf-board[data-changed] .wf-page {
+    outline: 3px solid var(--w-live, var(--w-focus));
+    outline-offset: 4px;
+    animation: wf-changed 2.6s ease-out forwards;
+}
+@keyframes wf-changed {
+    0%,
+    55% {
+        outline-color: var(--w-live, var(--w-focus));
+    }
+    100% {
+        outline-color: transparent;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .wf-board[data-changed] .wf-page {
+        animation: none;
+    }
+}
+
+/* The others of a selection made with Shift+click. */
+[data-picked-also] {
+    outline: 2px dashed var(--w-focus) !important;
+    outline-offset: 1px;
+}
+/* A board is as wide as its design says unless it gives a width of its own. */
+.wf-board {
+    width: var(--wf-board-width, 740px);
+}
+/* The line of the Code view where the selected id is written. */
+#wf-code pre .wf-line {
+    display: inline-block;
+    min-width: 100%;
+    background: color-mix(in oklab, var(--w-focus) 22%, transparent);
+}

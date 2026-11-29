@@ -98,6 +98,6 @@ Completed children remain `ready` for follow-up. A parent can hide one immediate
 await ctx.fns.agent.archiveMember({ agent, member: member.id });
 ```
 
-Restore it with `agent.unarchiveMember`. The Meta panel provides **Archive**, **Show archived**, and **Restore** controls. Archived children leave active agent and Team lists while their transcript, plan, result, and parent relationship remain durable.
+Restore it with `agent.unarchiveMember`. Writing to an archived agent restores it too: a chat message (web or mobile), `agent.message` and `agent.ask` call `agent.unarchiveOnMessage` before storing the turn, so the agent is on the rail again and the worker runs it. System notifications (`agent.deliver`: finished jobs, schedules, team updates) still reach an archived agent without waking it, and jobs cancelled by archiving are not restored. The Meta panel provides **Archive**, **Show archived**, and **Restore** controls. Archived children leave active agent and Team lists while their transcript, plan, result, and parent relationship remain durable.
 
 `agent.archiveCompleted({ olderThanMs })` archives every inactive `ready` child older than the cutoff. The worker checks every ten seconds and uses the declared `agent.teamArchiveAfterMs` setting, which defaults to one minute; set it to `0` to disable automatic archival. Calling the function directly supports custom maintenance windows or immediate cleanup with `olderThanMs: 0`.

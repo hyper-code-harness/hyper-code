@@ -9,6 +9,7 @@
  * @param opts.size Height. @default "md"
  * @param opts.disabled Not clickable.
  * @param opts.submit Submits its form: true, or the name and value the button adds to the submitted fields.
+ * @param opts.widgetId Stable instance ID for canvas inspection, unique within the page.
  * @param opts.marks Automation markers written as data-* (action, entity, id, status, role) — the w.marks keys.
  * @param opts.title Tooltip text.
  * @param opts.keys Keyboard shortcut shown after the label as key caps (w.kbd), e.g. "J" or "⌘+Enter".
@@ -34,6 +35,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
     submit?: boolean | { name: string; value?: string };
     /** Automation markers written as data-* (action, entity, id, status, role) — the w.marks keys. */
     marks?: { action?: string; entity?: string; id?: string; status?: string; role?: string };
+    /** Stable instance ID for canvas inspection, unique within the page. */
+    widgetId?: string;
     /** Tooltip text. */
     title?: string;
     /** Keyboard shortcut shown after the label as key caps (w.kbd), e.g. "J" or "⌘+Enter". */
@@ -46,7 +49,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
     wide?: boolean;
 }): string {
     const esc = (v: unknown) => ctx.fns.w.escape({ text: String(v ?? "") });
-    const marks = opts.marks ? ` ${ctx.fns.w.marks(opts.marks)}`.replace(/ $/, "") : "";
+    const markers = ctx.fns.w.marks({ ...opts.marks, "widget-id": opts.widgetId });
+    const marks = markers ? ` ${markers}` : "";
     const title = (opts.title ? ` title="${esc(opts.title)}"` : "") + (opts.id ? ` id="${esc(opts.id)}"` : "");
     const body = `${opts.icon ? ctx.fns.w.icon({ name: opts.icon, size: opts.size === "sm" ? 14 : 16 }) : ""}<span>${esc(opts.label)}</span>${opts.keys ? ctx.fns.w.kbd({ keys: opts.keys }) : ""}${opts.action?.popover ? `<i class="w-icon w-btn-caret ph ph-caret-down" data-size="12" aria-hidden="true"></i>` : ""}`;
     const head = `class="w-btn" data-tone="${opts.tone ?? "neutral"}" data-size="${opts.size ?? "md"}"${opts.wide ? " data-wide" : ""}${marks}${title}${ctx.fns.w.hooks({ attrs: opts.attrs })}`;

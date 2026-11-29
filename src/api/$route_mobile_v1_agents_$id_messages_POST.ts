@@ -1,6 +1,8 @@
 /** Appends a native mobile user message with optional photo/file attachments and schedules the agent. */
 export default async function (ctx: Context, _session: Session | null, opts: { req: Request; params: Record<string, string> }) {
     const id = opts.params.id!;
+    // Writing to an archived agent brings it back (agent.unarchiveOnMessage).
+    await ctx.fns.agent.unarchiveOnMessage({ id });
     let agent = (ctx.state as any).agent?.[id];
     if (!agent) { agent = await ctx.fns.session.load({ id }); if (agent) { (ctx.state as any).agent ??= {}; (ctx.state as any).agent[id] = agent; } }
     if (!agent) return Response.json({ error: "not_found", message: "Agent not found" }, { status: 404 });

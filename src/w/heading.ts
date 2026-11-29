@@ -5,6 +5,7 @@
  * @param opts.lead Trusted HTML before the title (a logo or an icon).
  * @param opts.meta Trusted HTML of one quiet line under the title.
  * @param opts.actions Trusted HTML of the controls on the right (w.button).
+ * @param opts.widgetId Stable instance ID for canvas inspection, unique within the page.
  */
 export default function (ctx: Context, _session: Session | null, opts: {
     /** Section title. */
@@ -15,7 +16,10 @@ export default function (ctx: Context, _session: Session | null, opts: {
     meta?: string;
     /** Trusted HTML of the controls on the right (w.button). */
     actions?: string;
+    /** Stable instance ID for canvas inspection, unique within the page. */
+    widgetId?: string;
 }): string {
     const esc = (v: unknown) => ctx.fns.w.escape({ text: v });
-    return `<div class="w-heading"><div class="w-heading-text"><h2 class="w-heading-title">${opts.lead ?? ""}${esc(opts.title)}</h2>${opts.meta ? `<p class="w-heading-meta">${opts.meta}</p>` : ""}</div>${opts.actions ? `<div class="w-heading-actions">${opts.actions}</div>` : ""}</div>`;
+    const identity = opts.widgetId ? ` ${ctx.fns.w.marks({ "widget-id": opts.widgetId })}` : "";
+    return `<div class="w-heading"${identity}><div class="w-heading-text"><h2 class="w-heading-title">${opts.lead ?? ""}${esc(opts.title)}</h2>${opts.meta ? `<p class="w-heading-meta">${opts.meta}</p>` : ""}</div>${opts.actions ? `<div class="w-heading-actions">${opts.actions}</div>` : ""}</div>`;
 }

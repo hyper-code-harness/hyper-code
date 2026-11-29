@@ -28,4 +28,14 @@ export type Kind = {
     /** The tab body reads its state live (canvas.js posts it in) instead of being re-rendered: a state change
      *  keeps the running page — its scripts, scroll and focus — and only delivers the new state. */
     liveState?: boolean;
+    /** The tab is a sandboxed page of its own. Returns the page (`html`) and its server data (`data`, the page reads it
+     *  as `hyper.data`); canvas.htmlFrame serves them with the `window.hyper` bridge and the app styles under the
+     *  sandboxing CSP at GET /canvas/:id/item/:itemId/frame. Called on every load of the frame, so the page shows
+     *  fresh data. Draw the tab with canvas.frameTag in `render`. */
+    frame?: (ctx: Context, opts: { agentId: string; item: types.canvas.Item }) => { html: string; data?: unknown } | Promise<{ html: string; data?: unknown }>;
+    /** Runtime function (`module.function`) that draws the popup this kind's page asks for with
+     *  `hyper.popup(params, { x, y })`. It is called with the page's params plus `agentId` and `itemId` (set by the
+     *  server, never by the page) and returns ui.popupContent; the shell popup opens beside the point. The page
+     *  cannot name another function: only this one is ever called. */
+    popup?: string;
 };

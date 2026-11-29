@@ -1,0 +1,5 @@
+/* Mini CRM: the few places where this design departs from the widget library. */
+.w-badge[data-widget-id="overview.value.status"] { background: #166534; color: #fff; }
+.w-badge[data-widget-id="overview.today.status"] { background: #b42318; color: #fff; border-color: #b42318; }
+.w-btn[data-widget-id="contacts.action"] { background: #166534; border-color: #166534; color: #fff; }
+.crm-popup { width: 350px; margin-inline-start: 24px; padding: 6px; border: 1px solid var(--w-border); border-radius: 12px; background: var(--w-surface-raised); box-shadow: 0 12px 36px #10182828; }

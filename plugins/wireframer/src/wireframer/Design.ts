@@ -1,0 +1,39 @@
+/** A design folder as Wireframer shows it: the manifest, the rendered boards and what went wrong. */
+export type Design = {
+    /** Title from studio.json. */
+    title: string;
+    /** Project-relative folder of the design. */
+    folder: string;
+    /** Digest of what the drawing is made of — the design's sources (manifest, boards, parts, design.css) and the widget library: it changes when any of them does. */
+    digest: string;
+    /** All boards rendered one after another; a board that failed is an error card in its place. */
+    html: string;
+    /** CSS of the design itself (design.css), already safe to inline. */
+    css: string;
+    /** Width of one board in px. */
+    boardWidth: number;
+    /** Boards per row on the canvas. */
+    columns: number;
+    /** Lang of the page, e.g. `ru`. */
+    lang: string;
+    /** The boards in manifest order. */
+    boards: Array<{
+        id: string;
+        /** Project-relative source a message about this board points at: boards/<id>.ts, or the manifest when that path left the design folder. */
+        file: string;
+        caption: string;
+        /** Number of widgets drawn (0 for a failed board). */
+        widgets: number;
+        error?: string;
+        /** The distinct widget ids of this board, in order; a failed board has only its root. Not sent to the page. */
+        ids: string[];
+        /** Where each id is written in the sources, when it could be found: a project-relative file (the board's, or a part's) and a line. */
+        where: Record<string, { file: string; line: number }>;
+        /** This board's own markup (the same text that is part of `html`). Not sent to the page. */
+        html: string;
+    }>;
+    /** Sources for the Code view: the manifest first, then parts, boards and design.css. `id` is the board name, "" for a file that is not a board. */
+    files: Array<{ id: string; path: string; source: string }>;
+    /** Problems found while rendering: a failed board, a duplicate id, a board without its root, an id that cannot be selected; `design` with boardId "" for the folder itself (parts, design.css). */
+    problems: Array<{ boardId: string; kind: "render" | "duplicate" | "root" | "id" | "design"; message: string }>;
+};

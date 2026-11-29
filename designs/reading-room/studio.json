@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "title": "Reading Room",
+  "lang": "ru",
+  "boards": [
+    "shelf",
+    "book",
+    "notes"
+  ]
+}

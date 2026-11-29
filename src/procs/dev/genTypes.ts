@@ -144,7 +144,12 @@ export default async function (ctx: Context, _session: Session | null, _opts?: {
     lines.push('}', 'export {};', '');
 
     const out = srcDir + '/ctx_ns.d.ts';
-    await Bun.write(out, lines.join('\n'));
+    // hyper-code2: a test never rewrites the types of the checkout it runs from. A test ctx mounts no plugins, so
+    // one reload inside a test (plugins.reloadCloneFiles, dev.sync) wrote this repository's src/ctx_ns.d.ts
+    // without `browser`, `cdp` and the rest, and `tsc` stayed red until the running server generated it again.
+    // A test that gives its ctx a project root of its own still gets its file.
+    const ownCheckoutInTest = ctx.env.NODE_ENV === "test" && srcDir === resolve(import.meta.dir, "../..");
+    if (!ownCheckoutInTest) await Bun.write(out, lines.join('\n'));
     ctx.fns.procs.log.info({ event: "types.generated", msg: `${moduleDirs.size} modules, ${typeCount} types → src/ctx_ns.d.ts`, modules: moduleDirs.size, types: typeCount, state: stateLines.length, session: sessionParts.length });
     return { modules: moduleDirs.size, types: typeCount, state: stateLines.length, session: sessionParts.length };
 }

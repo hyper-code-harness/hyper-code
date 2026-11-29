@@ -126,7 +126,9 @@ export default function (ctx: Context, _session: Session | null, opts: {
     // previous baseline. So the open <text> is remembered and its baseline walks
     // down line by line — without this every wrapped label is measured at y=0,
     // which reads as a huge overflow off the top of the drawing.
-    let open: { size: number; anchor?: string; y: number } | null = null;
+    // `as`, not an annotation: with `= null` the compiler narrows `open` to null and, following the loop back to
+    // the assignment below, cannot see it ever being a <text>.
+    let open = null as { size: number; anchor?: string; y: number } | null;
     for (const match of body.matchAll(/<(\/?)([a-zA-Z]+)\b([^>]*)>([^<]*)/g)) {
         const closing = match[1] === "/";
         const tag = match[2]!.toLowerCase();
@@ -165,10 +167,10 @@ export default function (ctx: Context, _session: Session | null, opts: {
         }
         else if (tag === "path") { for (const [x, y] of pathPoints(/\bd\s*=\s*"([^"]*)"/.exec(attrs)?.[1] ?? "")) add(x, y); }
         else if (tag === "text" || tag === "tspan") {
-            const size = Number.isFinite(num("font-size")) ? num("font-size") : (tag === "tspan" ? open?.size ?? 12 : 12);
-            const anchor = /\btext-anchor\s*=\s*"([^"]*)"/.exec(attrs)?.[1] ?? (tag === "tspan" ? open?.anchor : undefined);
+            const size: number = Number.isFinite(num("font-size")) ? num("font-size") : (tag === "tspan" ? open?.size ?? 12 : 12);
+            const anchor: string | undefined = /\btext-anchor\s*=\s*"([^"]*)"/.exec(attrs)?.[1] ?? (tag === "tspan" ? open?.anchor : undefined);
             const dy = num("dy"), own = num("y");
-            const y = (Number.isFinite(own) ? own : open?.y ?? 0) + (Number.isFinite(dy) ? dy : 0);
+            const y: number = (Number.isFinite(own) ? own : open?.y ?? 0) + (Number.isFinite(dy) ? dy : 0);
             if (tag === "text") open = { size, anchor, y };
             else if (open) open.y = y;
 

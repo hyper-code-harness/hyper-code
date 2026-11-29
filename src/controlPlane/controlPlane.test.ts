@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkTestCtx } from "../_testCtx.entry";
+import { testDatabaseUrl } from "../$test";
 
 // Against the real Hyper Control Plane (sibling repo) with a throwaway DB. Skipped when absent.
 const CP = process.env.HYPER_CONTROL_PLANE_DIR ?? `${process.env.HOME}/hyper-control-plane`;
@@ -10,10 +11,15 @@ let proc: ReturnType<typeof Bun.spawn> | null = null;
 
 beforeAll(async () => {
     if (!available) return;
-    proc = Bun.spawn(["bun", `${CP}/scripts/e2e-server.ts`, "http://hyper.test"], { stdout: "pipe", stderr: "inherit", cwd: CP });
+    // Its throwaway database goes to the test Postgres, like every other test: the harness's own default is the
+    // working server's old address (localhost:54393), which a machine on hyperdb no longer has.
+    const adminUrl = new URL(testDatabaseUrl(process.env));
+    adminUrl.pathname = "/postgres";
+    proc = Bun.spawn(["bun", `${CP}/scripts/e2e-server.ts`, "http://hyper.test"], { stdout: "pipe", stderr: "inherit", cwd: CP, env: { ...process.env, TEST_ADMIN_URL: adminUrl.toString() } });
     const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
     let buf = "";
     while (!buf.includes("\n")) { const { value, done } = await reader.read(); if (done) break; buf += new TextDecoder().decode(value); }
+    if (!buf.trim()) throw new Error("the control plane e2e server printed nothing: it did not start (its error is above)");
     cp = JSON.parse(buf.trim().split("\n").pop()!);
 });
 afterAll(async () => { if (cp) await fetch(cp.admin + "stop").catch(() => {}); proc?.kill(); });

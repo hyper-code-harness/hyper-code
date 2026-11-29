@@ -3,11 +3,13 @@ import { SQL } from "bun";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { mkTestCtx } from "../../../../src/_testCtx.entry";
+import { testDatabaseUrl } from "../../../../src/$test";
 
 // End to end against the REAL Hypermesh relay code (~/hypermesh, CP relay + its own inbox client for people) on a throwaway
 // Postgres schema, with this plugin as the Hyper side. Skipped when the hypermesh checkout is not next to this repo.
 const HM = process.env.HYPERMESH_DIR ?? `${homedir()}/hypermesh`;
-const PG = process.env.HYPERLET_TEST_PG ?? (process.env.DATABASE_URL ?? "").replace(/\/[^/?]*(\?|$)/, "/postgres$1");
+// The maintenance database of the TEST Postgres (never the working server: a test does not create databases there).
+const pg = () => { if (process.env.HYPERLET_TEST_PG) return process.env.HYPERLET_TEST_PG; const u = new URL(testDatabaseUrl(process.env)); u.pathname = "/postgres"; return u.toString(); };
 const available = existsSync(`${HM}/packages/runtime/load.ts`);
 const t = available ? test : test.skip;
 const ZONE = "hn.hyper-mesh.xyz"; const HOST = `hyper.team.in.${ZONE}`;
@@ -41,10 +43,14 @@ beforeAll(async () => {
     hm = await load(procDirs());
     // One throwaway DATABASE holds both sides: the relay (CP tables in schema relay) and this Hyper (inbox.* and the core tables,
     // which the test ctx keeps in pg_temp). Dropped as a whole at the end — no per-table locks, nothing left in shared databases.
+    const PG = pg();
     admin = new SQL(PG, { max: 1 }); await admin.unsafe(`CREATE DATABASE ${hyperDb}`);
     const hyperUrl = PG.replace(/\/[^/?]*(\?|$)/, `/${hyperDb}$1`);
-    const boot = new SQL(hyperUrl, { max: 1 }); // extensions the core migrations expect, created in public (tests pin search_path to pg_temp)
-    try { await boot.unsafe(`CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE SCHEMA ${schema};`); } finally { await boot.close(); }
+    // The extensions the core migrations expect, created in public (tests pin search_path to pg_temp): the same list
+    // the test databases of every other suite are built with, so a migration that starts using one works here too.
+    const extensions = await Bun.file(`${import.meta.dir}/../../../../script/db-test/extensions.sql`).text();
+    const boot = new SQL(hyperUrl, { max: 1 });
+    try { await boot.unsafe(`${extensions}\nCREATE SCHEMA ${schema};`); } finally { await boot.close(); }
     sql = new SQL(hyperUrl, { max: 4, connection: { search_path: schema } });
     await sql.unsafe(`CREATE TABLE clients (id text PRIMARY KEY, service_id text);
       CREATE TABLE users (id text PRIMARY KEY, email text NOT NULL UNIQUE, name text NOT NULL, created_at bigint NOT NULL, disabled_at bigint, last_login_at bigint);

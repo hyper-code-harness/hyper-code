@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkTestCtx } from "../_testCtx.entry";
+import { testDatabaseUrl } from "../$test";
 
 // End-to-end against the real Hyper Control Plane (sibling repo ~/hyper-control-plane) with a fake Google.
 // Skipped when the control plane checkout is not present.
@@ -13,10 +14,15 @@ let proc: ReturnType<typeof Bun.spawn> | null = null;
 
 beforeAll(async () => {
     if (!available) return;
-    proc = Bun.spawn(["bun", `${CP}/scripts/e2e-server.ts`, ORIGIN], { stdout: "pipe", stderr: "inherit", cwd: CP });
+    // Its throwaway database goes to the test Postgres, like every other test: the harness's own default is the
+    // working server's old address (localhost:54393), which a machine on hyperdb no longer has.
+    const adminUrl = new URL(testDatabaseUrl(process.env));
+    adminUrl.pathname = "/postgres";
+    proc = Bun.spawn(["bun", `${CP}/scripts/e2e-server.ts`, ORIGIN], { stdout: "pipe", stderr: "inherit", cwd: CP, env: { ...process.env, TEST_ADMIN_URL: adminUrl.toString() } });
     const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
     let buf = "";
     while (!buf.includes("\n")) { const { value, done } = await reader.read(); if (done) break; buf += new TextDecoder().decode(value); }
+    if (!buf.trim()) throw new Error("the control plane e2e server printed nothing: it did not start (its error is above)");
     cp = JSON.parse(buf.trim().split("\n").pop()!);
 });
 afterAll(async () => { if (cp) await fetch(cp.admin + "stop").catch(() => {}); proc?.kill(); });
@@ -66,12 +72,15 @@ test.skipIf(!available)("sign in through the control plane: user created, sessio
     expect(annaMe.user.role).toBe("member");
 });
 
-test.skipIf(!available)("gmail refused by the control plane shows on Hyper's login page", async () => {
+test.skipIf(!available)("gmail refused by the control plane returns to Hyper's login page with one fixed message and no session", async () => {
     const ctx = await hyper();
     await ctx.fns.auth.createUser({ name: "Nikolai", email: "niquola@health-samurai.io", password: "password-123" });
     const res = await signIn(ctx, { sub: "g-x", email: "x@gmail.com", name: "X", hd: undefined });
-    expect(res.headers.get("location")).toContain("/auth/login?error=");
-    expect(decodeURIComponent(res.headers.get("location")!)).toContain("health-samurai.io");
+    // The callback says the same sentence for every failure: what the provider answered is not shown to whoever
+    // is at the sign-in page.
+    expect(decodeURIComponent(res.headers.get("location")!)).toBe("/auth/login?error=Sign-in could not be completed");
+    expect(cookieOf(res, ctx.fns.procs.auth.cookieName({}))).toBe("");
+    expect((await ctx.fns.auth.listUsers({})).map((u: any) => u.email)).toEqual(["niquola@health-samurai.io"]);
 });
 
 test.skipIf(!available)("expired short session renews silently; disabling the user at the control plane ends it", async () => {
@@ -123,7 +132,10 @@ test.skipIf(!available)("OIDC-only mode: no password form, password and legacy s
     const anon = await ctx.fns.procs.http.dispatch({ method: "GET", url: "/agent/ab", headers: { accept: "text/html" } });
     expect(anon.status).toBe(303);
     expect(anon.headers.get("location")).toContain("/auth/login");
-    expect((await ctx.fns.procs.http.dispatch({ method: "GET", url: "/auth/setup" })).headers.get("location")).toBe("/auth/login");
+    // Setup is never offered: refused at the local-only door (http.guardRequest, 403) or sent to sign-in by the route.
+    const setup = await ctx.fns.procs.http.dispatch({ method: "GET", url: "/auth/setup" });
+    expect(setup.status === 403 || setup.headers.get("location") === "/auth/login").toBe(true);
+    expect(await setup.text()).not.toContain("<form");
     const page = await (await ctx.fns.procs.http.dispatch({ method: "GET", url: "/auth/login" })).text();
     expect(page).toContain("Sign in with");
     expect(page).not.toContain('name="password"');

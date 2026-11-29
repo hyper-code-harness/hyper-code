@@ -32,10 +32,10 @@ beforeEach(() => {
         expect(opts.cmd[0]).toBe("/usr/bin/security");
         expect(opts.timeout).toBe(5000);
         expect(opts.killSignal).toBe("SIGKILL");
-        const service = opts.cmd[opts.cmd.indexOf("-s") + 1];
+        const service = String(opts.cmd[opts.cmd.indexOf("-s") + 1]);
         if (opts.cmd[1] === "add-generic-password") {
             writes++;
-            stored.set(service, opts.cmd[opts.cmd.indexOf("-w") + 1]);
+            stored.set(service, String(opts.cmd[opts.cmd.indexOf("-w") + 1]));
             return { exited: Promise.resolve(0) };
         }
         reads++;

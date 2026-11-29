@@ -17,20 +17,5 @@ export default async function (
         const agent = (ctx.state as any).agent?.[agentId] ?? await ctx.fns.session.load({ id: agentId });
         if (!agent) return "";
         const goal: any = agent.goal;
-        const statement = String(goal?.statement ?? "").trim();
-        const edit = { popup: { method: "agent.goalPopup", params: { agentId } } };
-        // Always there, so a goal can be set from the same place: grey while the chat has no goal.
-        if (!statement) return ctx.fns.w.iconButton({ icon: "target", label: "No goal — click to set one", action: edit, marks: { action: "goal", entity: "agent", id: agentId, status: "none" } });
-        const status = String(goal.status ?? "active");
-        // Running: the checker will hold the agent to it — the only state drawn in colour. Otherwise grey, and the
-        // tooltip says why it is off: paused by the person, reached, or the checker's last verdict.
-        const state = goal.enabled ? "active" : status === "achieved" ? "reached" : status === "active" ? "paused" : status.replace(/_/g, " ");
-        const short = statement.length > 140 ? statement.slice(0, 139) + "…" : statement;
-        return ctx.fns.w.iconButton({
-            icon: "target",
-            label: `Goal ${state}: ${short} — click to edit`,
-            tone: goal.enabled ? "info" : undefined,
-            action: edit,
-            marks: { action: "goal", entity: "agent", id: agentId, status: state.replace(/ /g, "-") },
-        });
+        return ctx.fns.agent.goalBadgeDraw({ agentId, statement: goal?.statement, status: goal?.status, enabled: !!goal?.enabled });
 }

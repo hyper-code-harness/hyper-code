@@ -55,3 +55,21 @@ export async function mkTestCtx(opts: { db?: string | false; env?: Record<string
 
     return ctx;
 }
+
+// The ctx a design board has (plugins/wireframer render.entry.ts): every function of the registry, but an empty
+// ctx.state, no env and no session. A function that reads the database, a live agent or a registry kept in
+// ctx.state fails here, so a test of an `xDraw` function that passes on it has drawn from its opts alone
+// (docs/draw-functions.md).
+export async function mkDrawCtx(): Promise<any> {
+    const registry = (await mkTestCtx()).state.registry;
+    const bare: any = { state: {}, env: {}, session: null };
+    const at = (node: any): any => new Proxy(node, {
+        get(target, key) {
+            const v = target[key as any];
+            if (typeof v === "function") return (opts?: any) => v(bare, null, opts);
+            return v && typeof v === "object" ? at(v) : v;
+        },
+    });
+    bare.fns = at(registry);
+    return bare;
+}

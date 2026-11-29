@@ -3,7 +3,7 @@
  *
  * Shown in the chat input before the context ring while at least one bash/eval job of the chat runs (also after the agent's turn has
  * ended); empty otherwise. A click opens jobs.popup with the list, the logs and Stop. Re-fetched by its live region
- * (GET /jobs/:id/badge) when a job starts or ends.
+ * (GET /jobs/:id/badge) when a job starts or ends. Counts the jobs; the badge itself is drawn by jobs.badgeDraw.
  * @param opts.agentId Agent (chat) whose jobs are counted.
  */
 export default async function (ctx: Context, _session: Session | null, opts: {
@@ -17,14 +17,5 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         params: [agentId],
     }) as Array<{ n: number; since: number | null }>;
     const n = Number(rows[0]?.n ?? 0);
-    if (!n) return "";
-    const label = `${n} job${n === 1 ? "" : "s"}`;
-    // An icon with the count as an unread-style mark in its corner, like the other icon buttons.
-    return ctx.fns.w.iconButton({
-        icon: "hourglass-medium",
-        label: `${label} running in the background — click to see or stop`,
-        badge: n,
-        action: { popup: { method: "jobs.popup", params: { agentId } } },
-        marks: { action: "jobs", entity: "agent", id: agentId },
-    });
+    return ctx.fns.jobs.badgeDraw({ agentId, running: n });
 }

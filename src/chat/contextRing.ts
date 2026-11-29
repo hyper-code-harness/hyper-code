@@ -2,7 +2,8 @@
  * Draws the context ring of a chat: how full the model's context window was on the last request.
  *
  * Grey up to 70 %, amber to 90 %, red beyond; the tooltip gives the exact numbers and a click opens the
- * compact form. Without a known window it shows the token count alone. Empty before the first answer.
+ * compact form. Without a known window it shows the token count alone. Empty before the first answer. Reads the
+ * agent and the usage of its last answer; the ring itself is drawn by chat.contextRingDraw.
  * @param opts.agentId Agent whose context is measured.
  */
 export default async function (ctx: Context, _session: Session | null, opts: {
@@ -20,13 +21,5 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     try { usage = last ? JSON.parse(last.payload).usage ?? null : null; } catch { usage = null; }
     const used = usage ? Number(usage.prompt_tokens ?? 0) + Number(usage.completion_tokens ?? 0) : 0;
     if (!used) return "";
-    const window = Number(ctx.fns.compaction.contextWindow({ model: String(agent.model) }) ?? 0);
-    const k = (n: number) => n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
-    const share = window > 0 ? Math.min(1, used / window) : 0;
-    const title = window > 0 ? `Context ${k(used)} of ${k(window)} · ${Math.round(share * 100)}% — click to compact` : `Context ${k(used)} tokens — click to compact`;
-    const action = { popup: { method: "chat.compactPopup", params: { agentId: id } } };
-    // Without a known window there is no share to draw: the token count is the ring's label.
-    return window > 0
-        ? ctx.fns.w.ring({ value: share * 100, size: 16, action, title })
-        : ctx.fns.w.ring({ value: 0, size: 16, label: k(used), action, title });
+    return ctx.fns.chat.contextRingDraw({ agentId: id, used, window: ctx.fns.compaction.contextWindow({ model: String(agent.model) }) });
 }

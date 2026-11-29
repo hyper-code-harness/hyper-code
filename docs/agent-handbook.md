@@ -245,6 +245,7 @@ fetch a plain value into the transcript.
 docs/architecture.md          DB schema, queue/worker, fork semantics, channels, recovery
 docs/settings.md              declaring keys ($setting_), instance files, resolution order
 docs/canvas-views.md          @view functions, @live topics, canvas kinds
+docs/draw-functions.md        xDraw: drawing apart from reading, for boards and tests
 docs/function-tags.md         declaring a new function tag
 docs/jobs.md                  background jobs, wake, cron, watch
 docs/team-delegation.md       delegation, team panel, finishTask contract

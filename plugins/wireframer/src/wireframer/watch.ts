@@ -27,10 +27,20 @@ export default async function (
     if (known) return { folder: doc.folder, watching: true, started: false };
     const manifest = doc.files[0]!.path;
     let timer: ReturnType<typeof setTimeout> | null = null, busy = false, again = false;
+    // What the design names outside its folder (studio.json kits and styles) is watched too, and anew when the
+    // manifest names other folders.
+    let outside: Array<{ close: () => void }> = [], outsideDirs = "";
+    const follow = (design: types.wireframer.Design) => {
+        const dirs = [...new Set([...design.kits.map(k => k.dir), ...design.styles.map(s => path.dirname(s.path))])].sort();
+        if (dirs.join("\n") === outsideDirs) return;
+        for (const other of outside) other.close();
+        outside = []; outsideDirs = dirs.join("\n");
+        for (const dir of dirs) { try { const w = fs.watch(dir, changed); w.on("error", () => {}); outside.push(w); } catch {} }
+    };
     const entry = {
         digest: opts.digest ?? doc.digest,
         check: () => check(),
-        close: () => { if (timer) clearTimeout(timer); watcher.close(); for (const other of library) other.close(); watchers.delete(folder); if (!watchers.size && state.sweep) { clearInterval(state.sweep); state.sweep = null; } },
+        close: () => { if (timer) clearTimeout(timer); watcher.close(); for (const other of [...library, ...outside]) other.close(); watchers.delete(folder); if (!watchers.size && state.sweep) { clearInterval(state.sweep); state.sweep = null; } },
     };
     const check = async (): Promise<void> => {
         if (busy) { again = true; return; }
@@ -41,7 +51,9 @@ export default async function (
             if (!tabs.length) { entry.close(); return; }
             // A manifest that is broken while it is being typed is not a change to show; the next save is.
             const now = await ctx.fns.wireframer.document({ project: opts.project, file: manifest }).catch(() => null);
-            if (!now || now.digest === entry.digest || watchers.get(folder) !== entry) return;
+            if (!now || watchers.get(folder) !== entry) return;
+            follow(now);
+            if (now.digest === entry.digest) return;
             entry.digest = now.digest;
             for (const tab of tabs) await ctx.fns.canvas.refresh({ agentId: tab.agent_id, itemId: Number(tab.id) }).catch(() => null);
         } catch (error: any) {
@@ -60,6 +72,7 @@ export default async function (
         try { const w = fs.watch(dir, () => { delete state.library; changed(); }); w.on("error", () => {}); library.push(w); } catch {}
     }
     watcher.on("error", () => entry.close());
+    follow(doc);
     watchers.set(folder, entry);
     // A design whose last tab was closed gets no more file events to notice it by: one slow sweep for all watchers.
     state.sweep ??= setInterval(() => { for (const each of [...watchers.values()]) void each.check?.().catch(() => null); }, 60_000);

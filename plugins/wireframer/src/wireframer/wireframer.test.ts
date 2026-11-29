@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BOARDS, PARTS, designFixture } from "../../test/fixture";
 
@@ -124,7 +124,7 @@ describe("wireframer.document", () => {
         expect(doc.boards.map((b: any) => [b.id, !!b.error])).toEqual([["list", false], ["spin", true], ["reach", true], ["probe", false], ["detail", false]]);
         expect(doc.problems).toEqual([
             { boardId: "spin", kind: "render", message: "The board did not finish in 0.4 s and was stopped" },
-            { boardId: "reach", kind: "render", message: "A board draws with widgets only: ctx.fns.procs.db.select is not available (ctx.fns.w.*, ctx.fns.markdown.*, ctx.fns.wireframer.cards)" },
+            { boardId: "reach", kind: "render", message: "A board draws with widgets only: ctx.fns.procs.db.select is not available (ctx.fns.w.*, ctx.fns.markdown.*, ctx.fns.wireframer.cards, ctx.fns.diagramer.flow|scenario|selectable|sketch.*, ctx.fns.diagrams.*, ctx.fns.svg.flowHelpers)" },
         ]);
         // a board sees neither the server's state nor its environment
         expect(doc.html).toContain('<b data-widget-id="probe.state">0/0</b>');
@@ -241,6 +241,81 @@ describe("wireframer.document", () => {
         expect(doc.html).toContain('data-widget-id="shared.head"');
         expect(doc.html).toContain("in 01");
         expect(doc.files.map((x: any) => x.path)).toEqual(["designs/people/studio.json", "designs/people/parts/frame.ts", "designs/people/boards/shared.ts", "designs/people/boards/lost.ts", "designs/people/boards/list.ts"]);
+    });
+
+    test("a kit named in studio.json: boards call another project's widgets by its namespace, and the kit's names are its own", async () => {
+        const f = await fixture({ boards: ["list"] });
+        // A kit lives outside the design and outside the project. It takes the name `procs.ui`, which the server
+        // has functions under too (ctx.fns.procs.ui.badge exists here): a board must get the kit's, never the server's.
+        const kit = join(f.project, "..", "kit-" + f.project.split("/").pop());
+        mkdirSync(kit, { recursive: true });
+        cleanups.push(() => rmSync(kit, { recursive: true, force: true }));
+        writeFileSync(join(kit, "esc.ts"), `export default function (_ctx: any, _s: any, opts: { text: string }): string { return String(opts.text).replace(/</g, "&lt;"); }\n`);
+        writeFileSync(join(kit, "badge.ts"), `export default function (ctx: any, _s: any, opts: { id: string; text: string }): string {\n    return '<b class="kit-badge" data-widget-id="' + opts.id + '">' + ctx.fns.procs.ui.esc({ text: opts.text }) + "</b>";\n}\n`);
+        // a kit function may use the library, like a board; it gets no more of the server than a board does
+        writeFileSync(join(kit, "row.ts"), `export default function (ctx: any, _s: any, opts: { id: string; label: string }): string { return ctx.fns.w.listRow({ widgetId: opts.id, label: opts.label }); }\n`);
+        writeFileSync(join(kit, "reach.ts"), `export default async function (ctx: any): Promise<string> { await ctx.fns.procs.db.select({ sql: "SELECT 1", params: [] }); return ""; }\n`);
+        writeFileSync(join(kit, "state.ts"), `export default function (ctx: any): string { return Object.keys(ctx.state).length + "/" + Object.keys(ctx.env).length; }\n`);
+        writeFileSync(join(kit, "badge.test.ts"), `throw new Error("a test file is not a kit function");\n`);
+        writeFileSync(join(kit, "kit.css"), `.kit-badge{color:teal}</style>`);
+        const board = (body: string) => `export default async function (ctx: any, d: types.wireframer.Scope): Promise<string> {\n    const ui = ctx.fns.procs.ui;\n    return d.board({ title: "Kit", body: ${body} });\n}\n`;
+        writeFileSync(join(f.folder, "boards", "list.ts"), board(`ui.badge({ id: d.id + ".vital", text: "<72>" }) + ui.row({ id: "list.row", label: "Row" }) + '<i data-widget-id="list.state">' + ui.state({}) + "</i>"`));
+        writeFileSync(join(f.folder, "boards", "server.ts"), board(`ui.avatar({ name: "Ann" })`));
+        writeFileSync(join(f.folder, "boards", "deep.ts"), board(`await ui.reach({})`));
+        writeFileSync(join(f.folder, "design.css"), ".own{color:red}");
+        const manifest = (extra: Record<string, unknown>) => writeFileSync(join(f.folder, "studio.json"), JSON.stringify({ version: 2, title: "People", boards: ["list", "server", "deep"], ...extra }));
+        manifest({ kits: { "procs.ui": kit }, styles: [join(kit, "kit.css")] });
+        const draw = () => f.ctx.fns.wireframer.document({ project: f.project, file: f.file });
+        const doc = await draw();
+        expect(typeof f.ctx.fns.procs.ui.avatar).toBe("function");
+        expect(doc.kits).toEqual([{ name: "procs.ui", dir: realpathSync(kit), functions: 5 }]);
+        expect(doc.boards.map((b: any) => [b.id, b.error ?? ""])).toEqual([
+            ["list", ""],
+            // the server has procs.ui.avatar; the kit does not, and the kit owns the name
+            ["server", "ctx.fns.procs.ui.avatar does not exist: the kit procs.ui has no avatar.ts"],
+            ["deep", "A board draws with widgets only: ctx.fns.procs.db.select is not available (ctx.fns.w.*, ctx.fns.markdown.*, ctx.fns.wireframer.cards, ctx.fns.diagramer.flow|scenario|selectable|sketch.*, ctx.fns.diagrams.*, ctx.fns.svg.flowHelpers, ctx.fns.procs.ui.*)"],
+        ]);
+        // drawn by the kit, its inner call resolved to the kit; its widgets are selectable like any other
+        expect(doc.html).toContain('<b class="kit-badge" data-widget-id="list.vital">&lt;72></b>');
+        expect(doc.html).toContain('<i data-widget-id="list.state">0/0</i>');
+        expect(doc.boards[0].ids).toEqual(["screen.list", "list.vital", "list.row", "list.state"]);
+        // the line of the board that called the kit, as for a widget of the library
+        expect(doc.boards[0].where["list.row"]).toEqual({ file: "designs/people/boards/list.ts", line: 3 });
+        // the kit's sheet comes before the design's own, and cannot close the style element it is inlined into
+        expect(doc.css).toBe(".kit-badge{color:teal}<\\/style>\n.own{color:red}");
+        expect(doc.styles).toEqual([{ path: realpathSync(join(kit, "kit.css")), bytes: 30 }]);
+
+        // An edited kit function is a new drawing, with nothing to reload…
+        const before = doc.digest;
+        expect((await draw()).digest).toBe(before);
+        writeFileSync(join(kit, "badge.ts"), `export default function (_ctx: any, _s: any, opts: { id: string; text: string }): string { return '<b data-widget-id="' + opts.id + '">v2</b>'; }\n`);
+        const again = await draw();
+        expect(again.digest).not.toBe(before);
+        expect(again.html).toContain('<b data-widget-id="list.vital">v2</b>');
+        // …and so is an edited sheet.
+        writeFileSync(join(kit, "kit.css"), ".kit-badge{color:navy}");
+        expect((await draw()).css).toBe(".kit-badge{color:navy}\n.own{color:red}");
+
+        // What cannot be a kit is said, and the design is still drawn: a board that needs the kit fails by itself.
+        manifest({ kits: { w: kit, "Bad Name": kit, "procs.ui": join(kit, "nope"), empty: join(f.folder, "boards", "..", "..") }, styles: [join(kit, "nope.css"), join(kit, "badge.ts"), 7] });
+        const odd = await draw();
+        expect(odd.kits).toEqual([]);
+        expect(odd.problems.filter((p: any) => p.kind === "design").map((p: any) => p.message)).toEqual([
+            "kits: w: ctx.fns.w.* is the library every board already has; give the kit another name",
+            'kits: Bad Name: a kit is named like a namespace, e.g. "procs.ui"',
+            "kits: procs.ui: folder not found: " + join(kit, "nope"),
+            "kits: empty: no function files (<name>.ts) in " + join(f.folder, "boards", "..", ".."),
+            "styles: " + join(kit, "nope.css") + ": file not found",
+            "styles: " + join(kit, "badge.ts") + ": not a .css file",
+            "styles: 7: expected the path of a .css file",
+        ]);
+        // without the kit the name is the server's again, which a board may not call
+        expect(odd.boards[0].error).toContain("A board draws with widgets only: ctx.fns.procs.ui.badge is not available");
+        manifest({ kits: ["procs.ui"], styles: "kit.css" });
+        expect((await draw()).problems.filter((p: any) => p.kind === "design").map((p: any) => p.message)).toEqual(['kits: expected { "<namespace>": "<folder>" }', 'styles: expected ["<file.css>", …]']);
+        // a design without kits says so
+        manifest({});
+        expect(await draw()).toMatchObject({ kits: [], styles: [], css: ".own{color:red}" });
     });
 
     test("an edited board is drawn from its new source, with nothing to reload", async () => {

@@ -1,7 +1,7 @@
 // The open tab follows the design folder (a real file-system watcher, so an integration test): an edited
 // board, part, stylesheet or manifest draws the tab again — and only a real change does.
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BOARDS, PARTS, designFixture } from "../../test/fixture";
 
@@ -96,4 +96,40 @@ test("a saved widget of the library draws the open tab again", async () => {
         await Bun.sleep(400);
         expect(await version()).toBe(settled);
     } finally { delete ctx.state.registry.w.wfProbe; }
+}, 30_000);
+
+test("a kit named in studio.json is followed too: an edited kit widget or kit stylesheet draws the open tab again", async () => {
+    const f = await designFixture({ boards: ["list"] });
+    cleanups.push(f.cleanup);
+    const { ctx } = f;
+    // outside the design and outside the project, as another project's widget library is
+    const kit = join(f.project, "..", "kit-" + f.project.split("/").pop());
+    mkdirSync(kit, { recursive: true });
+    cleanups.push(() => rmSync(kit, { recursive: true, force: true }));
+    const tag = (text: string) => `export default function (_ctx: any, _s: any, opts: { id: string }): string { return '<b data-widget-id="' + opts.id + '">${text}</b>'; }\n`;
+    writeFileSync(join(kit, "tag.ts"), tag("kit one"));
+    writeFileSync(join(kit, "kit.css"), ".k{color:teal}");
+    writeFileSync(join(f.folder, "boards", "list.ts"), `export default async function (ctx: any, d: types.wireframer.Scope): Promise<string> { return d.board({ title: "Kit", body: ctx.fns.demo.kit.tag({ id: "list.tag" }) }); }\n`);
+    writeFileSync(join(f.folder, "studio.json"), JSON.stringify({ version: 2, title: "People", boards: ["list"], kits: { "demo.kit": kit }, styles: [join(kit, "kit.css")] }));
+    const opened = await f.as.fns.wireframer.open({ file: f.file });
+    const version = async () => Number((await ctx.fns.procs.db.select({ sql: "SELECT version FROM canvas_items WHERE id = ?", params: [opened.id] }))[0].version);
+    const frame = async () => await (await ctx.fns.canvas.htmlFrame({ agentId: f.agent.id, itemId: opened.id })).text();
+    expect(await frame()).toContain("kit one");
+    await Bun.sleep(250);   // the file-system watchers are listening
+    let seen = await version();
+    for (const [what, change, expected] of [
+        ["a kit widget", () => writeFileSync(join(kit, "tag.ts"), tag("kit two")), "kit two"],
+        ["the kit's stylesheet", () => writeFileSync(join(kit, "kit.css"), ".k{color:navy}"), ".k{color:navy}"],
+    ] as Array<[string, () => void, string]>) {
+        change();
+        const next = await until(version, v => v > seen);
+        expect([what, next > seen]).toEqual([what, true]);
+        seen = next;
+        expect(await frame()).toContain(expected);
+    }
+    // closing the watcher lets go of the kit folder as well: a later edit there draws nothing
+    await ctx.fns.wireframer.unwatch({});
+    writeFileSync(join(kit, "tag.ts"), tag("kit three"));
+    await Bun.sleep(400);
+    expect(await version()).toBe(seen);
 }, 30_000);

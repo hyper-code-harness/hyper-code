@@ -18,6 +18,24 @@ designs/mini-crm/
 
 Optional keys of `studio.json`: `lang`, `columns` (boards per row, default 3), `boardWidth` (px, default 740). A board name is a lower-camel identifier and is also the board id.
 
+**Another project's widgets (a kit).** To draw screens of another project with its own widget library, name the library in `studio.json`:
+
+```json
+{ "version": 2, "title": "Vitals", "boards": ["vitals"],
+  "kits":   { "procs.ui": "~/hw-uswr-prompts/procs/src/procs/ui" },
+  "styles": ["~/hw-uswr-prompts/build/app.css"] }
+```
+
+`kits` maps a namespace to a folder: every `<fn>.ts` of the folder that default-exports `(ctx, session, opts) => string` is callable from a board as `ctx.fns.<namespace>.<fn>(opts)`, with sample data as literals. `styles` lists finished `.css` files (up to 8, 2 MB each) put on the page before `design.css`. Paths are absolute, start with `~/`, or are relative to the design folder; these are the only files of a design that may live outside it, and they are trusted code like the boards — opening the design runs them. The tab follows the kit folder: an edited kit widget or stylesheet redraws it.
+
+What to know before using one:
+- The namespace is the kit's own. `ctx.fns.procs.ui.badge` is the kit's `badge.ts` or an error naming the missing file — never a function Hyper has under the same name. A kit cannot be named `w`, `markdown`, `wireframer`, `diagramer`, `diagrams` or `svg`.
+- A kit function gets what a board gets: other kit functions and the library, an empty `ctx.state`, no database. One that needs more fails its board with a message naming the call.
+- A stylesheet must be already built. A Tailwind source is not compiled here, so a class the built sheet does not contain is not styled: take the sheet from a build that covers the classes the boards use.
+- An element is selectable only if the kit gives it `data-widget-id`, and the ids must be unique in the design like any others. Ids a kit makes up for inner parts (`pulse`, `step-up`) repeat as soon as two boards use the same widget: `wireframer.check` reports them.
+- The line of a kit widget is found by its id as text, not by the call, unless the kit function takes `widgetId`.
+- Not checked: how a kit's base styles and Hyper's widgets look on one board beyond a simple case. Look at the picture (`wireframer.snapshot`) when a board mixes them.
+
 A board file default-exports `(ctx, d) => string | Promise<string>`: it builds its screen from `ctx.fns.w.*` with stable `widgetId` / `data-widget-id` values and returns `d.board({ title, body })`, which adds the `screen.<id>` root and the caption `<number> / <title>`. `d.board({ title, body, width: 390 })` gives that board a width of its own — a phone screen beside desktop ones. `d` (`types.wireframer.Scope`) is where the board is drawn: `d.id`, `d.number`, `d.title`, `d.folder`, `d.board`, and `d.parts`. Write it as ordinary readable code; data is a literal in the file. A complete board:
 
 ```ts
@@ -43,7 +61,7 @@ export default function (ctx: Context, d: types.wireframer.Scope, opts: { title:
 
 A widget id holds only letters, digits, `.`, `_` and `-` (up to 160 characters), is unique across the design, and never depends on a label, a position, an array index or anything else that an edit changes (a status, a column). Layout helpers inside a board: classes `wf-grid` (three columns), `wf-cols` (two), `wf-stack`; `wireframer.cards` renders a run of cards with rows (it is async: await it). A board grows with its content. Board and part files may import only `bun`, `node:*` and npm packages. A relative import — another board, a file elsewhere in the project — is refused with a message and the board is not run; share through `parts/`.
 
-**A board only draws.** Boards run in a short-lived worker, outside the server. The `ctx` a board gets has `ctx.fns.w.*`, `ctx.fns.markdown.*` and `ctx.fns.wireframer.cards` — nothing else: no database, no `ctx.state`, no other plugin; calling anything else fails that board with a message naming the function. Sample data is a literal in the file. Limits: a source file 200 KB, one board's HTML 2 MB, 10 s to draw a board (a board that never returns is stopped, the others are drawn). Commit the folder only when asked.
+**A board only draws.** Boards run in a short-lived worker, outside the server. The `ctx` a board gets has `ctx.fns.w.*`, `ctx.fns.markdown.*`, `ctx.fns.wireframer.cards` and the diagram drawing functions (`diagramer.flow/scenario/selectable`, `diagrams.*`, `svg.flowHelpers` — see the diagramer plugin) — nothing else: no database, no `ctx.state`, no other plugin; calling anything else fails that board with a message naming the function. Sample data is a literal in the file. Limits: a source file 200 KB, one board's HTML 2 MB, 10 s to draw a board (a board that never returns is stopped, the others are drawn). Commit the folder only when asked.
 
 **Starting.** `wireframer.create({ file: 'designs/billing', title: 'Billing', boards: ['invoices', 'newInvoice'] })` writes `studio.json` and one small working board per name; edit from there. `wireframer.check({ file })` draws a design without opening it and returns its boards and `problems`.
 

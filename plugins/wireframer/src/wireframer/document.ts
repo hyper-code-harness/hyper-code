@@ -1,7 +1,7 @@
 /**
  * Loads a Wireframer design folder and renders its boards, one board at a time.
  *
- * A design is a plain folder: `studio.json` (version 2: title, lang and the ordered board names), `boards/<name>.ts` with one default-exported function per board, `parts/<name>.ts` for what the boards of this design share, and an optional `design.css`. Nothing is mounted or registered. The board functions run in a worker that lives for one drawing (render.entry.ts): an edited file is simply read again, nothing of a board stays in the server, and a board that never returns is stopped after 10 s. A board that is missing, throws, lacks its `screen.<id>` root or repeats a widget id does not fail the design: it is listed in `problems`, and a failed board becomes an error card in its place. Problems of the design as a whole (its parts folder, an oversized design.css) have boardId "". A board or part may import only `bun`, `node:*` and npm packages: a relative import is refused, because nothing would notice an edit of that file. The drawing is kept by its digest — the design's sources and the stamp of the widget library (wireframer.library) — so asking again for an unchanged design does not run the boards again; `fresh` does.
+ * A design is a plain folder: `studio.json` (version 2: title, lang and the ordered board names), `boards/<name>.ts` with one default-exported function per board, `parts/<name>.ts` for what the boards of this design share, and an optional `design.css`. `studio.json` may also name what lives outside the folder: `kits` ({ "<namespace>": "<folder>" } — another project's widget functions, callable from a board as `ctx.fns.<namespace>.<fn>`) and `styles` (finished .css files put before design.css); those are trusted like the boards. Nothing is mounted or registered. The board functions run in a worker that lives for one drawing (render.entry.ts): an edited file is simply read again, nothing of a board stays in the server, and a board that never returns is stopped after 10 s. A board that is missing, throws, lacks its `screen.<id>` root or repeats a widget id does not fail the design: it is listed in `problems`, and a failed board becomes an error card in its place. Problems of the design as a whole (its parts folder, an oversized design.css) have boardId "". A board or part may import only `bun`, `node:*` and npm packages: a relative import is refused, because nothing would notice an edit of that file. The drawing is kept by its digest — the design's sources and the stamp of the widget library (wireframer.library) — so asking again for an unchanged design does not run the boards again; `fresh` does.
  * @param opts.project Absolute root of the trusted local project containing the design.
  * @param opts.file Project-relative design folder or its studio.json.
  * @param opts.fresh Draw again even when the sources did not change (a widget of the library was edited). @default false
@@ -21,7 +21,7 @@ export default async function (
         timeoutMs?: number;
     },
 ): Promise<types.wireframer.Design> {
-    const fs = await import("node:fs/promises"); const path = await import("node:path");
+    const fs = await import("node:fs/promises"); const path = await import("node:path"); const os = await import("node:os");
     if (!path.isAbsolute(opts.project)) throw new Error("Expected absolute project root");
     const root = await fs.realpath(opts.project);
     // Containment by relative path, so it also holds for a project at "/" and for the project folder itself.
@@ -98,6 +98,55 @@ export default async function (
         }
     } catch (e: any) { problems.push({ boardId: "", kind: "design", message: says(e) }); }
 
+    // What studio.json names outside the design. These are trusted like the boards — opening a design runs them —
+    // and, unlike the design's own files, may live anywhere on this machine: a widget kit is another project's
+    // code. A path is absolute, starts with ~/ or is relative to the design folder.
+    const elsewhere = (where: string) => path.resolve(folder, where.startsWith("~/") ? path.join(os.homedir(), where.slice(2)) : where);
+    const outsideSeen: unknown[] = [];
+    // kits: { "<namespace>": "<folder>" } — every function file of the folder (<fn>.ts default-exporting
+    // (ctx, session, opts) => string) is callable from a board as ctx.fns.<namespace>.<fn>.
+    const kits: Array<{ name: string; dir: string; files: Record<string, string> }> = [];
+    const LIBRARY = ["w", "markdown", "wireframer", "diagramer", "diagrams", "svg"];
+    if (doc.kits != null && (typeof doc.kits !== "object" || Array.isArray(doc.kits))) problems.push({ boardId: "", kind: "design", message: 'kits: expected { "<namespace>": "<folder>" }' });
+    const askedKits = doc.kits && typeof doc.kits === "object" && !Array.isArray(doc.kits) ? Object.entries(doc.kits as Record<string, unknown>) : [];
+    if (askedKits.length > 8) problems.push({ boardId: "", kind: "design", message: `kits: ${askedKits.length} kits, only the first 8 are loaded` });
+    for (const [name, where] of askedKits.slice(0, 8)) {
+        try {
+            if (!/^[a-z][a-zA-Z0-9]{0,39}(\.[a-z][a-zA-Z0-9]{0,39}){0,3}$/.test(name)) throw new Error('a kit is named like a namespace, e.g. "procs.ui"');
+            if (LIBRARY.includes(name.split(".")[0]!)) throw new Error(`ctx.fns.${name.split(".")[0]}.* is the library every board already has; give the kit another name`);
+            if (typeof where !== "string" || !where.trim()) throw new Error("expected the folder of the kit");
+            const dir = await fs.realpath(elsewhere(where)).catch(() => { throw new Error("folder not found: " + where); });
+            if (!(await fs.stat(dir)).isDirectory()) throw new Error("not a folder: " + where);
+            const found = (await fs.readdir(dir)).filter(n => /^[a-z][A-Za-z0-9]*\.ts$/.test(n)).sort();
+            if (found.length > 500) throw new Error(`${found.length} function files; a kit holds at most 500`);
+            const map: Record<string, string> = {};
+            for (const n of found) {
+                const st = await fs.stat(path.join(dir, n)).catch(() => null);
+                if (!st?.isFile()) continue;
+                map[n.slice(0, -3)] = path.join(dir, n);
+                outsideSeen.push([name, n, st.mtimeMs, st.size]);
+            }
+            if (!Object.keys(map).length) throw new Error("no function files (<name>.ts) in " + where);
+            kits.push({ name, dir, files: map });
+        } catch (e: any) { problems.push({ boardId: "", kind: "design", message: `kits: ${name.slice(0, 60)}: ` + says(e) }); }
+    }
+    // styles: ["<file.css>", …] — finished stylesheets (a kit's, already built) put on the page before design.css.
+    const styles: Array<{ path: string; bytes: number }> = [];
+    let outsideCss = "";
+    if (doc.styles != null && !Array.isArray(doc.styles)) problems.push({ boardId: "", kind: "design", message: 'styles: expected ["<file.css>", …]' });
+    for (const where of Array.isArray(doc.styles) ? doc.styles.slice(0, 8) : []) {
+        try {
+            if (typeof where !== "string" || !where.trim()) throw new Error("expected the path of a .css file");
+            const full = await fs.realpath(elsewhere(where)).catch(() => { throw new Error("file not found"); });
+            const st = await fs.stat(full);
+            if (!st.isFile() || !full.endsWith(".css")) throw new Error("not a .css file");
+            if (st.size > 2_000_000) throw new Error("larger than 2 MB and was not applied");
+            outsideCss += (await fs.readFile(full, "utf8")).replace(/<\//g, "<\\/") + "\n";
+            styles.push({ path: full, bytes: st.size });
+            outsideSeen.push(["", full, st.mtimeMs, st.size]);
+        } catch (e: any) { problems.push({ boardId: "", kind: "design", message: `styles: ${String(where).slice(0, 120)}: ` + says(e) }); }
+    }
+
     // What the boards share. A part that cannot be read fails the boards that call it, not the design.
     const parts: Record<string, string> = {};
     let partNames: string[] = [];
@@ -140,7 +189,7 @@ export default async function (
     if (cssFile) files.push({ id: "", path: path.relative(root, cssFile), source: cssSource });
     // The widget library is part of what a drawing is made of: an edited widget is a new drawing.
     const library = await ctx.fns.wireframer.library({});
-    const digest = Bun.hash(JSON.stringify([files, sources.map(b => [b.id, b.error ?? ""]), problems, library.stamp])).toString(36);
+    const digest = Bun.hash(JSON.stringify([files, sources.map(b => [b.id, b.error ?? ""]), problems, library.stamp, outsideSeen])).toString(36);
     const kept: Map<string, { design: types.wireframer.Design; ms: number }> = (((ctx.state as any).wireframer ??= {}).drawn ??= new Map());
     const last = kept.get(folder);
     // A drawing made under another deadline is not the same drawing: a board may have been stopped by it.
@@ -161,7 +210,7 @@ export default async function (
             const known: Record<string, string> = {};
             const walk = (node: any, name: string, depth: number) => { for (const key of Object.keys(node ?? {})) { const v = node[key], full = name ? name + "." + key : key; if (typeof v === "function") { if (v.meta?.abs) known[full] = v.meta.abs; } else if (v && typeof v === "object" && depth < 3) walk(v, full, depth + 1); } };
             walk(ctx.state.registry, "", 0);
-            await ask({ op: "init", files: known });
+            await ask({ op: "init", files: known, kits: Object.fromEntries(kits.map(k => [k.name, k.files])) });
         }
         const id = ++sent;
         let timer: ReturnType<typeof setTimeout>;
@@ -281,7 +330,8 @@ export default async function (
     // problems of the design itself come after those of its boards
     problems.sort((a, b) => Number(a.boardId === "") - Number(b.boardId === ""));
     const design: types.wireframer.Design = {
-        title: doc.title, folder: relFolder, digest, html: html.join(""), css,
+        title: doc.title, folder: relFolder, digest, html: html.join(""), css: outsideCss + css,
+        kits: kits.map(k => ({ name: k.name, dir: k.dir, functions: Object.keys(k.files).length })), styles,
         boardWidth: within(doc.boardWidth, 320, 1600, 740), columns: within(doc.columns, 1, 6, 3), lang: typeof doc.lang === "string" && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(doc.lang) ? doc.lang : "en",
         boards, files, problems,
     };

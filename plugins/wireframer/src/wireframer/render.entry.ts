@@ -13,10 +13,17 @@ import { createRequire } from "node:module";
 declare var self: Worker;
 
 const require = createRequire(import.meta.url);
-/** What a board or a part may call: the widgets, Markdown, and this plugin's two helpers. */
-const ALLOWED = (name: string) => name.startsWith("w.") || name.startsWith("markdown.") || name === "wireframer.board" || name === "wireframer.cards";
+/** What a board or a part may call: the widgets, Markdown, this plugin's two helpers, and the diagram drawing functions (diagramer flow/scenario/selectable and sketch.*, diagrams.*, svg.flowHelpers). */
+const ALLOWED = (name: string) => name.startsWith("w.") || name.startsWith("markdown.") || name === "wireframer.board" || name === "wireframer.cards"
+    || name === "diagramer.flow" || name === "diagramer.scenario" || name.startsWith("diagramer.sketch.") || name === "diagramer.selectable" || name.startsWith("diagrams.") || name === "svg.flowHelpers";
 
 let files: Record<string, string> = {};
+// The kits of the design (studio.json `kits`): a namespace and the function files of its folder. A kit is another
+// project's widget library, so its names are its own: `ctx.fns.<namespace>.<fn>` is the kit's file or an error,
+// never a function the server happens to have under the same name. A kit function is given the board's ctx — it
+// may call what a board may call: kits and the library.
+let kits: Record<string, Record<string, string>> = {};
+const kitOf = (name: string) => { const dot = name.lastIndexOf("."), ns = dot > 0 ? name.slice(0, dot) : ""; return ns && Object.hasOwn(kits, ns) ? { ns, fn: name.slice(dot + 1) } : null; };
 const loaded = new Map<string, (...args: any[]) => any>();
 const inner: any = { state: {}, env: process.env, session: null };
 // Where each widget of the board being drawn was called from: the nearest line of the board file or of a part on
@@ -40,21 +47,22 @@ const note = (id: string) => {
 };
 const call = (name: string, opts: any) => {
     if (drawing && typeof opts?.widgetId === "string" && !drawing.where.has(opts.widgetId)) note(opts.widgetId);
+    const kit = kitOf(name);
     let fn = loaded.get(name);
     if (!fn) {
-        const abs = files[name];
-        if (!abs) throw new Error(`ctx.fns.${name} does not exist`);
+        const abs = kit ? (Object.hasOwn(kits[kit.ns]!, kit.fn) ? kits[kit.ns]![kit.fn] : undefined) : files[name];
+        if (!abs) throw new Error(kit ? `ctx.fns.${name} does not exist: the kit ${kit.ns} has no ${kit.fn}.ts` : `ctx.fns.${name} does not exist`);
         fn = require(abs).default;
         if (typeof fn !== "function") throw new Error(`ctx.fns.${name} is not a function`);
         loaded.set(name, fn);
     }
-    return fn(inner, null, opts ?? {});
+    return fn(kit ? outer : inner, null, opts ?? {});
 };
 const fns = (guard: (name: string) => boolean) => {
     const at = (name: string): any => new Proxy(function () {}, {
         get: (_t, key) => typeof key === "string" && key !== "then" ? at(name ? name + "." + key : key) : undefined,
         apply: (_t, _this, args) => {
-            if (!guard(name)) throw new Error(`A board draws with widgets only: ctx.fns.${name} is not available (ctx.fns.w.*, ctx.fns.markdown.*, ctx.fns.wireframer.cards)`);
+            if (!guard(name)) throw new Error(`A board draws with widgets only: ctx.fns.${name} is not available (ctx.fns.w.*, ctx.fns.markdown.*, ctx.fns.wireframer.cards, ctx.fns.diagramer.flow|scenario|selectable|sketch.*, ctx.fns.diagrams.*, ctx.fns.svg.flowHelpers${Object.keys(kits).map(ns => `, ctx.fns.${ns}.*`).join("")})`);
             return call(name, args[0]);
         },
     });
@@ -62,16 +70,16 @@ const fns = (guard: (name: string) => boolean) => {
 };
 // What the widgets call among themselves is not restricted; what a board calls is.
 inner.fns = fns(() => true);
-const outer: any = { state: {}, env: {}, session: null, fns: fns(ALLOWED) };
+const outer: any = { state: {}, env: {}, session: null, fns: fns(name => ALLOWED(name) || !!kitOf(name)) };
 
-type Job = { id: number; op: "init"; files: Record<string, string> }
+type Job = { id: number; op: "init"; files: Record<string, string>; kits?: Record<string, Record<string, string>> }
     | { id: number; op: "board"; file: string; board: string; number: string; title: string; folder: string; parts: Record<string, string>; maxHtml: number };
 
 const parts = new Map<string, ((...args: any[]) => any) | Error>();
 self.onmessage = async (event: MessageEvent<Job>) => {
     const job = event.data;
     try {
-        if (job.op === "init") { files = job.files; postMessage({ id: job.id }); return; }
+        if (job.op === "init") { files = job.files; kits = job.kits ?? {}; postMessage({ id: job.id }); return; }
         // A part is loaded when a board first calls it — synchronously, since a board calls it like an ordinary
         // function — and once per worker. One that cannot be loaded fails the boards that call it, not the others.
         const partOf = (name: string) => {

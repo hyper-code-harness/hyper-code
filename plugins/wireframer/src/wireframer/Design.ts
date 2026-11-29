@@ -8,8 +8,12 @@ export type Design = {
     digest: string;
     /** All boards rendered one after another; a board that failed is an error card in its place. */
     html: string;
-    /** CSS of the design itself (design.css), already safe to inline. */
+    /** CSS of the design, already safe to inline: the stylesheets studio.json names in `styles`, then design.css. */
     css: string;
+    /** Widget kits studio.json names in `kits`: the namespace a board calls them by (`ctx.fns.<name>.<fn>`), the folder they were read from and how many function files it has. */
+    kits: Array<{ name: string; dir: string; functions: number }>;
+    /** Stylesheets studio.json names in `styles`, in order: the absolute file and its size. */
+    styles: Array<{ path: string; bytes: number }>;
     /** Width of one board in px. */
     boardWidth: number;
     /** Boards per row on the canvas. */

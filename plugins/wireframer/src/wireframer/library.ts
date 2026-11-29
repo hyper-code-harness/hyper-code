@@ -1,7 +1,7 @@
 /**
  * Says which widget library the boards are drawn with: the folders its functions live in and a stamp that changes when any file in them does.
  *
- * Use to tell whether a drawing is still current (wireframer.document puts the stamp into its digest) and which folders to watch besides the design itself (wireframer.watch). The library is what a board may call: `w.*`, `markdown.*` and this plugin's board and cards helpers — wherever the registry says they are, `.hyper` overrides included. The answer is kept for a moment; `fresh` reads the folders again.
+ * Use to tell whether a drawing is still current (wireframer.document puts the stamp into its digest) and which folders to watch besides the design itself (wireframer.watch). The library is what a board may call: `w.*`, `markdown.*`, this plugin's board and cards helpers and the diagram library (`diagramer.*`, `diagrams.*`, `svg.flowHelpers`) — wherever the registry says they are, `.hyper` overrides included. The answer is kept for a moment; `fresh` reads the folders again.
  * @param opts.fresh Read the folders again instead of using the answer of the last moment. @default false
  */
 export default async function (
@@ -18,7 +18,9 @@ export default async function (
     if (kept && !opts.fresh && Date.now() - kept.at < 300) return { dirs: kept.dirs, stamp: kept.stamp };
     const registry = ctx.state.registry as any;
     const dirs = new Set<string>(), single = new Set<string>();
-    for (const ns of ["w", "markdown"]) for (const fn of Object.values(registry[ns] ?? {}) as any[]) if (typeof fn === "function" && fn.meta?.abs) dirs.add(path.dirname(fn.meta.abs));
+    // nested namespaces too (diagramer.sketch.*)
+    const collect = (node: any, depth: number): void => { for (const fn of Object.values(node ?? {}) as any[]) if (typeof fn === "function") { if (fn.meta?.abs) dirs.add(path.dirname(fn.meta.abs)); } else if (fn && typeof fn === "object" && depth < 2) collect(fn, depth + 1); };
+    for (const ns of ["w", "markdown", "diagramer", "diagrams", "svg"]) collect(registry[ns], 0);
     // …and what draws: this plugin's helpers, the loader and the worker. A drawing kept from before one of them
     // was edited is not current either.
     for (const name of ["board", "cards", "document"]) { const abs = registry.wireframer?.[name]?.meta?.abs; if (abs) single.add(abs); }

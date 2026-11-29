@@ -3,9 +3,9 @@
 //   - nothing of a board stays in the server's memory: every drawing starts with an empty module cache, so an
 //     edited board is simply read again, and old versions do not pile up;
 //   - a board that never returns — even one spinning in synchronous code — is stopped by terminating the worker;
-//   - a board draws, it does not reach into the server: `ctx.state` is empty here, there is no database, and of
-//     ctx.fns a board may call the widget library only (ALLOWED below).
-//     That is a guard rail for design code, not a sandbox: a board is still trusted project code with the file
+//   - a board draws, it does not reach into the server: `ctx.state` is empty here and there is no database
+//     (any function of ctx.fns may be called; one that needs the server's state fails by itself).
+//     That is not a sandbox: a board is still trusted project code with the file
 //     system and the network of this process.
 // The widget functions are loaded on first use from the files the server's registry names (so `.hyper`
 // overrides and hot-reloaded edits are what a board gets).
@@ -13,9 +13,9 @@ import { createRequire } from "node:module";
 declare var self: Worker;
 
 const require = createRequire(import.meta.url);
-/** What a board or a part may call: the widgets, Markdown, this plugin's two helpers, and the diagram drawing functions (diagramer flow/scenario/selectable/kit and sketch.*, diagrams.*, svg.flowHelpers). */
-const ALLOWED = (name: string) => name.startsWith("w.") || name.startsWith("markdown.") || name === "wireframer.board" || name === "wireframer.cards"
-    || name === "diagramer.flow" || name === "diagramer.scenario" || name.startsWith("diagramer.sketch.") || name === "diagramer.kit" || name === "diagramer.selectable" || name.startsWith("diagrams.") || name === "svg.flowHelpers";
+// A board or a part may call any function the server's registry knows — the chat's own renderers as well as the
+// widgets — so a design can be drawn with the code of the real screen. What it is given is still a ctx for
+// drawing: empty `ctx.state`, no session, no database; a function that needs those fails with its own message.
 
 let files: Record<string, string> = {};
 // The kits of the design (studio.json `kits`): a namespace and the function files of its folder. A kit is another
@@ -62,19 +62,15 @@ const call = (name: string, opts: any) => {
     }
     return fn(kit ? outer : inner, null, opts ?? {});
 };
-const fns = (guard: (name: string) => boolean) => {
+const fns = () => {
     const at = (name: string): any => new Proxy(function () {}, {
         get: (_t, key) => typeof key === "string" && key !== "then" ? at(name ? name + "." + key : key) : undefined,
-        apply: (_t, _this, args) => {
-            if (!guard(name)) throw new Error(`A board draws with widgets only: ctx.fns.${name} is not available (ctx.fns.w.*, ctx.fns.markdown.*, ctx.fns.wireframer.cards, ctx.fns.diagramer.flow|scenario|selectable|kit|sketch.*, ctx.fns.diagrams.*, ctx.fns.svg.flowHelpers${Object.keys(kits).map(ns => `, ctx.fns.${ns}.*`).join("")})`);
-            return call(name, args[0]);
-        },
+        apply: (_t, _this, args) => call(name, args[0]),
     });
     return at("");
 };
-// What the widgets call among themselves is not restricted; what a board calls is.
-inner.fns = fns(() => true);
-const outer: any = { state: {}, env: {}, session: null, fns: fns(name => ALLOWED(name) || !!kitOf(name)) };
+inner.fns = fns();
+const outer: any = { state: {}, env: {}, session: null, fns: fns() };
 
 type Job = { id: number; op: "init"; files: Record<string, string>; kits?: Record<string, Record<string, string>> }
     | { id: number; op: "board"; file: string; board: string; number: string; title: string; folder: string; parts: Record<string, string>; maxHtml: number; isolate?: boolean };

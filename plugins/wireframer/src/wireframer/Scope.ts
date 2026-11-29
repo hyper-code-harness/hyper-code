@@ -1,4 +1,4 @@
-/** What a board or part function of a design is given as its second argument: where it is drawn and what the design shares. The first argument is a ctx for drawing only: of `ctx.fns` it has the widget library (`w.*`), `markdown.*`, `wireframer.cards` and the diagram library (`diagramer.flow/scenario/selectable/sketch.*`, `diagrams.*`, `svg.flowHelpers`); `ctx.state` is empty and there is no database. */
+/** What a board or part function of a design is given as its second argument: where it is drawn and what the design shares. The first argument is a ctx for drawing only: every function of `ctx.fns` may be called (the widget library, and the renderers of real screens with literal data), but `ctx.state` is empty and there is no session or database. */
 export type Scope = {
     /** Name of the board being drawn (its file is boards/<id>.ts). */
     id: string;

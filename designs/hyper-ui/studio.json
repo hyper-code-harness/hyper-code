@@ -1,0 +1,7 @@
+{
+  "version": 2,
+  "title": "Hyper UI basics",
+  "lang": "en",
+  "columns": 2,
+  "boards": ["controls", "forms", "content", "chat"]
+}

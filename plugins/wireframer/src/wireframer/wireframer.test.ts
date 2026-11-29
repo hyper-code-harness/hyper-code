@@ -124,8 +124,8 @@ describe("wireframer.document", () => {
         expect(doc.boards.map((b: any) => [b.id, !!b.error])).toEqual([["list", false], ["spin", true], ["reach", true], ["probe", false], ["detail", false]]);
         expect(doc.problems).toEqual([
             { boardId: "spin", kind: "render", message: "The board did not finish in 0.4 s and was stopped" },
-            // …followed by the list of what a board may call (the diagram functions in it are the diagram plugin's to name)
-            { boardId: "reach", kind: "render", message: expect.stringMatching(/^A board draws with widgets only: ctx\.fns\.procs\.db\.select is not available \(ctx\.fns\.w\.\*, ctx\.fns\.markdown\.\*, ctx\.fns\.wireframer\.cards, .*\)$/) },
+            // nothing forbids the call; there is no database here to answer it
+            { boardId: "reach", kind: "render", message: expect.stringContaining("procs/db") },
         ]);
         // a board sees neither the server's state nor its environment
         expect(doc.html).toContain('<b data-widget-id="probe.state">0/0</b>');
@@ -274,8 +274,8 @@ describe("wireframer.document", () => {
             ["list", ""],
             // the server has procs.ui.avatar; the kit does not, and the kit owns the name
             ["server", "ctx.fns.procs.ui.avatar does not exist: the kit procs.ui has no avatar.ts"],
-            // a kit function reaching for the server: refused like a board, and the list of what may be called ends with the kit
-            ["deep", expect.stringMatching(/^A board draws with widgets only: ctx\.fns\.procs\.db\.select is not available \(ctx\.fns\.w\.\*, .*, ctx\.fns\.procs\.ui\.\*\)$/)],
+            // a kit function reaching for the server gets what a board gets: no database
+            ["deep", expect.stringContaining("procs/db")],
         ]);
         // drawn by the kit, its inner call resolved to the kit; its widgets are selectable like any other
         expect(doc.html).toContain('<b class="kit-badge" data-widget-id="list.vital">&lt;72></b>');
@@ -311,8 +311,8 @@ describe("wireframer.document", () => {
             "styles: " + join(kit, "badge.ts") + ": not a .css file",
             "styles: 7: expected the path of a .css file",
         ]);
-        // without the kit the name is the server's again, which a board may not call
-        expect(odd.boards[0].error).toContain("A board draws with widgets only: ctx.fns.procs.ui.badge is not available");
+        // without the kit the name is the server's again: its own procs.ui.badge, which takes other options
+        expect(odd.boards[0].error ?? "").not.toContain("the kit procs.ui has no");
         manifest({ kits: ["procs.ui"], styles: "kit.css" });
         expect((await draw()).problems.filter((p: any) => p.kind === "design").map((p: any) => p.message)).toEqual(['kits: expected { "<namespace>": "<folder>" }', 'styles: expected ["<file.css>", …]']);
         // a design without kits says so
@@ -369,6 +369,26 @@ describe("wireframer.document", () => {
         const mixed = await f.ctx.fns.wireframer.document({ project: f.project, file: f.file });
         expect(mixed.isolate).toBe(false);
         expect(mixed.boards.map((b: any) => b.html.includes("data-wf-isolate"))).toEqual([false, true]);
+    });
+
+    test("a board may draw with the code of the real screen: any function of the registry, given literal data", async () => {
+        const f = await fixture({ boards: ["list"] });
+        // the chat's own renderers, as the chat column calls them — not a copy of their markup
+        writeFileSync(join(f.folder, "boards", "list.ts"), `export default async function (ctx: any, d: types.wireframer.Scope): Promise<string> {
+    const said = await ctx.fns.agent.renderEventHtml({ agentId: "demo", event: { type: "user", idx: 1, text: "Hello <there>" } });
+    const tools = await ctx.fns.agent.renderToolRun({ agentId: "demo", events: [{ type: "tool_call", idx: 2, name: "read", args: { path: "a.txt" } }] });
+    const input = await ctx.fns.ui.chatComposer({ action: "/agent/demo" });
+    return d.board({ title: "Chat", body: said + tools + input + '<i data-widget-id="list.state">' + Object.keys(ctx.state).length + "</i>" });
+}
+`);
+        const doc = await f.ctx.fns.wireframer.document({ project: f.project, file: f.file });
+        expect(doc.problems).toEqual([]);
+        expect(doc.html).toContain('class="w-msg" data-role="user"');
+        expect(doc.html).toContain("Hello &lt;there&gt;");
+        expect(doc.html).toContain("w-tool-group");
+        expect(doc.html).toContain('<form class="w-composer" id="form"');
+        // it is still a ctx for drawing: nothing of the server's state came with the functions
+        expect(doc.html).toContain('<i data-widget-id="list.state">0</i>');
     });
 
     test("an edited board is drawn from its new source, with nothing to reload", async () => {

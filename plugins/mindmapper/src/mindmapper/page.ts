@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
  * Renders the standalone, read-only page of one mind map: pannable, zoomable, collapsible, with branch articles in a side panel
  *
  * Used by GET /mindmapper/map?path=… inside the mindmapper.map canvas tab. The page draws the tree with curved
- * coloured branches on both sides of the centre and folds a branch on click with animation; fold state is kept
+ * coloured branches on both sides of the centre and folds a branch on click with animation (one level at a time by default, the whole subtree with Shift), shows the map down to 1–3 levels or fully from the toolbar; fold state is kept
  * in the browser (localStorage per map), never written to the file. A branch with a `doc` shows an article icon;
  * the icon, a double click or Enter opens the article (GET /mindmapper/doc) in a popup over almost the whole page; Esc or a click outside closes it.
  * The page polls the file version and redraws when it changes. Every branch carries `data-widget-id`.
@@ -34,12 +34,17 @@ export default function (_ctx: Context, _session: Session | null, opts: {
 <aside id="doc" hidden><header><span id="doc-title"></span><button data-act="close" title="Закрыть (Esc)">✕</button></header><div id="doc-body"></div></aside>
 <div id="bar">
   <button data-act="fit" title="Показать всё (0)">⤢</button>
-  <button data-act="unfold" title="Развернуть всё">⊞</button>
-  <button data-act="fold" title="Свернуть до первого уровня">⊟</button>
+  <span class="sep"></span>
+  <button data-act="level" data-level="1" title="Только первый уровень (1)">1</button>
+  <button data-act="level" data-level="2" title="Два уровня (2)">2</button>
+  <button data-act="level" data-level="3" title="Три уровня (3)">3</button>
+  <button data-act="level" data-level="0" title="Развернуть всё">∞</button>
+  <span class="sep"></span>
+  <button data-act="step" title="Раскрывать по одному уровню">⤵</button>
   <button data-act="theme" title="Тема">◐</button>
   <span id="status"></span>
 </div>
-<div id="help">клик — свернуть · двойной клик / Enter — статья · стрелки — ходить · 0 — всё · колесо — зум</div>
+<div id="help">кружок — свернуть (Shift — всю ветку) · 1–3 — уровни · двойной клик / Enter — статья · 0 — всё · колесо — зум</div>
 <script>window.MM = ${json({ path: opts.path, root: opts.root, version: opts.version })};</script>
 <script>${client}</script>
 </body></html>`;

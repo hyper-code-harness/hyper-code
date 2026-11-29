@@ -160,7 +160,23 @@ async function poll() {
 setInterval(poll, 2000);
 
 function select(n) { selected = n; for (const r of els.values()) r.el.classList.toggle("sel", r.n === n); if (n) reveal(n); }
-function toggle(n) { if (!n.children.length) return; n.folded = !n.folded; layout(); saveFolds(); }
+// Unfolding opens one level by default: children that have their own children come up folded ("step" mode,
+// a viewer preference). Shift/Alt on the dot or "*" opens or closes the whole subtree.
+let step = localStorage.mmStep !== "0";
+function toggle(n, deep = false) {
+    if (!n.children.length) return;
+    const open = n.folded;
+    if (deep) walk(n, d => { if (d.children.length) d.folded = !open; });
+    else { n.folded = !open; if (open && step) n.children.forEach(c => { if (c.children.length) c.folded = true; }); }
+    layout(); saveFolds();
+}
+// Show the map down to a depth: levels 1..n open, deeper branches folded; 0 = everything.
+function showLevels(depth) {
+    walk(root, n => { n.folded = depth > 0 && n._depth >= depth && n.children.length > 0; });
+    layout(); saveFolds(); setTimeout(fit, 400); markLevel(depth);
+}
+function markLevel(depth) { document.querySelectorAll("#bar [data-level]").forEach(b => b.classList.toggle("on", Number(b.dataset.level) === depth)); }
+function markStep() { const b = document.querySelector("#bar [data-act=step]"); if (b) { b.classList.toggle("on", step); b.title = step ? "Раскрывать по одному уровню (вкл)" : "Раскрывать ветку целиком (вкл)"; } }
 
 // Articles: a popup over almost the whole page; the fragment comes sanitized from GET /mindmapper/doc.
 async function showDoc(n) {
@@ -179,7 +195,8 @@ async function showDoc(n) {
 }
 function closeDoc() { const n = openDoc; openDoc = null; $doc.hidden = true; $docBody.innerHTML = ""; layout(); if (n) { select(n); document.body.focus(); } }
 
-// Keyboard: arrows walk the map in screen directions, Space folds, Enter opens the article.
+// Keyboard: arrows walk the map in screen directions, Space folds (Shift — whole subtree), * opens a subtree, - closes it,
+// 1–9 show that many levels, 0 fits, Enter opens the article.
 function move(dir) {
     const n = selected || root;
     if (dir === "left" || dir === "right") {
@@ -199,7 +216,10 @@ document.addEventListener("keydown", (e) => {
     if (e.target.closest?.("#doc")) return; // the panel scrolls and selects text by itself
     const n = selected || root, k = e.key;
     if (k === "Enter") { e.preventDefault(); showDoc(n); }
-    else if (k === " ") { e.preventDefault(); toggle(n); }
+    else if (k === " ") { e.preventDefault(); toggle(n, e.shiftKey); }
+    else if (k === "*") { e.preventDefault(); if (n.children.length) { n.folded = true; toggle(n, true); } }
+    else if (k === "-" || k === "_") { e.preventDefault(); if (n.children.length) { walk(n, d => { if (d.children.length) d.folded = true; }); layout(); saveFolds(); } }
+    else if (k >= "1" && k <= "9") { e.preventDefault(); showLevels(Number(k)); }
     else if (k.startsWith("Arrow")) { e.preventDefault(); move(k.slice(5).toLowerCase()); if (openDoc && selected?.doc) showDoc(selected); }
     else if (k === "0") fit();
 });
@@ -210,8 +230,9 @@ document.addEventListener("pointerdown", (e) => {
     if (e.target.closest("#bar") || e.target.closest("#doc")) return;
     const el = e.target.closest(".node");
     if (el) {
-        if (e.target.classList.contains("k")) toggle(el._n);
-        else if (e.target.classList.contains("a")) { select(el._n); showDoc(el._n); }
+        // The icon is an <svg>: the event target is its <path>, so look up the nearest control, not the target's class.
+        if (e.target.closest(".k")) toggle(el._n, e.shiftKey || e.altKey);
+        else if (e.target.closest(".a")) { e.preventDefault(); select(el._n); showDoc(el._n); }
         else select(el._n);
         return;
     }
@@ -221,7 +242,7 @@ document.addEventListener("pointerdown", (e) => {
 });
 document.addEventListener("pointermove", (e) => { if (!drag) return; view.x = drag.vx + e.clientX - drag.x; view.y = drag.vy + e.clientY - drag.y; applyView(); });
 document.addEventListener("pointerup", () => { drag = null; document.body.style.cursor = ""; });
-document.addEventListener("dblclick", (e) => { const el = e.target.closest(".node"); if (el && !e.target.classList.contains("k")) showDoc(el._n); });
+document.addEventListener("dblclick", (e) => { const el = e.target.closest(".node"); if (el && !e.target.closest(".k") && !e.target.closest(".a")) showDoc(el._n); });
 addEventListener("wheel", (e) => {
     if (e.target.closest?.("#doc")) return; // the article scrolls normally
     e.preventDefault();
@@ -234,8 +255,8 @@ addEventListener("wheel", (e) => {
 document.getElementById("bar").addEventListener("click", (e) => {
     const act = e.target.closest("button")?.dataset.act;
     if (act === "fit") fit();
-    else if (act === "unfold") { walk(root, n => { n.folded = false; }); layout(); saveFolds(); setTimeout(fit, 400); }
-    else if (act === "fold") { walk(root, n => { n.folded = n._depth >= 1 && n.children.length > 0; }); layout(); saveFolds(); setTimeout(fit, 400); }
+    else if (act === "level") showLevels(Number(e.target.closest("button").dataset.level));
+    else if (act === "step") { step = !step; localStorage.mmStep = step ? "1" : "0"; markStep(); say(step ? "раскрытие по одному уровню" : "раскрытие веткой целиком"); }
     else if (act === "theme") { document.documentElement.classList.toggle("dark"); localStorage.mmTheme = document.documentElement.classList.contains("dark") ? "dark" : ""; }
 });
 addEventListener("resize", () => fit());
@@ -244,6 +265,6 @@ $doc.addEventListener("click", (e) => { if (e.target.closest("[data-act=close]")
 document.addEventListener("pointerdown", (e) => { if (openDoc && !e.target.closest("#doc")) { e.stopImmediatePropagation(); closeDoc(); } }, true);
 
 if (localStorage.mmTheme === "dark" || (!localStorage.mmTheme && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
-loadFolds(); layout(); fit(); select(root);
+loadFolds(); layout(); fit(); select(root); markStep();
 say(version ? "" : "файла карты ещё нет");
 })();

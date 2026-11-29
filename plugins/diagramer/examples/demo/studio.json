@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "title": "Диаграммы · демо",
+  "lang": "ru",
+  "boards": [
+    "drawengine",
+    "failover",
+    "oidc",
+    "postgres",
+    "pgdraw",
+    "linux",
+    "iostack",
+    "k8s"
+  ],
+  "boardWidth": 1200,
+  "columns": 2
+}

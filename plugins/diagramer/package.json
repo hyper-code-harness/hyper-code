@@ -1,0 +1,11 @@
+{
+  "name": "diagramer",
+  "private": true,
+  "type": "module",
+  "procs": {
+    "src": "src",
+    "label": "Diagramer",
+    "icon": "ph-flow-arrow",
+    "description": "Draw block diagrams in code — measured pieces, grid layout with hints, routed arrows, a collision self-check and SVG output — inline or as selectable sheets on a Wireframer board."
+  }
+}

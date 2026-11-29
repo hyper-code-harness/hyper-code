@@ -133,3 +133,38 @@ test("a kit named in studio.json is followed too: an edited kit widget or kit st
     await Bun.sleep(400);
     expect(await version()).toBe(seen);
 }, 30_000);
+
+test("a function that appears after the board was saved: the open tab shows the error, then corrects itself when the server knows the function", async () => {
+    const f = await designFixture({ boards: ["list"] });
+    cleanups.push(f.cleanup);
+    const { ctx } = f;
+    const dir = join(f.project, "widgets");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "late.ts"), `export default function (_ctx: any, _s: any, opts: { id: string }): string { return '<b data-widget-id="' + opts.id + '">late widget</b>'; }\n`);
+    writeFileSync(join(f.folder, "boards", "list.ts"), `export default async function (ctx: any, d: types.wireframer.Scope): Promise<string> { return d.board({ title: "Late", body: ctx.fns.w.wfLate({ id: "list.late" }) }); }\n`);
+    try {
+        const opened = await f.as.fns.wireframer.open({ file: f.file });
+        const version = async () => Number((await ctx.fns.procs.db.select({ sql: "SELECT version FROM canvas_items WHERE id = ?", params: [opened.id] }))[0].version);
+        const frame = async () => await (await ctx.fns.canvas.htmlFrame({ agentId: f.agent.id, itemId: opened.id })).text();
+        // what the person sees, and what the agent reads without drawing anything
+        expect(await frame()).toContain("ctx.fns.w.wfLate does not exist");
+        expect((await f.as.fns.wireframer.problems({})).onTab).toMatchObject({ current: true, problems: [{ boardId: "list", kind: "render", message: "ctx.fns.w.wfLate does not exist" }] });
+        await Bun.sleep(250);   // the file-system watchers are listening
+        const seen = await version();
+        // The server registers the function. No file of the design or of the library folders it watched changes.
+        ctx.state.registry.w.wfLate = Object.assign(() => "", { meta: { abs: join(dir, "late.ts") } });
+        // Nothing has looked yet…
+        expect(await version()).toBe(seen);
+        // …the next look of the watcher (its sweep, or the late look after any save) draws it and tells the tab.
+        for (const each of [...ctx.state.wireframer.watchers.values()]) await each.check();
+        expect(await until(version, v => v > seen)).toBeGreaterThan(seen);
+        expect(await frame()).toContain("late widget");
+        expect((await f.as.fns.wireframer.problems({})).onTab).toMatchObject({ current: true, problems: [] });
+        // and the folder the new function lives in is followed from then on: an edit of it redraws the tab
+        await Bun.sleep(250);
+        const settled = await version();
+        writeFileSync(join(dir, "late.ts"), `export default function (_ctx: any, _s: any, opts: { id: string }): string { return '<b data-widget-id="' + opts.id + '">late widget, edited</b>'; }\n`);
+        expect(await until(version, v => v > settled)).toBeGreaterThan(settled);
+        expect(await frame()).toContain("late widget, edited");
+    } finally { delete ctx.state.registry.w.wfLate; }
+}, 30_000);

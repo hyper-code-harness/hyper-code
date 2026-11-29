@@ -124,7 +124,8 @@ describe("wireframer.document", () => {
         expect(doc.boards.map((b: any) => [b.id, !!b.error])).toEqual([["list", false], ["spin", true], ["reach", true], ["probe", false], ["detail", false]]);
         expect(doc.problems).toEqual([
             { boardId: "spin", kind: "render", message: "The board did not finish in 0.4 s and was stopped" },
-            { boardId: "reach", kind: "render", message: "A board draws with widgets only: ctx.fns.procs.db.select is not available (ctx.fns.w.*, ctx.fns.markdown.*, ctx.fns.wireframer.cards, ctx.fns.diagramer.flow|scenario|selectable|sketch.*, ctx.fns.diagrams.*, ctx.fns.svg.flowHelpers)" },
+            // …followed by the list of what a board may call (the diagram functions in it are the diagram plugin's to name)
+            { boardId: "reach", kind: "render", message: expect.stringMatching(/^A board draws with widgets only: ctx\.fns\.procs\.db\.select is not available \(ctx\.fns\.w\.\*, ctx\.fns\.markdown\.\*, ctx\.fns\.wireframer\.cards, .*\)$/) },
         ]);
         // a board sees neither the server's state nor its environment
         expect(doc.html).toContain('<b data-widget-id="probe.state">0/0</b>');
@@ -273,7 +274,8 @@ describe("wireframer.document", () => {
             ["list", ""],
             // the server has procs.ui.avatar; the kit does not, and the kit owns the name
             ["server", "ctx.fns.procs.ui.avatar does not exist: the kit procs.ui has no avatar.ts"],
-            ["deep", "A board draws with widgets only: ctx.fns.procs.db.select is not available (ctx.fns.w.*, ctx.fns.markdown.*, ctx.fns.wireframer.cards, ctx.fns.diagramer.flow|scenario|selectable|sketch.*, ctx.fns.diagrams.*, ctx.fns.svg.flowHelpers, ctx.fns.procs.ui.*)"],
+            // a kit function reaching for the server: refused like a board, and the list of what may be called ends with the kit
+            ["deep", expect.stringMatching(/^A board draws with widgets only: ctx\.fns\.procs\.db\.select is not available \(ctx\.fns\.w\.\*, .*, ctx\.fns\.procs\.ui\.\*\)$/)],
         ]);
         // drawn by the kit, its inner call resolved to the kit; its widgets are selectable like any other
         expect(doc.html).toContain('<b class="kit-badge" data-widget-id="list.vital">&lt;72></b>');
@@ -316,6 +318,33 @@ describe("wireframer.document", () => {
         // a design without kits says so
         manifest({});
         expect(await draw()).toMatchObject({ kits: [], styles: [], css: ".own{color:red}" });
+    });
+
+    test("a function that is registered after a drawing makes that drawing stale, though no file of the design changed", async () => {
+        const f = await fixture({ boards: ["list"] });
+        // a widget file that is on disk before the server knows it: what a board gets is "does not exist"
+        const late = join(f.project, "lateWidget.ts");
+        writeFileSync(late, `export default function (_ctx: any, _s: any, opts: { id: string }): string { return '<b data-widget-id="' + opts.id + '">late one</b>'; }\n`);
+        writeFileSync(join(f.folder, "boards", "list.ts"), `export default async function (ctx: any, d: types.wireframer.Scope): Promise<string> { return d.board({ title: "Late", body: ctx.fns.w.wfLate({ id: "list.late" }) }); }\n`);
+        const draw = () => f.ctx.fns.wireframer.document({ project: f.project, file: f.file });
+        const first = await draw();
+        expect(first.problems).toEqual([{ boardId: "list", kind: "render", message: "ctx.fns.w.wfLate does not exist" }]);
+        // asked again with nothing changed: the same drawing, not made again
+        expect(await draw()).toBe(first);
+        try {
+            f.ctx.state.registry.w.wfLate = Object.assign(() => "", { meta: { abs: late } });
+            const second = await draw();
+            expect(second.problems).toEqual([]);
+            expect(second.html).toContain('<b data-widget-id="list.late">late one</b>');
+            // the sources are the same; the drawing is another one
+            expect(second.digest).toBe(first.digest);
+            expect(second.picture).not.toBe(first.picture);
+            expect(await draw()).toBe(second);
+            // …and so is one whose function was written again
+            writeFileSync(late, `export default function (_ctx: any, _s: any, opts: { id: string }): string { return '<b data-widget-id="' + opts.id + '">late two, longer</b>'; }\n`);
+            expect((await draw()).html).toContain("late two, longer");
+        } finally { delete f.ctx.state.registry.w.wfLate; }
+        expect((await draw()).problems).toEqual([{ boardId: "list", kind: "render", message: "ctx.fns.w.wfLate does not exist" }]);
     });
 
     test("an edited board is drawn from its new source, with nothing to reload", async () => {
@@ -552,6 +581,51 @@ describe("wireframer tab", () => {
         // a tab of a kind without a page of its own still has no frame
         const file = await f.as.fns.canvas.show({ args: { path: "designs/people/studio.json" } });
         expect((await f.ctx.fns.canvas.htmlFrame({ agentId: f.agent.id, itemId: file.id })).status).toBe(404);
+    });
+
+    test("what is wrong on the tab is one answer for everyone: problems reads it without drawing, the Canvas block says it, and a new drawing reaches the tab whoever made it", async () => {
+        const f = await fixture({ boards: ["list", "broken"] });
+        const opened = await f.as.fns.wireframer.open({ file: f.file });
+        const version = async () => Number((await f.ctx.fns.procs.db.select({ sql: "SELECT version FROM canvas_items WHERE id = ?", params: [opened.id] }))[0].version);
+        const block = () => f.ctx.fns.procs.hooks.run({ name: "agent.promptAugment", opts: { agentId: f.agent.id, text: "" } }).then((parts: any) => [].concat(parts).join("\n"));
+        const boom = { boardId: "broken", kind: "render", message: "boom in <board>" };
+        // nobody has the tab on screen yet: nothing is "on the tab", the current drawing is still reported
+        expect(await f.as.fns.wireframer.problems({})).toMatchObject({ itemId: opened.id, file: "designs/people/studio.json", onTab: null, problems: [boom], boards: [{ id: "list", widgets: 5 }, { id: "broken", widgets: 0, error: "boom in <board>" }] });
+        expect(await block()).not.toContain("ON THE TAB");
+        // the tab draws itself (the person looks at it)
+        await f.ctx.fns.canvas.htmlFrame({ agentId: f.agent.id, itemId: opened.id });
+        const first = await f.as.fns.wireframer.problems({});
+        expect(first.onTab).toMatchObject({ current: true, problems: [boom] });
+        expect(await block()).toContain("1 problem ON THE TAB: board broken: boom in <board>");
+        // reading did not draw anything again
+        const seen = await version();
+        await f.as.fns.wireframer.problems({});
+        await f.as.fns.wireframer.check({ file: f.file });
+        expect(await version()).toBe(seen);
+
+        // The board is repaired. Whoever draws next — here a plain check, not refresh — the open tab is told:
+        // it showed another drawing than the one just made.
+        writeFileSync(join(f.folder, "boards", "broken.ts"), BOARDS.detail!.replaceAll("detail", "broken"));
+        const checked = await f.as.fns.wireframer.check({ file: f.file });
+        expect(checked.problems).toEqual([]);
+        expect(await version()).toBeGreaterThan(seen);
+        // until the tab has fetched it, what the person sees is still the old drawing — and the answer says so
+        const between = await f.as.fns.wireframer.problems({});
+        expect(between.problems).toEqual([]);
+        expect(between.onTab).toMatchObject({ current: false, problems: [boom] });
+        expect(await block()).toContain("ON THE TAB: board broken");
+        // told once for one drawing, not once per reader
+        const told = await version();
+        await f.as.fns.wireframer.problems({});
+        await f.as.fns.wireframer.check({ file: f.file });
+        expect(await version()).toBe(told);
+        await f.ctx.fns.canvas.htmlFrame({ agentId: f.agent.id, itemId: opened.id });
+        expect((await f.as.fns.wireframer.problems({})).onTab).toMatchObject({ current: true, problems: [] });
+        expect(await block()).not.toContain("ON THE TAB");
+        // refresh still draws the tab again when nothing changed, exactly once
+        const before = await version();
+        expect((await f.as.fns.wireframer.refresh({})).problems).toEqual([]);
+        expect(await version()).toBe(before + 1);
     });
 
     test("focus points the open page at a board or a widget through the tab state; refresh redraws and reports", async () => {

@@ -6,6 +6,7 @@
  * @param opts.file Project-relative design folder or its studio.json.
  * @param opts.fresh Draw again even when the sources did not change (a widget of the library was edited). @default false
  * @param opts.timeoutMs How long one board may take before it is stopped. @default 10000 @minimum 100 @maximum 60000
+ * @param opts.forTab Canvas tab this drawing is being fetched by: it shows the result, so it is not told to draw itself again.
  */
 export default async function (
     ctx: Context,
@@ -19,6 +20,8 @@ export default async function (
         fresh?: boolean;
         /** How long one board may take before it is stopped. @default 10000 @minimum 100 @maximum 60000 */
         timeoutMs?: number;
+        /** Canvas tab this drawing is being fetched by: it shows the result, so it is not told to draw itself again. */
+        forTab?: number;
     },
 ): Promise<types.wireframer.Design> {
     const fs = await import("node:fs/promises"); const path = await import("node:path"); const os = await import("node:os");
@@ -190,10 +193,39 @@ export default async function (
     // The widget library is part of what a drawing is made of: an edited widget is a new drawing.
     const library = await ctx.fns.wireframer.library({});
     const digest = Bun.hash(JSON.stringify([files, sources.map(b => [b.id, b.error ?? ""]), problems, library.stamp, outsideSeen])).toString(36);
-    const kept: Map<string, { design: types.wireframer.Design; ms: number }> = (((ctx.state as any).wireframer ??= {}).drawn ??= new Map());
+    const kept: Map<string, { design: types.wireframer.Design; ms: number; used?: string[]; deps?: string }> = (((ctx.state as any).wireframer ??= {}).drawn ??= new Map());
     const last = kept.get(folder);
     // A drawing made under another deadline is not the same drawing: a board may have been stopped by it.
-    if (last && last.design.digest === digest && last.ms === LIMITS.ms && !opts.fresh) return last.design;
+    // Nor is one whose boards called functions that are other files now. The worker loads a function from the file
+    // the registry names at that moment: a function saved a moment before it was registered is "does not exist"
+    // on the drawing, and no file changes when the registry catches up. So the names a drawing asked for are kept
+    // with it and looked up again here (a kit's names are its folder's files, already in the digest).
+    // every function file the server's registry knows, by name, as it is now: the workers of this drawing load the ones a board uses
+    const known: Record<string, string> = {};
+    const walk = (node: any, name: string, depth: number) => { for (const key of Object.keys(node ?? {})) { const v = node[key], full = name ? name + "." + key : key; if (typeof v === "function") { if (v.meta?.abs) known[full] = v.meta.abs; } else if (v && typeof v === "object" && depth < 3) walk(v, full, depth + 1); } };
+    walk(ctx.state.registry, "", 0);
+    const depsOf = async (names: string[], files: Record<string, string>): Promise<string> => {
+        const now: unknown[] = [];
+        for (const name of [...names].sort()) {
+            if (kits.some(k => name.startsWith(k.name + "."))) continue;
+            const abs = Object.hasOwn(files, name) ? files[name]! : "";
+            const st = abs ? await fs.stat(abs).catch(() => null) : null;
+            now.push([name, abs, st?.mtimeMs ?? 0, st?.size ?? 0]);
+        }
+        return Bun.hash(JSON.stringify(now)).toString(36);
+    };
+    // Which drawing each open tab last fetched (`shown`, with its problems: what the person sees) and which one it
+    // was last told to fetch (`told`). The tab that fetches a drawing shows it.
+    const state = (ctx.state as any).wireframer;
+    const shown: Map<number, { picture: string; at: number; problems: types.wireframer.Design["problems"] }> = (state.shown ??= new Map());
+    const told: Map<number, { picture: string; seq: number }> = (state.told ??= new Map());
+    const fetched = (design: types.wireframer.Design) => {
+        if (opts.forTab == null) return;
+        shown.delete(Number(opts.forTab));
+        shown.set(Number(opts.forTab), { picture: design.picture, at: Date.now(), problems: design.problems.slice(0, 50) });
+        for (const id of [...shown.keys()].slice(0, Math.max(0, shown.size - 200))) shown.delete(id);
+    };
+    if (last && last.design.digest === digest && last.ms === LIMITS.ms && !opts.fresh && await depsOf(last.used ?? [], known) === last.deps) { fetched(last.design); return last.design; }
 
     // The worker of this drawing. A board that does not answer in time takes the worker with it; the next board gets a new one.
     let worker: Worker | null = null, sent = 0;
@@ -206,10 +238,6 @@ export default async function (
             made.onerror = (e: ErrorEvent) => { if (worker === made) stop(new Error("The board crashed: " + String(e?.message ?? "worker error").slice(0, 300))); };
             made.addEventListener("close", () => { if (worker === made) stop(new Error("The board ended its worker (process.exit?)")); });
             worker = made;
-            // every function file the server's registry knows, by name: the worker loads the ones a board uses
-            const known: Record<string, string> = {};
-            const walk = (node: any, name: string, depth: number) => { for (const key of Object.keys(node ?? {})) { const v = node[key], full = name ? name + "." + key : key; if (typeof v === "function") { if (v.meta?.abs) known[full] = v.meta.abs; } else if (v && typeof v === "object" && depth < 3) walk(v, full, depth + 1); } };
-            walk(ctx.state.registry, "", 0);
             await ask({ op: "init", files: known, kits: Object.fromEntries(kits.map(k => [k.name, k.files])) });
         }
         const id = ++sent;
@@ -270,6 +298,7 @@ export default async function (
     };
     const boards: types.wireframer.Design["boards"] = [];
     const html: string[] = [];
+    const used = new Set<string>();
     const seen = new Map<string, string>();
     try {
     for (const [index, { id, rel, file, full, error: unread }] of sources.entries()) {
@@ -279,6 +308,7 @@ export default async function (
         if (full) {
             try {
                 const answer = await ask({ op: "board", file: full, board: id, number, title: doc.title, folder: relFolder, parts, maxHtml: LIMITS.html });
+                for (const name of Array.isArray(answer.used) ? answer.used : []) if (typeof name === "string") used.add(name);
                 if (answer.error) error = answer.error;
                 else if (answer.html.length > LIMITS.html) error = `The board returned ${Math.round(answer.html.length / 1000)} KB of HTML; the limit is ${LIMITS.html / 1000} KB`;
                 else {
@@ -329,15 +359,36 @@ export default async function (
     } finally { stop(); }
     // problems of the design itself come after those of its boards
     problems.sort((a, b) => Number(a.boardId === "") - Number(b.boardId === ""));
+    // What was drawn, not only what it was drawn from: the same sources can give another result (a function
+    // registered since), and a tab is current only when it shows this very drawing.
+    const picture = Bun.hash(JSON.stringify([digest, html.join(""), outsideCss + css, problems])).toString(36);
     const design: types.wireframer.Design = {
-        title: doc.title, folder: relFolder, digest, html: html.join(""), css: outsideCss + css,
+        title: doc.title, folder: relFolder, digest, picture, html: html.join(""), css: outsideCss + css,
         kits: kits.map(k => ({ name: k.name, dir: k.dir, functions: Object.keys(k.files).length })), styles,
         boardWidth: within(doc.boardWidth, 320, 1600, 740), columns: within(doc.columns, 1, 6, 3), lang: typeof doc.lang === "string" && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(doc.lang) ? doc.lang : "en",
         boards, files, problems,
     };
     kept.delete(folder);
-    kept.set(folder, { design, ms: LIMITS.ms });
+    kept.set(folder, { design, ms: LIMITS.ms, used: [...used], deps: await depsOf([...used], known) });
     // a few designs are kept, not every one ever opened
     for (const key of [...kept.keys()].slice(0, Math.max(0, kept.size - 12))) kept.delete(key);
+    // One drawing for everyone. Whoever asked for this one — the watcher, a person's Refresh, an agent's check or
+    // snapshot — an open tab of the design that shows another is told to draw itself again, so the agent never
+    // reads a drawing the person is not looking at. A tab told once is not told again for the same drawing.
+    fetched(design);
+    try {
+        const open = (await ctx.fns.procs.db.select({ sql: "SELECT id, agent_id, payload->>'project' AS project FROM canvas_items WHERE kind = 'wireframer.design' AND closed_at IS NULL AND payload->>'file' = ?", params: [manifestPath] })) as Array<{ id: number | string; agent_id: string; project: string }>;
+        for (const tab of open) {
+            const id = Number(tab.id);
+            if (shown.get(id)?.picture === picture || told.get(id)?.picture === picture) continue;
+            // the same file name in another project is another design
+            if (tab.project !== opts.project && await fs.realpath(String(tab.project)).catch(() => "") !== root) continue;
+            told.delete(id); told.set(id, { picture, seq: (state.toldSeq = (state.toldSeq ?? 0) + 1) });
+            await ctx.fns.canvas.refresh({ agentId: tab.agent_id, itemId: id }).catch(() => null);
+        }
+        for (const id of [...told.keys()].slice(0, Math.max(0, told.size - 200))) told.delete(id);
+    } catch (error: any) {
+        ctx.fns.procs.log.warn({ event: "wireframer.tabs.failed", msg: String(error?.message ?? error), folder: relFolder });
+    }
     return design;
 }

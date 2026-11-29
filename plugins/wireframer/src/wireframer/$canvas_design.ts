@@ -27,7 +27,7 @@ export default {
         const asked = Number(opts.item.state?.redraw ?? 0);
         const fresh = seen.has(opts.item.id) && seen.get(opts.item.id) !== asked;
         seen.set(opts.item.id, asked);
-        const data = await ctx.fns.wireframer.document({ project, file, fresh });
+        const data = await ctx.fns.wireframer.document({ project, file, fresh, forTab: opts.item.id });
         // From now on the tab follows the folder: an edited board draws itself again.
         await ctx.fns.wireframer.watch({ project, file, digest: data.digest }).catch(() => null);
         // Which boards look different from what this tab drew last: the page outlines them for a moment.
@@ -41,7 +41,12 @@ export default {
         return { html: await ctx.fns.wireframer.workspace({ lang: data.lang, title: data.title }), data: { ...data, changed, boards: data.boards.map(({ html, ids, ...board }) => board) } };
     },
     async describe(ctx: Context, opts: { item: types.canvas.Item }) {
-        const what = `Wireframer design ${String(opts.item.args.file).replace(/\/studio\.json$/, "")} — wireframer.focus({ board }) moves the view, wireframer.refresh({}) draws it again`;
+        // What is wrong on the tab as the person sees it now (the drawing it last fetched): said here, every turn,
+        // so a board that failed is not something the agent learns from the person.
+        const seen = (ctx.state as any).wireframer?.shown?.get(opts.item.id) as { problems: types.wireframer.Design["problems"] } | undefined;
+        const wrong = seen?.problems ?? [];
+        const trouble = wrong.length ? ` — ${wrong.length} problem${wrong.length > 1 ? "s" : ""} ON THE TAB: ${wrong.slice(0, 3).map(p => `${p.boardId ? "board " + p.boardId : "design"}: ${p.message.slice(0, 160)}`).join(" | ")}${wrong.length > 3 ? " | … wireframer.problems({}) lists all" : ""}` : "";
+        const what = `Wireframer design ${String(opts.item.args.file).replace(/\/studio\.json$/, "")}${trouble} — wireframer.focus({ board }) moves the view, wireframer.refresh({}) draws it again, wireframer.problems({}) reads what is wrong on it`;
         // The page says only which id is picked. Where that is — board, label, source file — is read from the
         // sources here, so the agent never takes a path from the page.
         const picked = opts.item.state?.selectedWidget;

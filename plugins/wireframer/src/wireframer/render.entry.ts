@@ -13,9 +13,9 @@ import { createRequire } from "node:module";
 declare var self: Worker;
 
 const require = createRequire(import.meta.url);
-/** What a board or a part may call: the widgets, Markdown, this plugin's two helpers, and the diagram drawing functions (diagramer flow/scenario/selectable and sketch.*, diagrams.*, svg.flowHelpers). */
+/** What a board or a part may call: the widgets, Markdown, this plugin's two helpers, and the diagram drawing functions (diagramer flow/scenario/selectable/kit and sketch.*, diagrams.*, svg.flowHelpers). */
 const ALLOWED = (name: string) => name.startsWith("w.") || name.startsWith("markdown.") || name === "wireframer.board" || name === "wireframer.cards"
-    || name === "diagramer.flow" || name === "diagramer.scenario" || name.startsWith("diagramer.sketch.") || name === "diagramer.selectable" || name.startsWith("diagrams.") || name === "svg.flowHelpers";
+    || name === "diagramer.flow" || name === "diagramer.scenario" || name.startsWith("diagramer.sketch.") || name === "diagramer.kit" || name === "diagramer.selectable" || name.startsWith("diagrams.") || name === "svg.flowHelpers";
 
 let files: Record<string, string> = {};
 // The kits of the design (studio.json `kits`): a namespace and the function files of its folder. A kit is another
@@ -45,7 +45,11 @@ const note = (id: string) => {
         return;
     }
 };
+// Every function name the board being drawn asked for, found or not, its widgets' own calls included: the server
+// keeps the list with the drawing, and a name that is another file later — or exists at last — makes it stale.
+let asked: Set<string> | null = null;
 const call = (name: string, opts: any) => {
+    asked?.add(name);
     if (drawing && typeof opts?.widgetId === "string" && !drawing.where.has(opts.widgetId)) note(opts.widgetId);
     const kit = kitOf(name);
     let fn = loaded.get(name);
@@ -62,7 +66,7 @@ const fns = (guard: (name: string) => boolean) => {
     const at = (name: string): any => new Proxy(function () {}, {
         get: (_t, key) => typeof key === "string" && key !== "then" ? at(name ? name + "." + key : key) : undefined,
         apply: (_t, _this, args) => {
-            if (!guard(name)) throw new Error(`A board draws with widgets only: ctx.fns.${name} is not available (ctx.fns.w.*, ctx.fns.markdown.*, ctx.fns.wireframer.cards, ctx.fns.diagramer.flow|scenario|selectable|sketch.*, ctx.fns.diagrams.*, ctx.fns.svg.flowHelpers${Object.keys(kits).map(ns => `, ctx.fns.${ns}.*`).join("")})`);
+            if (!guard(name)) throw new Error(`A board draws with widgets only: ctx.fns.${name} is not available (ctx.fns.w.*, ctx.fns.markdown.*, ctx.fns.wireframer.cards, ctx.fns.diagramer.flow|scenario|selectable|kit|sketch.*, ctx.fns.diagrams.*, ctx.fns.svg.flowHelpers${Object.keys(kits).map(ns => `, ctx.fns.${ns}.*`).join("")})`);
             return call(name, args[0]);
         },
     });
@@ -108,14 +112,16 @@ self.onmessage = async (event: MessageEvent<Job>) => {
         const board = (await import(job.file)).default;
         if (typeof board !== "function") throw new Error("The file must default-export a function");
         const seen = drawing = { sources: [job.file, ...Object.values(job.parts)], running: [], where: new Map() };
+        const used = asked = new Set<string>();
         const html = await board(outer, scope);
-        drawing = null;
+        drawing = null; asked = null;
         if (typeof html !== "string") throw new Error("The board function must return HTML");
         // too much is refused here: it is never copied into the server
         if (html.length > job.maxHtml) throw new Error(`The board returned ${Math.round(html.length / 1000)} KB of HTML; the limit is ${job.maxHtml / 1000} KB`);
-        postMessage({ id: job.id, html, where: [...seen.where].map(([id, at]) => [id, ...at]) });
+        postMessage({ id: job.id, html, where: [...seen.where].map(([id, at]) => [id, ...at]), used: [...used] });
     } catch (error: any) {
-        drawing = null;
-        postMessage({ id: job.id, error: String(error?.message ?? error).slice(0, 500) || "The board failed" });
+        const used = asked ? [...asked] : [];
+        drawing = null; asked = null;
+        postMessage({ id: job.id, error: String(error?.message ?? error).slice(0, 500) || "The board failed", used });
     }
 };

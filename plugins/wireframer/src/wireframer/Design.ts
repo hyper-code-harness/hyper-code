@@ -6,6 +6,8 @@ export type Design = {
     folder: string;
     /** Digest of what the drawing is made of — the design's sources (manifest, boards, parts, design.css) and the widget library: it changes when any of them does. */
     digest: string;
+    /** Identity of this very drawing: the digest together with what came out (boards' markup, CSS, problems). Two drawings of the same sources differ when a function a board calls was registered or replaced in between. A tab shows the current drawing when it fetched this one. */
+    picture: string;
     /** All boards rendered one after another; a board that failed is an error card in its place. */
     html: string;
     /** CSS of the design, already safe to inline: the stylesheets studio.json names in `styles`, then design.css. */

@@ -1,0 +1,3 @@
+/* Weather: the few places where this design departs from the widget library. */
+/* The week: day and night temperature is what the row is read for, so it is body ink and a size up, not a quiet hint. */
+.w-row[data-widget-id^="today.day."] .w-row-hint { color: var(--w-ink); font-size: var(--w-text-read); font-weight: 500; }

@@ -25,8 +25,8 @@
   --w-border-control: #a8b1bc;     /* an outlined control's edge, weighs like a filled ink button */
   /* ink: text, "mine", "do this" (principle 5) */
   --w-ink: #1c2129;                /* body text, my bubble, the primary button */
-  --w-ink-muted: #626d7a;          /* secondary text */
-  --w-ink-faint: #8a94a1;          /* hints, time, captions */
+  --w-ink-muted: #626d7a;          /* secondary text, section captions */
+  --w-ink-faint: #8a94a1;          /* hints, time */
   --w-on-ink: #ffffff;             /* text on an ink fill */
   /* blue: state, never hover (principle 3) */
   --w-selected: #e8f1fe;           /* the selected / current / open backing */
@@ -326,7 +326,8 @@ div.w-divider > span { display: inline-flex; align-items: center; gap: var(--w-s
 .w-section-head { display: flex; align-items: center; gap: var(--w-s2); height: var(--w-control-sm); padding: 0 var(--w-s2); list-style: none; cursor: default; }
 details.w-section > .w-section-head { cursor: pointer; } details.w-section > .w-section-head::-webkit-details-marker { display: none; }
 /* the one caption role (principle 14): section title, card head and the wx-caption mixin share this rule */
-:where(.w-section-title, .w-card-head, .wx-caption) { font-size: var(--w-text-small); line-height: var(--w-line-small); font-weight: 500; letter-spacing: var(--w-caps-spacing); text-transform: uppercase; color: var(--w-ink-faint); } .w-section-count { font-weight: 400; }
+/* The caption is muted, not faint: at 11 px the faint ink is 3.1:1 on the document — a heading paler than what it heads. */
+:where(.w-section-title, .w-card-head, .wx-caption) { font-size: var(--w-text-small); line-height: var(--w-line-small); font-weight: 500; letter-spacing: var(--w-caps-spacing); text-transform: uppercase; color: var(--w-ink-muted); } .w-section-count { font-weight: 400; }
 .w-section-actions { margin-left: auto; display: inline-flex; }
 .w-section[data-tone="info"] .w-section-title { color: var(--w-live); } .w-section[data-tone="warning"] .w-section-title { color: var(--w-warning); }
 .w-tabs-end { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
@@ -338,7 +339,7 @@ details.w-section > .w-section-head { cursor: pointer; } details.w-section > .w-
 .w-tiles { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: 1px; background: var(--w-border); }
 @media (min-width: 64rem) { .w-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .w-tile[data-size="L"] { grid-row: span 2; } .w-tile[data-size="tall"] { grid-row: span 3; } .w-tile[data-size="wide"] { grid-column: 1 / -1; } }
 .w-tile { min-width: 0; padding: var(--w-s3); background: var(--w-surface-document); } .w-tile[data-editing] { outline: 1px dashed var(--w-border-control); outline-offset: calc(-1 * var(--w-s1)); }
-.w-tile-head { display: flex; align-items: center; gap: var(--w-s2); height: var(--w-control-sm); padding: 0 var(--w-s2); font-size: var(--w-text-small); font-weight: 500; letter-spacing: var(--w-caps-spacing); text-transform: uppercase; color: var(--w-ink-faint); }
+.w-tile-head { display: flex; align-items: center; gap: var(--w-s2); height: var(--w-control-sm); padding: 0 var(--w-s2); font-size: var(--w-text-small); font-weight: 500; letter-spacing: var(--w-caps-spacing); text-transform: uppercase; color: var(--w-ink-muted); }
 .w-tile-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .w-tile-meta { font-weight: 400; text-transform: none; } .w-tile-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; text-transform: none; }
 .w-master-detail { display: grid; grid-template-columns: minmax(var(--w-width-label), var(--w-width-name)) minmax(0, 1fr); gap: var(--w-s3); }
 .w-master-detail-master { min-width: 0; padding-right: var(--w-s2); border-right: var(--w-rule); } .w-master-detail-detail { min-width: 0; }

@@ -34,7 +34,7 @@ export default async function (
         const colourGroups: Array<[string, Array<[string, string]>]> = [
             ["Surfaces", [["--w-surface-document", "documents, cards"], ["--w-surface-raised", "what pops up; lighter in dark"], ["--w-surface-chat", "the conversation, code"], ["--w-surface-chrome", "rails, headers, menus"], ["--w-hover", "under the pointer"]]],
             ["Lines", [["--w-border", "the one rule"], ["--w-border-control", "an outlined control's edge"]]],
-            ["Ink", [["--w-ink", "text, mine, do this"], ["--w-ink-muted", "secondary text"], ["--w-ink-faint", "hints, time, captions"], ["--w-on-ink", "text on ink"]]],
+            ["Ink", [["--w-ink", "text, mine, do this"], ["--w-ink-muted", "secondary text, section captions"], ["--w-ink-faint", "hints, time"], ["--w-on-ink", "text on ink"]]],
             ["Blue — state", [["--w-selected", "selected backing"], ["--w-focus", "focus ring"], ["--w-live", "running, info"], ["--w-link", "links, selected text"]]],
             ["Accent and states", [["--w-super", "needs you now"], ["--w-success", "done"], ["--w-warning", "attention"], ["--w-danger", "errors, destructive"]]],
         ];

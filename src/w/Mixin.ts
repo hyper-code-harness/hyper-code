@@ -30,7 +30,7 @@ export type Mixin = {
     ink?: "base" | "muted" | "faint";
     /** Monospace, for literal text only. */
     mono?: boolean;
-    /** The section caption role (EXPLORER-style): 11px, 500, quiet grey, spaced capitals. The only caps there is. */
+    /** The section caption role (EXPLORER-style): 11px, 500, muted grey (`ink-muted`), spaced capitals. The only caps there is. */
     caption?: boolean;
     /** Literal text: keep its line breaks and wrap long words instead of widening the page. */
     pre?: boolean;

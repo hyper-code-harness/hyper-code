@@ -68,7 +68,7 @@ Hyper-code2 owns its UI component and theme layer. Tailwind supplies utilities a
      the ink shade: body `ink`, secondary `ink-muted`, quiet `ink-faint`.
    - *Monospace only for the literal* — code, ids, paths, commands, keys; numbers in columns use tabular figures.
      Never monospace for titles or decoration.
-   - *Section captions in panes* are like VS Code's EXPLORER: 11 px, caps, letter-spaced, grey — in the chrome only,
+   - *Section captions in panes* are like VS Code's EXPLORER: 11 px, caps, letter-spaced, `ink-muted` grey — in the chrome only,
      never in documents.
    - *Line height:* 20 px for interface rows (an even grid), 1.6 for reading text.
 6. **Spacing: one 4 px grid; dense, like an editor.**
@@ -131,7 +131,7 @@ Hyper-code2 owns its UI component and theme layer. Tailwind supplies utilities a
    - *A coloured line is a meaning:* focus and selection blue, danger/warning/success on the element itself
      (principle 1). Grey on hover, also for lines: the split handle darkens to `border-control`, it does not turn blue.
    - Exceptions on purpose: the key cap's 2 px bottom, the markdown quote bar, the floating chat's resize corner.
-14. **Caps: only the section caption.** Spaced capitals are one role, `caption` — 11 px, weight 500, quiet grey,
+14. **Caps: only the section caption.** Spaced capitals are one role, `caption` — 11 px, weight 500, `ink-muted` grey (not `ink-faint`: at 11 px that is 3.1:1 on the document, under the 4.5:1 small text needs),
    `--w-caps-spacing` (.06 em): a short name of a group in the chrome, like EXPLORER in VS Code, one to three words,
    never clickable. No caps in buttons, pane titles, badges, documents or messages; a card header is a caption.
 15. **No spare colours: 19 colours, each named by its meaning.** There is no numbered scale (no grey 1–12, no blue
@@ -218,7 +218,7 @@ HTML in a div with them. The `wx-` prefix never clashes with a page's own classe
 | `layout` | `stack` · `row` · `grid`; with `align`, `justify`, `wrap`, `grow`, `scroll` |
 | `gap`, `pad`, `padX`, `padY` | `s1` `s2` `s3` `s4` `s6` `inside` `edge` |
 | `text` · `weight` · `ink` | `ui` `read` `small` · `normal` `strong` · `base` `muted` `faint`; plus `mono`, `truncate` |
-| `caption` | the one caps role: 11px, 500, quiet grey, spaced capitals |
+| `caption` | the one caps role: 11px, 500, `ink-muted` grey, spaced capitals |
 | `line` | `around` `top` `bottom` `start` `end` `between` (one rule between children: horizontal in a stack, vertical in a row) |
 | `radius` · `raised` | `frame` `item` `window` `round` · the one shadow |
 

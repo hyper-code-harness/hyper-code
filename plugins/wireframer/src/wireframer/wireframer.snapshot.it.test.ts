@@ -13,8 +13,16 @@ afterAll(() => { for (const fn of cleanups) fn(); for (const path of made) rmSyn
 test.skipIf(!CDP)("a picture of the whole design and of one board; the tab it was drawn in is closed", async () => {
     const f = await designFixture({ boards: ["list", "phone", "broken"] });
     cleanups.push(f.cleanup);
-    const tabs = async () => ((await (await fetch(`${CDP}/json/list`)).json()) as any[]).length;
-    const before = await tabs();
+    // The suite's Chrome is shared: other test files open and close tabs of their own while this one runs, so the
+    // number of tabs says nothing. The tabs the snapshots drew in are followed by their ids instead.
+    const open = async () => ((await (await fetch(`${CDP}/json/list`)).json()) as any[]).map(t => String(t.id));
+    const drawnIn: string[] = [];
+    const close = f.ctx.state.registry.browser.tabClose;
+    f.ctx.state.registry.browser.tabClose = async (c: any, s: any, o: any) => {
+        const target = c.state.cdp?.sessions?.get(o?.session)?.targetId;
+        if (String(o?.session).startsWith("wireframer-snapshot-") && target) drawnIn.push(String(target));
+        return close(c, s, o);
+    };
     const all = await f.as.fns.wireframer.snapshot({ file: f.file });
     made.push(all.path);
     expect(all.board).toBeNull();
@@ -38,7 +46,10 @@ test.skipIf(!CDP)("a picture of the whole design and of one board; the tab it wa
     expect(png.length).toBeGreaterThan(8000);
 
     await expect(f.as.fns.wireframer.snapshot({ file: f.file, board: "nope" })).rejects.toThrow('No board "nope" in designs/people. Boards: list, phone, broken');
-    // nothing is left open in the browser, also after the refused call
-    expect(await tabs()).toBe(before);
+    // each picture had a tab of its own, the refused call had none, and none of them is left open in the browser
+    expect(drawnIn.length).toBe(2);
+    expect(new Set(drawnIn).size).toBe(2);
+    const left = await open();
+    expect(drawnIn.filter(id => left.includes(id))).toEqual([]);
     expect([...(f.ctx.state.cdp?.sessions?.keys() ?? [])].filter((name: string) => name.startsWith("wireframer-snapshot-"))).toEqual([]);
 }, 60_000);

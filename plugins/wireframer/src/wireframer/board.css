@@ -1,0 +1,40 @@
+/* What applies to the CONTENT of a board: the layout helpers a board may use and the marks of the selection.
+   The page has these rules as a sheet of its own (#wf-board-css) and gives the same text to the shadow root of
+   every isolated board (roots.js), where the rules of page.css do not reach. */
+.wf-grid {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.wf-cols {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.wf-stack {
+    display: grid;
+    gap: 8px;
+    align-content: start;
+}
+[data-hovered] {
+    outline: 2px solid var(--w-focus) !important;
+    outline-offset: 1px;
+    cursor: crosshair !important;
+}
+[data-picked] {
+    outline: 3px solid var(--w-focus) !important;
+    outline-offset: 1px;
+}
+/* The others of a selection made with Shift+click. */
+[data-picked-also] {
+    outline: 2px dashed var(--w-focus) !important;
+    outline-offset: 1px;
+}
+/* Inside a root the page's tool cursors are said again: `#view[data-mode] *` stops at the root. */
+:host-context(#view[data-mode="hand"]) * {
+    cursor: grab !important;
+}
+:host-context(#view[data-mode="drag"]) * {
+    cursor: grabbing !important;
+    user-select: none;
+}

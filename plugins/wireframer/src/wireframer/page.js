@@ -5,7 +5,8 @@
 const data = window.hyper.data;
 // The design's own styles, sizes and boards: nothing about a particular design is in this page.
 const sheet = document.querySelector(".wf-sheet");
-if (data.css) {
+// …at document level, unless the design is isolated: then its sheet styles the boards' roots only (roots.js).
+if (data.css && !data.isolate) {
     const st = document.createElement("style");
     st.textContent = data.css;
     document.head.append(st);
@@ -14,6 +15,32 @@ if (data.css) {
 sheet.style.setProperty("--wf-board-width", data.boardWidth + "px");
 sheet.style.gridTemplateColumns = "repeat(" + Math.min(data.columns, data.boards.length) + ",minmax(" + data.boardWidth + "px,max-content))";
 sheet.innerHTML = data.html;
+// An isolated board keeps its content in a shadow root. Everything below that looks for a widget — by selector,
+// from an event, under the pointer, upwards to its board — goes through these, so a root is no boundary for it.
+const roots = window.wfRoots(sheet, data.css, document.getElementById("wf-board-css")?.textContent || "");
+const above = (n) => n?.parentElement || n?.getRootNode?.().host || null;
+function up(node, selector) {
+    for (let n = node; n; n = n.getRootNode?.().host || null) {
+        const found = n.closest?.(selector);
+        if (found) return found;
+    }
+    return null;
+}
+const origin = (e) => e.composedPath?.()[0] || e.target;
+function inScene(node) {
+    for (let n = node; n; n = n.getRootNode?.().host || null) if (scene.contains(n)) return true;
+    return false;
+}
+const deep = (selector) => [...scene.querySelectorAll(selector), ...roots.flatMap((root) => [...root.querySelectorAll(selector)])];
+function under(px, py) {
+    let el = document.elementFromPoint(px, py);
+    while (el?.shadowRoot) {
+        const inner = el.shadowRoot.elementFromPoint(px, py);
+        if (!inner || inner === el) break;
+        el = inner;
+    }
+    return el;
+}
 const bar = document.querySelector(".tools"),
     fileLabel = document.createElement("span"),
     codeButton = document.createElement("button");
@@ -41,7 +68,7 @@ for (const file of data.files) {
 }
 const folder = data.folder;
 function boardFile(node) {
-    const key = node?.closest(".wf-board")?.dataset.widgetId?.slice(7);
+    const key = up(node, ".wf-board")?.dataset.widgetId?.slice(7);
     return key ? data.files.find((f) => f.id === key) || { id: key, path: null } : null;
 }
 function showSourceName(node) {
@@ -194,7 +221,7 @@ view.addEventListener("lostpointercapture", (e) => {
     if (e.target === view && drag?.id === e.pointerId) endDrag();
 });
 window.addEventListener("keydown", (e) => {
-    if (e.code !== "Space" || overlay() || e.target.closest?.("button,a,input,textarea,select,[contenteditable]")) return;
+    if (e.code !== "Space" || overlay() || origin(e).closest?.("button,a,input,textarea,select,[contenteditable]")) return;
     e.preventDefault();
     if (!space) {
         space = true;
@@ -234,9 +261,9 @@ function showRow(on) {
 }
 const okId = (n) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(n.dataset.widgetId || "");
 function parentOf(n) {
-    let p = n?.parentElement?.closest("[data-widget-id]");
-    while (p && !okId(p)) p = p.parentElement?.closest("[data-widget-id]");
-    return p && scene.contains(p) ? p : null;
+    let p = up(above(n), "[data-widget-id]");
+    while (p && !okId(p)) p = up(above(p), "[data-widget-id]");
+    return p && inScene(p) ? p : null;
 }
 let force = true,
     over = null,
@@ -268,7 +295,7 @@ function toggleAlso(node) {
     refreshLabel();
     saveSelection();
 }
-const widgets = [...scene.querySelectorAll("[data-widget-id]")].filter(okId);
+const widgets = deep("[data-widget-id]").filter(okId);
 function info(node) {
     return node
         ? {
@@ -276,7 +303,7 @@ function info(node) {
               kind: node.matches(".wf-board") ? "board" : "widget",
               design: data.title,
               boardId: boardFile(node)?.id,
-              board: node.closest(".wf-board")?.dataset.selectionLabel,
+              board: up(node, ".wf-board")?.dataset.selectionLabel,
               folder,
               file: boardFile(node)?.path || null,
               label:
@@ -322,17 +349,17 @@ function choose(node, save) {
     if (save) saveSelection();
 }
 function hit(target) {
-    let n = target?.closest?.("[data-widget-id]");
-    while (n && !okId(n)) n = n.parentElement?.closest("[data-widget-id]");
-    return n && scene.contains(n) ? n : null;
+    let n = up(target, "[data-widget-id]");
+    while (n && !okId(n)) n = up(above(n), "[data-widget-id]");
+    return n && inScene(n) ? n : null;
 }
 const pickable = () => force && !space && !drag?.live;
 function rehover() {
-    mark(pickable() && last ? hit(document.elementFromPoint(last.x, last.y)) : null);
+    mark(pickable() && last ? hit(under(last.x, last.y)) : null);
 }
 view.addEventListener("pointermove", (e) => {
     last = { x: e.clientX, y: e.clientY };
-    mark(pickable() ? hit(e.target) : null);
+    mark(pickable() ? hit(origin(e)) : null);
 });
 view.addEventListener("pointerleave", () => {
     last = null;
@@ -349,9 +376,9 @@ view.addEventListener(
             return;
         }
         if (e.button !== 0 || handMode || space) return;
-        const n = hit(e.target);
+        const n = hit(origin(e));
         if (!n) {
-            if (force && !e.target.closest?.(".wf-board")) choose(null, true);
+            if (force && !up(origin(e), ".wf-board")) choose(null, true);
             return;
         }
         e.preventDefault();
@@ -364,7 +391,7 @@ view.addEventListener(
 );
 window.addEventListener("keydown", (e) => {
     if (overlay() || e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-    const typing = e.target.closest?.("input,textarea,select,[contenteditable]");
+    const typing = origin(e).closest?.("input,textarea,select,[contenteditable]");
     if (e.key === "Escape") {
         /* first the selection, then the tool */ if (selected) {
             choose(null, true);
@@ -383,7 +410,7 @@ window.addEventListener("keydown", (e) => {
 // [ and ] go to the previous and the next board. With no board selected, both go to the one nearest the middle of the view.
 function stepBoard(by) {
     if (!boards.length) return;
-    const at = boards.indexOf(selected?.closest(".wf-board"));
+    const at = boards.indexOf(up(selected, ".wf-board"));
     if (at >= 0) return focusNode(boards[(at + by + boards.length) % boards.length], true);
     const v = view.getBoundingClientRect();
     const far = (b) => {
@@ -605,7 +632,7 @@ window.addEventListener("keydown", (e) => {
         !e.shiftKey &&
         !e.altKey &&
         !overlay() &&
-        !e.target.closest?.("button,a,.tools,dialog,[popover],input,textarea,select,[contenteditable]") &&
+        !origin(e).closest?.("button,a,.tools,dialog,[popover],input,textarea,select,[contenteditable]") &&
         selected
     ) {
         e.preventDefault();
@@ -614,7 +641,7 @@ window.addEventListener("keydown", (e) => {
 });
 view.addEventListener("contextmenu", (e) => {
     if (!e.isTrusted) return;
-    const node = hit(e.target);
+    const node = hit(origin(e));
     if (!node) return;
     e.preventDefault();
     mark(null);

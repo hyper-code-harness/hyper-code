@@ -347,6 +347,30 @@ describe("wireframer.document", () => {
         expect((await draw()).problems).toEqual([{ boardId: "list", kind: "render", message: "ctx.fns.w.wfLate does not exist" }]);
     });
 
+    test("isolate: a board's content travels as a shadow-root template — for the whole design, or for one board", async () => {
+        const f = await fixture({ boards: ["list", "detail"], manifest: { isolate: true } });
+        writeFileSync(join(f.folder, "boards", "detail.ts"), BOARDS.detail!.replace("d.board({", "d.board({ isolate: false,"));
+        const doc = await f.ctx.fns.wireframer.document({ project: f.project, file: f.file });
+        expect(doc.problems).toEqual([]);
+        expect(doc.isolate).toBe(true);
+        const [list, detail] = doc.boards;
+        // the frame and the caption stay outside; the content is the template of the page
+        expect(list.html).toMatch(/^<section class="wf-board"[^>]*data-widget-id="screen\.list"[^>]*><button class="wf-caption"[^>]*>01 \/ People<\/button><div class="wf-page" data-wf-isolate><template shadowrootmode="open">/);
+        expect(list.html.endsWith("</template></div></section>")).toBe(true);
+        // its widgets are still found, with their lines
+        expect(list.ids).toEqual(["screen.list", "list.card", "list.card.ann", "list.card.bob", "list.blank"]);
+        expect(list.where["list.card.ann"]).toEqual({ file: "designs/people/boards/list.ts", line: 3 });
+        // a board may opt out (one drawn with the widget library in a design that is otherwise a kit's)
+        expect(detail.html).not.toContain("data-wf-isolate");
+        expect(detail.html).not.toContain("<template");
+        // and the other way round: one isolated board in an ordinary design
+        writeFileSync(join(f.folder, "studio.json"), JSON.stringify({ version: 2, title: "People", boards: ["list", "detail"] }));
+        writeFileSync(join(f.folder, "boards", "detail.ts"), BOARDS.detail!.replace("d.board({", "d.board({ isolate: true,"));
+        const mixed = await f.ctx.fns.wireframer.document({ project: f.project, file: f.file });
+        expect(mixed.isolate).toBe(false);
+        expect(mixed.boards.map((b: any) => b.html.includes("data-wf-isolate"))).toEqual([false, true]);
+    });
+
     test("an edited board is drawn from its new source, with nothing to reload", async () => {
         const f = await fixture();
         const draw = async () => (await f.ctx.fns.wireframer.document({ project: f.project, file: f.file })).html;

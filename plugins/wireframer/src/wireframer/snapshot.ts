@@ -33,14 +33,19 @@ export default async function (
     const html = only ? only.html : doc.html;
     const columns = only ? 1 : Math.min(doc.columns, doc.boards.length);
     // The same looks as the tab: the app and widget sheets, the icons the boards name, the page's own styles, the design's.
-    const [appCss, iconCss, pageCss] = await Promise.all([
+    const [appCss, iconCss, pageCss, boardCss, roots] = await Promise.all([
         ctx.fns.canvas.frameCss({}),
         ctx.fns.canvas.frameIcons({ text: html }),
         Bun.file(import.meta.dir + "/page.css").text(),
+        Bun.file(import.meta.dir + "/board.css").text(),
+        Bun.file(import.meta.dir + "/roots.js").text(),
     ]);
     const safe = (css: string) => css.replace(/<\//g, "<\\/");
     const page = `<!doctype html><html lang="${doc.lang}" data-theme="${theme}" style="color-scheme:${theme}"><head><meta charset="utf-8">`
-        + `<style>${safe(appCss)}</style>${iconCss ? `<style>${iconCss}</style>` : ""}<style>${safe(pageCss)}</style><style>${doc.css}</style>`
+        + `<style>${safe(appCss)}</style>${iconCss ? `<style>${iconCss}</style>` : ""}<style>${safe(pageCss)}</style><style id="wf-board-css">${safe(boardCss)}</style>`
+        // An isolated design's sheet is for the roots of its boards only: it is carried in a style element that
+        // applies to nothing, and roots.js hands its text to them.
+        + `<style id="wf-design-css"${doc.isolate ? ' media="not all"' : ""}>${doc.css}</style>`
         // no pannable view here: the boards are simply laid out, on the colour of the canvas
         + `<style>html,body{height:auto;display:block;margin:0;background:color-mix(in oklab,var(--w-surface-document) 86%,var(--w-ink))}#scene{position:static;display:inline-block;padding:24px}</style>`
         + `</head><body><div id="scene"><div class="wf-sheet" style="--wf-board-width:${doc.boardWidth}px;grid-template-columns:repeat(${columns},minmax(${doc.boardWidth}px,max-content))">${html}</div></div></body></html>`;
@@ -52,6 +57,11 @@ export default async function (
         await send("Emulation.setDeviceMetricsOverride", { width: 1600, height: 1000, deviceScaleFactor: scale, mobile: false });
         const tree = await send("Page.getFrameTree");
         await send("Page.setDocumentContent", { frameId: tree.frameTree.frame.id, html: page });
+        // the shadow roots of isolated boards, made the same way the tab makes them
+        if (html.includes("data-wf-isolate")) {
+            const made = await send("Runtime.evaluate", { expression: roots + `;window.wfRoots(document, document.getElementById("wf-design-css").textContent, document.getElementById("wf-board-css").textContent).length`, returnByValue: true });
+            if (made?.exceptionDetails) throw new Error("The isolated boards could not be drawn: " + String(made.exceptionDetails.exception?.description ?? made.exceptionDetails.text).slice(0, 200));
+        }
         // fonts (the icon font is inlined) and layout have settled when the box stops changing
         const measure = `(async () => { await document.fonts.ready; const r = document.getElementById('scene').getBoundingClientRect(); return JSON.stringify({ w: Math.ceil(r.width), h: Math.ceil(r.height), boards: document.querySelectorAll('.wf-board').length, dpr: devicePixelRatio }); })()`;
         let box = { w: 0, h: 0, boards: 0, dpr: scale };

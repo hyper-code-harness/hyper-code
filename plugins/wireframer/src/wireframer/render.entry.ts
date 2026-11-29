@@ -77,7 +77,7 @@ inner.fns = fns(() => true);
 const outer: any = { state: {}, env: {}, session: null, fns: fns(name => ALLOWED(name) || !!kitOf(name)) };
 
 type Job = { id: number; op: "init"; files: Record<string, string>; kits?: Record<string, Record<string, string>> }
-    | { id: number; op: "board"; file: string; board: string; number: string; title: string; folder: string; parts: Record<string, string>; maxHtml: number };
+    | { id: number; op: "board"; file: string; board: string; number: string; title: string; folder: string; parts: Record<string, string>; maxHtml: number; isolate?: boolean };
 
 const parts = new Map<string, ((...args: any[]) => any) | Error>();
 self.onmessage = async (event: MessageEvent<Job>) => {
@@ -97,7 +97,7 @@ self.onmessage = async (event: MessageEvent<Job>) => {
         };
         const scope: any = {
             id: job.board, number: job.number, title: job.title, folder: job.folder,
-            board: (o: any) => call("wireframer.board", { id: job.board, number: job.number, title: o?.title, body: o?.body, pad: o?.pad, width: o?.width }),
+            board: (o: any) => call("wireframer.board", { id: job.board, number: job.number, title: o?.title, body: o?.body, pad: o?.pad, width: o?.width, isolate: o?.isolate ?? job.isolate }),
             parts: new Proxy({}, { get(_t, name) {
                 if (typeof name !== "string" || name === "then") return undefined;
                 const part = partOf(name);

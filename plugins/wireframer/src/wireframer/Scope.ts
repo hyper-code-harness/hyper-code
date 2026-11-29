@@ -8,8 +8,8 @@ export type Scope = {
     title: string;
     /** Project-relative folder of the design. */
     folder: string;
-    /** Wraps the board's markup in its frame with the caption `<number> / <title>` and the root id `screen.<id>`. `width` (px) gives this board a width of its own — a phone screen beside desktop ones. */
-    board: (opts: { title: string; body: string; pad?: boolean; width?: number }) => string;
+    /** Wraps the board's markup in its frame with the caption `<number> / <title>` and the root id `screen.<id>`. `width` (px) gives this board a width of its own — a phone screen beside desktop ones. `isolate` keeps the content in a shadow root (default: what studio.json says in `isolate`). */
+    board: (opts: { title: string; body: string; pad?: boolean; width?: number; isolate?: boolean }) => string;
     /** The design's shared functions, parts/<name>.ts: `d.parts.frame({ … })` calls it with this scope. */
     parts: Record<string, (opts?: Record<string, any>) => any>;
 };

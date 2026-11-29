@@ -1,7 +1,7 @@
 /**
  * Loads a Wireframer design folder and renders its boards, one board at a time.
  *
- * A design is a plain folder: `studio.json` (version 2: title, lang and the ordered board names), `boards/<name>.ts` with one default-exported function per board, `parts/<name>.ts` for what the boards of this design share, and an optional `design.css`. `studio.json` may also name what lives outside the folder: `kits` ({ "<namespace>": "<folder>" } — another project's widget functions, callable from a board as `ctx.fns.<namespace>.<fn>`) and `styles` (finished .css files put before design.css); those are trusted like the boards. Nothing is mounted or registered. The board functions run in a worker that lives for one drawing (render.entry.ts): an edited file is simply read again, nothing of a board stays in the server, and a board that never returns is stopped after 10 s. A board that is missing, throws, lacks its `screen.<id>` root or repeats a widget id does not fail the design: it is listed in `problems`, and a failed board becomes an error card in its place. Problems of the design as a whole (its parts folder, an oversized design.css) have boardId "". A board or part may import only `bun`, `node:*` and npm packages: a relative import is refused, because nothing would notice an edit of that file. The drawing is kept by its digest — the design's sources and the stamp of the widget library (wireframer.library) — so asking again for an unchanged design does not run the boards again; `fresh` does.
+ * A design is a plain folder: `studio.json` (version 2: title, lang and the ordered board names), `boards/<name>.ts` with one default-exported function per board, `parts/<name>.ts` for what the boards of this design share, and an optional `design.css`. `studio.json` may also name what lives outside the folder: `kits` ({ "<namespace>": "<folder>" } — another project's widget functions, callable from a board as `ctx.fns.<namespace>.<fn>`) and `styles` (finished .css files, or a command that builds one, put before design.css); those are trusted like the boards. `"isolate": true` keeps every board's content in a shadow root, with the design's CSS inside it only. Nothing is mounted or registered. The board functions run in a worker that lives for one drawing (render.entry.ts): an edited file is simply read again, nothing of a board stays in the server, and a board that never returns is stopped after 10 s. A board that is missing, throws, lacks its `screen.<id>` root or repeats a widget id does not fail the design: it is listed in `problems`, and a failed board becomes an error card in its place. Problems of the design as a whole (its parts folder, an oversized design.css) have boardId "". A board or part may import only `bun`, `node:*` and npm packages: a relative import is refused, because nothing would notice an edit of that file. The drawing is kept by its digest — the design's sources and the stamp of the widget library (wireframer.library) — so asking again for an unchanged design does not run the boards again; `fresh` does.
  * @param opts.project Absolute root of the trusted local project containing the design.
  * @param opts.file Project-relative design folder or its studio.json.
  * @param opts.fresh Draw again even when the sources did not change (a widget of the library was edited). @default false
@@ -109,7 +109,7 @@ export default async function (
     // kits: { "<namespace>": "<folder>" } — every function file of the folder (<fn>.ts default-exporting
     // (ctx, session, opts) => string) is callable from a board as ctx.fns.<namespace>.<fn>.
     const kits: Array<{ name: string; dir: string; files: Record<string, string> }> = [];
-    const LIBRARY = ["w", "markdown", "wireframer", "diagramer", "diagrams", "svg"];
+    const LIBRARY = ["w", "markdown", "wireframer"];
     if (doc.kits != null && (typeof doc.kits !== "object" || Array.isArray(doc.kits))) problems.push({ boardId: "", kind: "design", message: 'kits: expected { "<namespace>": "<folder>" }' });
     const askedKits = doc.kits && typeof doc.kits === "object" && !Array.isArray(doc.kits) ? Object.entries(doc.kits as Record<string, unknown>) : [];
     if (askedKits.length > 8) problems.push({ boardId: "", kind: "design", message: `kits: ${askedKits.length} kits, only the first 8 are loaded` });
@@ -344,7 +344,7 @@ export default async function (
         const called = new Map<string, { file: string; line: number; site: string }>();
         if (full) {
             try {
-                const answer = await ask({ op: "board", file: full, board: id, number, title: doc.title, folder: relFolder, parts, maxHtml: LIMITS.html });
+                const answer = await ask({ op: "board", file: full, board: id, number, title: doc.title, folder: relFolder, parts, maxHtml: LIMITS.html, isolate: doc.isolate === true });
                 for (const name of Array.isArray(answer.used) ? answer.used : []) if (typeof name === "string") used.add(name);
                 if (answer.error) error = answer.error;
                 else if (answer.html.length > LIMITS.html) error = `The board returned ${Math.round(answer.html.length / 1000)} KB of HTML; the limit is ${LIMITS.html / 1000} KB`;
@@ -410,7 +410,7 @@ export default async function (
     const picture = Bun.hash(JSON.stringify([digest, html.join(""), outsideCss + css, problems])).toString(36);
     const design: types.wireframer.Design = {
         title: doc.title, folder: relFolder, digest, picture, html: html.join(""), css: outsideCss + css,
-        kits: kits.map(k => ({ name: k.name, dir: k.dir, functions: Object.keys(k.files).length })), styles,
+        kits: kits.map(k => ({ name: k.name, dir: k.dir, functions: Object.keys(k.files).length })), styles, isolate: doc.isolate === true,
         boardWidth: within(doc.boardWidth, 320, 1600, 740), columns: within(doc.columns, 1, 6, 3), lang: typeof doc.lang === "string" && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(doc.lang) ? doc.lang : "en",
         boards, files, problems,
     };

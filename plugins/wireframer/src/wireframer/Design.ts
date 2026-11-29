@@ -12,6 +12,8 @@ export type Design = {
     html: string;
     /** CSS of the design, already safe to inline: the stylesheets studio.json names in `styles`, then design.css. */
     css: string;
+    /** The design is isolated (studio.json `"isolate": true`): its CSS is given to the shadow roots of its boards and not to the page, and a board is isolated unless it says `isolate: false`. */
+    isolate: boolean;
     /** Widget kits studio.json names in `kits`: the namespace a board calls them by (`ctx.fns.<name>.<fn>`), the folder they were read from and how many function files it has. */
     kits: Array<{ name: string; dir: string; functions: number }>;
     /** Stylesheets studio.json names in `styles`, in order. A file: its absolute path and size. A build command: `build` is its argv, `path` the folder it ran in, `watch` the absolute folders of its style sources, `bytes` what it printed, `ms` how long it took (0 with `cached`), `error` why it failed. */

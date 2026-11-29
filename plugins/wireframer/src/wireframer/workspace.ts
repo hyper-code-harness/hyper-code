@@ -16,9 +16,12 @@ export default async function (
     },
 ): Promise<string> {
     const esc = (text: string) => ctx.fns.w.escape({ text });
-    const [css, js] = await Promise.all([Bun.file(import.meta.dir + "/page.css").text(), Bun.file(import.meta.dir + "/page.js").text()]);
-    // The script is inlined: it must not be able to end its own element.
-    if (/<\/script/i.test(js)) throw new Error("wireframer page.js contains a closing script tag");
+    const [css, boardCss, roots, page] = await Promise.all(["page.css", "board.css", "roots.js", "page.js"].map(name => Bun.file(import.meta.dir + "/" + name).text())) as [string, string, string, string];
+    // roots.js first: page.js asks it for the shadow roots of isolated boards
+    const js = roots + "\n" + page;
+    // The scripts are inlined: they must not be able to end their own element.
+    if (/<\/script/i.test(js)) throw new Error("wireframer page.js or roots.js contains a closing script tag");
+    if (/<\/style/i.test(css + boardCss)) throw new Error("wireframer page.css or board.css contains a closing style tag");
     const button = (id: string, label: string, title: string, more = "") => `<button class="w-btn" data-tone="neutral" data-size="md" title="${esc(title)}" id="${id}" type="button"${more}><span>${esc(label)}</span></button>`;
     const sep = `<span class="wf-sep" aria-hidden="true"></span>`;
     const tools = `<div class="tools" role="toolbar" aria-label="Canvas tools">`
@@ -36,7 +39,7 @@ export default async function (
         + button("wf-parent", "↑ Parent", "Select the enclosing widget or board")
         + button("wf-clear", "×", "Clear the selection (Esc)", ` aria-label="Clear selection"`)
         + `</div>`;
-    return `<!doctype html><html lang="${esc(opts.lang ?? "en")}"><head><meta charset="utf-8"><title>${esc(opts.title ?? "Wireframer")}</title><style>${css}</style></head><body>`
+    return `<!doctype html><html lang="${esc(opts.lang ?? "en")}"><head><meta charset="utf-8"><title>${esc(opts.title ?? "Wireframer")}</title><style>${css}</style><style id="wf-board-css">${boardCss}</style></head><body>`
         + tools + selection
         + `<div id="view" tabindex="0" aria-label="Canvas"><div id="scene"><div class="wf-sheet"></div></div></div>`
         + `<script>${js}</script></body></html>`;

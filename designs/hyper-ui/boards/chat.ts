@@ -25,13 +25,16 @@ export default async function (ctx: any, d: types.wireframer.Scope): Promise<str
     ].join("");
     // The header: chat.header with a literal agent.
     const header = await tryDraw("chat.header", () => ctx.fns.chat.header({ context: { agent: { id: agentId, title: "Run review", model: "anthropic:claude-opus", icon: null }, messages: [], inheritedCount: 0 } }));
-    // The composer: ui.chatComposer, as ui.chatColumn calls it. Its three chips are drawn in the real chat by
-    // chat.modelChip, chat.contextRing and agent.renderStatusBar, which read the agent from the database — a board
-    // has none. So here they are the same widgets those functions end in, with literal values.
-    const model = w.disclosure({ label: "Opus", lead: ctx.fns.ui.modelLogo({ model: "anthropic:claude-opus", bare: true, compact: true }), popup: { method: "agent.modelPicker", params: { agentId } }, title: "Provider, account and model", attrs: { "data-chat-part": "model" } })
-        + w.disclosure({ label: "High", lead: w.icon({ name: "brain", size: 14 }), popup: { method: "agent.effortPicker", params: { agentId } }, title: "Reasoning effort", attrs: { "data-chat-part": "effort" } });
-    const ring = `<span class="w-composer-meters">${w.ring({ value: 38, size: 16, title: "Context 76k of 200k · 38%" })}</span>`;
-    const send = `<span class="w-composer-send">${w.sendButton({})}</span>`;
+    // The composer: ui.chatComposer, as ui.chatColumn calls it. Its three chips are the pure draws of the real ones
+    // — chat.modelChipDraw, chat.contextRingDraw and agent.statusBarDraw (docs/draw-functions.md). Each is given
+    // its model written by hand: the words chat.modelChip, chat.contextRing and agent.renderStatusBar would build
+    // from the database.
+    const route = "anthropic:claude-opus";
+    const model = await tryDraw("chat.modelChipDraw", () => ctx.fns.chat.modelChipDraw({ agentId,
+        model: { name: "Opus", route, title: "Provider, account and model · " + route, label: "Change model: " + route },
+        effort: { name: "High", title: "Reasoning effort · high", label: "Change reasoning effort: high" } }));
+    const ring = `<span class="w-composer-meters">${await tryDraw("chat.contextRingDraw", () => ctx.fns.chat.contextRingDraw({ agentId, value: 38, tone: "neutral", title: "Context 76k of 200k · 38% — click to compact" }))}</span>`;
+    const send = `<span class="w-composer-send">${await tryDraw("agent.statusBarDraw", () => ctx.fns.agent.statusBarDraw({ agentId, part: "stop", busy: false }))}</span>`;
     const composer = await tryDraw("ui.chatComposer", () => ctx.fns.ui.chatComposer({ action: "/agent/demo", toolsHtml: model, metersHtml: ring, controlsHtml: send }));
     const column = `<div style="display:flex;flex-direction:column;border:1px solid var(--w-border);border-radius:8px;overflow:hidden">`
         + pick("header", "Chat header", header)

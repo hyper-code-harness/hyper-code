@@ -1,26 +1,25 @@
 /**
- * Draws the chat input's background-jobs badge from the number of running jobs the caller gives.
+ * Draws the chat input's background-jobs badge from its model: the number and the words are final.
  *
- * The drawing half of jobs.badge: it reads nothing, so a design board or a test draws it with a literal number.
- * An hourglass icon with the count; empty when nothing runs. A click opens jobs.popup.
+ * The pure half of jobs.badge (docs/draw-functions.md): it reads nothing and decides nothing, so a design board or
+ * a test draws it with a model written by hand. An hourglass icon with the count; a click opens jobs.popup.
  * @param opts.agentId Chat whose jobs popup the badge opens.
- * @param opts.running Number of background commands of the chat still running; 0 draws nothing.
+ * @param opts.count Number on the badge: background commands of the chat still running.
+ * @param opts.label Tooltip and accessible name: "2 jobs running in the background — click to see or stop".
  */
 export default function (ctx: Context, _session: Session | null, opts: {
     /** Chat whose jobs popup the badge opens. */
     agentId: string;
-    /** Number of background commands of the chat still running; 0 draws nothing. */
-    running: number;
+    /** Number on the badge: background commands of the chat still running. */
+    count: number;
+    /** Tooltip and accessible name: "2 jobs running in the background — click to see or stop". */
+    label: string;
 }): string {
-    const agentId = String(opts.agentId ?? "");
-    const n = Number(opts.running) || 0;
-    if (!n) return "";
-    const label = `${n} job${n === 1 ? "" : "s"}`;
     return ctx.fns.w.iconButton({
         icon: "hourglass-medium",
-        label: `${label} running in the background — click to see or stop`,
-        badge: n,
-        action: { popup: { method: "jobs.popup", params: { agentId } } },
-        marks: { action: "jobs", entity: "agent", id: agentId },
+        label: opts.label,
+        badge: opts.count,
+        action: { popup: { method: "jobs.popup", params: { agentId: opts.agentId } } },
+        marks: { action: "jobs", entity: "agent", id: opts.agentId },
     });
 }

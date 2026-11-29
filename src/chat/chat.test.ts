@@ -104,11 +104,13 @@ describe("chat header parts", () => {
         expect(html.lastIndexOf('data-chat-id="danger"')).toBeGreaterThan(html.lastIndexOf('data-chat-id="share"'));
     });
 
-    test("model chip opens the provider picker; context ring is empty before the first answer", async () => {
+    test("model chip names the model in words; context ring is not drawn before the first answer", async () => {
         const { ctx } = await ctxWithAgent();
-        const chip = await ctx.fns.chat.modelChip({ agentId: "a1" });
-        expect(chip).toContain('hx-popup="agent.modelPicker"');
-        expect(chip).toContain("Opus 4.5");
+        // The chips as their model (docs/draw-functions.md); the markup is chat.modelChipDraw's own test.
+        const chip = await ctx.fns.chat.modelChip({ agentId: "a1", onlyModel: true });
+        expect(chip).toEqual({ agentId: "a1", model: { name: "Opus 4.5", route: "anthropic:claude-opus-4-5", title: "Provider, account and model · anthropic:claude-opus-4-5", label: "Change model: anthropic:claude-opus-4-5" } });
+        expect(await ctx.fns.chat.modelChip({ agentId: "a1" })).toBe(ctx.fns.chat.modelChipDraw(chip!));
+        expect(await ctx.fns.chat.contextRing({ agentId: "a1", onlyModel: true })).toBeNull();
         expect(await ctx.fns.chat.contextRing({ agentId: "a1" })).toBe("");
     });
 

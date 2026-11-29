@@ -9,12 +9,13 @@ test("robot badge counts working subagents; popup lists them and Stop marks the 
     ctx.state.registry.agent.wakeWorker = () => {};
     ctx.fns.agent.wakeWorker = () => {};
     const parent = await ctx.fns.agent.start({ model: "mock:test" });
+    expect(await ctx.fns.agent.teamBadge({ agentId: parent.id, onlyModel: true })).toBeNull();
     expect(await ctx.fns.agent.teamBadge({ agentId: parent.id })).toBe("");
     const m = await ctx.fns.agent.delegate({ agent: parent, title: "Inspect logs", tasks: [{ id: "a", title: "Read the log" }, { id: "b", title: "Report" }] });
-    const badge = await ctx.fns.agent.teamBadge({ agentId: parent.id });
-    expect(badge).toContain('<span class="w-badge-mark">1</span>');
-    expect(badge).toContain("ph-robot");
-    expect(badge).toContain('hx-popup="agent.teamPopup"');
+    // The badge as its model (docs/draw-functions.md), and once that the chat shows exactly that model, drawn.
+    const badge = await ctx.fns.agent.teamBadge({ agentId: parent.id, onlyModel: true });
+    expect(badge).toEqual({ agentId: parent.id, count: 1, label: "1 subagent working — click to see or stop" });
+    expect(await ctx.fns.agent.teamBadge({ agentId: parent.id })).toBe(ctx.fns.agent.teamBadgeDraw(badge!));
 
     const list = await text(await ctx.fns.agent.teamPopup({ agentId: parent.id }));
     expect(list).toContain("1 working");
@@ -34,5 +35,6 @@ test("robot badge counts working subagents; popup lists them and Stop marks the 
     await ctx.fns.procs.db.run({ sql: "UPDATE agents SET created_by = 'ann' WHERE id = ?", params: [parent.id] });
     const bob = Object.create(ctx); bob.session = { kind: "http", user: { id: "bob", role: "member" } };
     expect(await text(await bob.fns.agent.teamPopup({ agentId: parent.id }))).toContain("Not your chat");
+    expect(await bob.fns.agent.teamBadge({ agentId: parent.id, onlyModel: true })).toBeNull();
     expect(await bob.fns.agent.teamBadge({ agentId: parent.id })).toBe("");
 });

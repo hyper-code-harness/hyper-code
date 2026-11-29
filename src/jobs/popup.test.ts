@@ -20,15 +20,16 @@ test("badge counts running jobs; popup lists them with a tail, shows one log, an
     const ctx: any = await mkTestCtx();
     ctx.state.registry.agent.wakeWorker = () => {};
     const a = await ctx.fns.agent.start({ model: "mock:test" });
+    expect(await ctx.fns.jobs.badge({ agentId: a.id, onlyModel: true })).toBeNull();
     expect(await ctx.fns.jobs.badge({ agentId: a.id })).toBe("");
     const quick = await ctx.fns.jobs.start({ agentId: a.id, command: "echo finished-line; exit 4" });
     await until(ctx, quick.id);
     const long = await ctx.fns.jobs.start({ agentId: a.id, command: "echo started-line; sleep 30" });
     await Bun.sleep(400);
-    const badge = await ctx.fns.jobs.badge({ agentId: a.id });
-    expect(badge).toContain('<span class="w-badge-mark">1</span>');
-    expect(badge).toContain("1 job running");
-    expect(badge).toContain('hx-popup="jobs.popup"');
+    // The badge as its model (docs/draw-functions.md), and once that the chat shows exactly that model, drawn.
+    const badge = await ctx.fns.jobs.badge({ agentId: a.id, onlyModel: true });
+    expect(badge).toEqual({ agentId: a.id, count: 1, label: "1 job running in the background — click to see or stop" });
+    expect(await ctx.fns.jobs.badge({ agentId: a.id })).toBe(ctx.fns.jobs.badgeDraw(badge!));
 
     const list = await text(await ctx.fns.jobs.popup({ agentId: a.id }));
     expect(list).toContain("1 running");
@@ -66,5 +67,6 @@ test("a member sees the jobs of their own chats (and its team children), not som
     expect(await boss.fns.jobs.canSee({ agentId: a.id })).toBe(true);
     expect(await bob.fns.jobs.canSee({ agentId: "nope" })).toBe(false);
     expect(await text(await bob.fns.jobs.popup({ agentId: a.id }))).toContain("Not your chat");
+    expect(await bob.fns.jobs.badge({ agentId: a.id, onlyModel: true })).toBeNull();
     expect(await bob.fns.jobs.badge({ agentId: a.id })).toBe("");
 });

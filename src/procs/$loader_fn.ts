@@ -115,24 +115,29 @@ function reflectSource(ts: any, entry: any): any {
     const fallback = leadingComment(text);
     try {
         const sf = ts.createSourceFile(entry.abs, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-        let decl: any;
-        for (const statement of sf.statements) {
-            if (ts.isFunctionDeclaration(statement) && statement.modifiers?.some((m: any) => m.kind === ts.SyntaxKind.DefaultKeyword)) {
-                decl = statement;
-                break;
-            }
-        }
+        // hyper-code2: a function with overloads (a renderer: `onlyModel: true` → its model, otherwise its HTML;
+        // docs/draw-functions.md) is several default declarations. The one with a body carries the whole opts
+        // type; the JSDoc sits on the first. Reading only the first gave `Opts & { onlyModel: true }` and no schema.
+        const decls: any[] = sf.statements.filter((statement: any) =>
+            ts.isFunctionDeclaration(statement) && statement.modifiers?.some((m: any) => m.kind === ts.SyntaxKind.DefaultKeyword));
+        const decl: any = decls.find(d => d.body) ?? decls[0];
         if (!decl) return { summary: firstLine(fallback), doc: fallback, signature: "", optsType: "", paramsSchema: emptySchema(), returnType: "", line: 1 };
-        const doc = jsDoc(ts, decl) || fallback;
+        const documented: any = decls.find(d => jsDoc(ts, d)) ?? decl;
+        const doc = jsDoc(ts, documented) || fallback;
         const opts = decl.parameters[2];
-        const optsType = opts?.type?.getText(sf) ?? "unknown";
+        // `opts: Opts` where `type Opts = { … }` is declared in the same file reads as that literal.
+        const alias = opts?.type && ts.isTypeReferenceNode(opts.type) && !opts.type.typeArguments
+            ? sf.statements.find((statement: any) => ts.isTypeAliasDeclaration(statement) && statement.name.text === opts.type.typeName.getText(sf))
+            : null;
+        const optsNode = alias?.type ?? opts?.type;
+        const optsType = optsNode?.getText(sf) ?? "unknown";
         const returnType = decl.type?.getText(sf) ?? "unknown";
-        const paramsSchema = opts?.type ? schemaOf(ts, opts.type, sf, paramDocs(decl, sf)) : emptySchema();
+        const paramsSchema = optsNode ? schemaOf(ts, optsNode, sf, paramDocs(documented, sf)) : emptySchema();
         // Function tags: every JSDoc block tag that is not standard JSDoc (@param, @default, @see, …) is kept as
         // `tags: { name: [values] }` — `@view` → { view: [] }, `@live memory` → { live: ["memory"] }. Which tags
         // exist is declared by `$tag_<name>.ts` files (docs/function-tags.md); the loader keeps what is written
         // and code.quality reports tags nobody declared, so a typo is named instead of silently ignored.
-        const tags = functionTags(ts, decl);
+        const tags = functionTags(ts, documented);
         // The three framework tags stay readable as plain fields, derived from `tags` (one source):
         // `@canvas <kind>` — shows its result on that canvas tab kind (takes `canvas: true`);
         // `@view` — only reads and returns a page, so it opens by address (GET /rpc/<fn>?<json>, canvas view tab);
@@ -142,7 +147,7 @@ function reflectSource(ts: any, entry: any): any {
         const live = tags.live?.[0];
         // `@deprecated <what to use instead>` — still works, but new code must not call it; code.quality reports
         // every call from outside the function's own module (rule `deprecated`).
-        const dep = (ts.getJSDocTags(decl) as any[]).find(t => String(t.tagName?.text ?? "") === "deprecated");
+        const dep = (ts.getJSDocTags(documented) as any[]).find(t => String(t.tagName?.text ?? "") === "deprecated");
         const deprecated = dep ? (commentText(dep.comment).trim() || "deprecated") : undefined;
         return {
             summary: firstLine(doc), doc,

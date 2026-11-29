@@ -1,39 +1,30 @@
 /**
- * Draws the plan element of a chat's message box from the plan's title and tasks the caller gives.
+ * Draws the plan element of a chat's message box from its model: the count, the colour and the words are final.
  *
- * The drawing half of agent.planBadge: it reads nothing, so a design board or a test draws every state with
- * literal tasks. With tasks it is a count pill ("2/4") — blue while a task is being worked on, grey when the plan
- * is paused or waits, green when every task is done; the tooltip names the plan and the current task. Without
- * tasks it is a quiet list icon that opens an empty list. A click opens agent.planPopup.
+ * The pure half of agent.planBadge (docs/draw-functions.md): it reads nothing and decides nothing, so a design
+ * board or a test draws every state with a model written by hand. With `count` it is a count pill ("2/4");
+ * without one, a quiet list icon. A click opens agent.planPopup.
  * @param opts.agentId Chat whose plan popup the element opens.
- * @param opts.title Name of the plan, shown in the tooltip. @default "Plan"
- * @param opts.tasks Tasks of the plan in order, each with its title and status (done, active or anything else for not started).
- * @param opts.paused True when the plan is paused. @default false
+ * @param opts.status State of the plan, kept on the element for automation: none, working, waiting, paused or done.
+ * @param opts.title Tooltip and accessible name: "Release · 1 of 3 tasks done · now: Test it — click to open".
+ * @param opts.count Finished and all tasks, "2/4"; absent when the chat has no plan.
+ * @param opts.tone Colour of the pill: info while working, success when done, neutral otherwise.
  */
 export default function (ctx: Context, _session: Session | null, opts: {
     /** Chat whose plan popup the element opens. */
     agentId: string;
-    /** Name of the plan, shown in the tooltip. @default "Plan" */
-    title?: string;
-    /** Tasks of the plan in order, each with its title and status (done, active or anything else for not started). */
-    tasks?: Array<{ title?: string; status?: string }>;
-    /** True when the plan is paused. @default false */
-    paused?: boolean;
+    /** State of the plan, kept on the element for automation: none, working, waiting, paused or done. */
+    status: string;
+    /** Tooltip and accessible name: "Release · 1 of 3 tasks done · now: Test it — click to open". */
+    title: string;
+    /** Finished and all tasks, "2/4"; absent when the chat has no plan. */
+    count?: string;
+    /** Colour of the pill: info while working, success when done, neutral otherwise. */
+    tone?: types.w.Tone;
 }): string {
-    const agentId = String(opts.agentId ?? "");
-    const tasks = opts.tasks ?? [];
-    const open = { popup: { method: "agent.planPopup", params: { agentId } } };
-    if (!tasks.length) return ctx.fns.w.iconButton({ icon: "list-checks", label: "No plan — click to add tasks", action: open, marks: { action: "plan", entity: "agent", id: agentId, status: "none" } });
-    const done = tasks.filter(t => t.status === "done").length;
-    const active = tasks.find(t => t.status === "active");
-    const state = done === tasks.length ? "done" : opts.paused ? "paused" : active ? "working" : "waiting";
-    const what = state === "done" ? "all done" : state === "paused" ? `paused at: ${active?.title ?? tasks.find(t => t.status !== "done")?.title ?? ""}` : `now: ${active?.title ?? tasks.find(t => t.status !== "done")?.title ?? ""}`;
-    const name = String(opts.title || "Plan");
-    return ctx.fns.w.badge({
-        text: `${done}/${tasks.length}`,
-        tone: state === "done" ? "success" : state === "working" ? "info" : "neutral",
-        action: open,
-        title: `${name} · ${done} of ${tasks.length} tasks done · ${what.length > 120 ? what.slice(0, 119) + "…" : what} — click to open`,
-        marks: { action: "plan", entity: "agent", id: agentId, status: state },
-    });
+    const action = { popup: { method: "agent.planPopup", params: { agentId: opts.agentId } } };
+    const marks = { action: "plan", entity: "agent", id: opts.agentId, status: opts.status };
+    return opts.count
+        ? ctx.fns.w.badge({ text: opts.count, tone: opts.tone, action, title: opts.title, marks })
+        : ctx.fns.w.iconButton({ icon: "list-checks", label: opts.title, action, marks });
 }

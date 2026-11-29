@@ -1,98 +1,232 @@
-# Draw functions: drawing apart from reading
+# Drawing: the main function and its pure draw
 
-How a piece of a screen is split so that a design board and a test can draw it without a database. Read this
-before writing a function that returns HTML, and before moving an existing one.
+How anything that draws is written in Hyper — a chip, a badge, a popup, a section, a page — so that a test
+checks words instead of markup and a design board draws the real code without a database. Read this before
+writing a function that returns HTML, and before moving an existing one.
 
-Related: [ui-design-system.md](ui-design-system.md) (the `w.*` widgets a Draw is made of),
+The rule was decided on 29.11 (Nikolai, with byss) and is the same in health-workspaces, where it was written
+first: `~/health-workspaces/docs/components-model-draw.md` is the source. This page says it for Hyper.
+
+Related: [ui-design-system.md](ui-design-system.md) (the `w.*` widgets a draw places),
 [canvas-views.md](canvas-views.md) (`@view` pages), [live-updates.md](live-updates.md) (live regions).
-
-## The rule
-
-A component `x` is two functions in the same module:
-
-| name | what it does | reads? |
-|---|---|---|
-| `x(opts)` | the name everyone already calls. Checks access, reads (database, `ctx.state`, settings, the clock, other reading functions) and calls `xDraw`. No markup of its own. | yes |
-| `xDraw(opts)` | puts the values it is given into `w.*` widgets and returns HTML. | no |
-
-```ts
-// chat/modelChip.ts — reads
-const agent = ctx.state.agent?.[id] ?? await ctx.fns.session.load({ id });
-if (!agent) return "";
-const caps = await ctx.fns.llm.reasoningCapabilities({ model }).catch(() => null);
-const r = await ctx.fns.llm.resolveReasoningEffort({ model, effort }).catch(() => null);
-return ctx.fns.chat.modelChipDraw({ agentId: id, model, effort, applied: r?.applied, supported: caps?.supported });
-
-// a board, a test — no database
-ctx.fns.chat.modelChipDraw({ agentId: "demo", model: "anthropic:claude-opus-4-5", effort: "high", supported: ["auto", "low", "high"] });
-```
-
-There is no model type and no third step. The opts of `xDraw` are the description of what it draws: each field
-has its JSDoc there.
 
 ## Why
 
-- **A board draws the real code.** A Wireframer board has an empty `ctx.state` and no database
-  (`plugins/wireframer`, `render.entry.ts`). Before the split it had to redraw the model chip, the context ring
-  and the send button by hand, as look-alikes that drift. With `xDraw` it calls the chat's own function.
-- **Every state is one line.** A parked chat, an error, a context at 95 %, a model without effort levels: in a
-  test or on a board each is a call with literal values, not a database to arrange.
-- **Nothing is renamed.** `x` keeps its name, its route and its callers.
+**Tests on the model.** What a component says is checked on data, not on HTML: the test writes the record to
+the test database, gets the model back and compares words, numbers and states. No markup is involved, so a
+layout change does not break it.
 
-## What a Draw may not do
+**The real drawing on design boards.** A Wireframer board has an empty `ctx.state` and no database
+(`plugins/wireframer`). It calls the real `xDraw` with a model written by hand, so the board runs the same code
+as the chat a person sees — no look-alike copy that drifts.
 
-- Read: `procs.db.*`, `ctx.state`, `ctx.env`, the session, files, the network.
-- Take the time itself: no `Date.now()`, no `new Date()` without an argument, no `Math.random()`. When the
-  drawing depends on the time, `now` is a required opt (ms since epoch) and the reading function passes
-  `Date.now()` — see `agent.statusBarDraw`.
-- Call a function that does any of the above. `w.*` is the kit to draw with; a few widgets still read
-  (`w.time` with `format: "ago"`, `w.avatar` with `agentId`, `w.agentRow`, `w.personChip`, `w.markdown`) — do not
-  call those from a Draw until they take their data as opts.
+Every rule below exists for these two things.
 
-`async` is allowed when the Draw awaits only functions that do not read (`w.code` highlights and is async).
+## How it works
 
-## What goes where
+```ts
+// The model is what the person sees, as data. Its type is the draw's opts.
+type Model = Parameters<Context["fns"]["mod"]["xDraw"]>[0];
 
-- **Opts are plain values, not whole objects.** `modelChipDraw({ model, effort, supported })`, not `{ agent }`.
-  The test: a board can write the opts by hand in a few lines. If it would have to fake an agent, a row or an
-  event store, the opts are too wide.
-- **Words, thresholds and formats stay in the Draw.** "Opus 4.5" from `anthropic:claude-opus-4-5`, "quiet 1m",
-  the tone of the plan pill: the Draw decides them from the values, so a board shows how the real code says it.
-  (health-workspaces puts the wording in `xRead` and gives `xDraw` final strings, because its inputs are FHIR
-  resources a board could not write by hand. Hyper's inputs are already small — a model id, a count, a
-  timestamp — so the simpler cut is enough. Add a pure `xBuild` only where one wording is needed by two
-  drawings.)
-- **Access and "the record is not there" stay in `x`.** `if (!(await jobs.canSee(…))) return ""` is not
-  drawing. "Nothing to show for these values" is: `teamBadgeDraw({ working: 0 })` returns `""`.
-- **Nested parts come in as HTML.** A parent does not call its children's reading functions. Its `x` calls the
-  children's `x` and passes the results to `xDraw` in opts named `…Html`, the way `ui.chatComposer` takes
-  `toolsHtml` and `metersHtml`.
-- **Live regions.** `ui.live` is itself pure, so the Draw of a self-refreshing fragment emits its own region
-  (`agent.statusBarDraw`). The route of the fragment calls `x`.
-- **Routes and `@view` pages** are reading functions: they stay entry points and call `x` or `xDraw`.
+// The draw: pure, model → HTML.
+mod.xDraw(model: Model): string
+
+// The main function: the name and opts callers already use. Reads, builds the model, draws.
+mod.x(opts): Promise<string>
+// with the flag it returns the model and draws nothing:
+mod.x({ ...opts, onlyModel: true }): Promise<Model | null>
+
+// Who calls what:
+//   a page, a route  → mod.x(opts)                          HTML
+//   a read test      → mod.x({ ...opts, onlyModel: true })   data, not HTML
+//   a test, a board  → mod.xDraw({ ...a model by hand })      no database
+
+// Always true:
+//   mod.x(opts)  ≡  mod.xDraw(await mod.x({ ...opts, onlyModel: true }))
+```
+
+Both lie side by side, in one folder:
+
+```
+chat/modelChip.ts         chat/modelChipDraw.ts
+agent/planBadge.ts        agent/planBadgeDraw.ts
+jobs/badge.ts             jobs/badgeDraw.ts
+```
+
+There is no separate `xRead`, no `xBuild` and no model type file.
+
+## The model: everything drawn, and nothing else
+
+**Everything that is drawn is in the model**, final: every word, number, date, link and state (the tone of a
+chip, running, late). The draw has nothing to work out. **What is not drawn is not in it**: no agent object, no
+database row, no raw code, no field "just in case". An id stays only when it lands in the markup — in a link, a
+popup's params or a `data-*` marker.
+
+```ts
+// right: exactly what is on the screen
+{ agentId: "ab", status: "working", count: "1/3", tone: "info", title: "Release · 1 of 3 tasks done · now: Test it — click to open" }
+
+// wrong: extra, none of this is on the screen
+{ agentId: "ab", agent, plan, tasks }
+
+// wrong: missing, the draw would have to count, choose a colour and write the sentence
+{ agentId: "ab", title: "Release", tasks: [{ title: "Test it", status: "active" }], paused: false }
+```
+
+The model's type is `xDraw`'s opts, each field with its JSDoc and an example of what it says. When the place
+is not drawn at all (no running jobs, an unknown agent, a chat the reader may not see), the model is `null`,
+`xDraw` is not called and the main function returns `""`.
+
+Markup another component drew may be a field (a part a plugin registered, rendered Markdown, a child's
+badge). The draw places it as it is; the model test does not assert that field, because that component's own
+test does. A board fills it by calling that component's `Draw`.
+
+## What comes from outside
+
+The model depends only on the record and the opts. **Time comes in as an opt** (`now`, ms since epoch,
+`@default Date.now()`), and one `now` goes into everything that depends on it, so a test sets it and does not
+depend on the machine's clock. Who is signed in comes through the session, as everywhere in Hyper; the check
+("may this person see the chat") is made by the main function, and its answer is in the model.
+
+## The draw only places
+
+The draw reads nothing, formats nothing, joins nothing, filters nothing and decides nothing. It places the
+model's fields into the kit's widgets (`w.*`). The only `if` it may have is "this field is there / it is not".
+
+```ts
+// agent/planBadgeDraw.ts
+export default function (ctx: Context, _session: Session | null, opts: {
+    /** Chat whose plan popup the element opens. */
+    agentId: string;
+    /** State of the plan, kept on the element for automation: none, working, waiting, paused or done. */
+    status: string;
+    /** Tooltip and accessible name: "Release · 1 of 3 tasks done · now: Test it — click to open". */
+    title: string;
+    /** Finished and all tasks, "2/4"; absent when the chat has no plan. */
+    count?: string;
+    /** Colour of the pill: info while working, success when done, neutral otherwise. */
+    tone?: types.w.Tone;
+}): string {
+    const action = { popup: { method: "agent.planPopup", params: { agentId: opts.agentId } } };
+    const marks = { action: "plan", entity: "agent", id: opts.agentId, status: opts.status };
+    return opts.count
+        ? ctx.fns.w.badge({ text: opts.count, tone: opts.tone, action, title: opts.title, marks })
+        : ctx.fns.w.iconButton({ icon: "list-checks", label: opts.title, action, marks });
+}
+```
+
+A draw may not touch `procs.db.*`, `ctx.state`, `ctx.env`, the session, files or the network; it may not call
+`Date.now()`, `new Date()` without an argument or `Math.random()`; and it may not call a function that does
+any of these. A few `w.*` widgets still read (`w.time` with `format: "ago"`, `w.avatar` with `agentId`,
+`w.agentRow`, `w.personChip`, `w.markdown`) — do not call those from a draw.
+
+What a widget does with its opts is the widget's business: `ui.modelLogo` picks the provider's logo from the
+route, `w.ring` draws an arc from a number. The model gives them the value; it does not hold the SVG.
+
+## The main function reads, builds and draws
+
+Two overloads give the exact type through `ctx.fns` (`Injected<F>` in `src/procs/dev/genTypes.ts` keeps
+both): with `onlyModel: true` the model, without it the HTML. No `as` anywhere.
+
+```ts
+// agent/planBadge.ts
+type Model = Parameters<Context["fns"]["agent"]["planBadgeDraw"]>[0];
+type Opts = {
+    /** Chat whose plan is drawn. */
+    agentId: string;
+    /** Return the model instead of drawing it — a test reads the words, not the HTML (docs/draw-functions.md). @default false */
+    onlyModel?: boolean;
+};
+
+/** …the JSDoc of the function, on the first overload… */
+export default function (ctx: Context, session: Session | null, opts: Opts & { onlyModel: true }): Promise<Model | null>;
+export default function (ctx: Context, session: Session | null, opts: Opts & { onlyModel?: false }): Promise<string>;
+export default async function (ctx: Context, _session: Session | null, opts: Opts): Promise<string | Model | null> {
+    const model = await read();
+    return opts.onlyModel ? model : model ? ctx.fns.agent.planBadgeDraw(model) : "";
+
+    async function read(): Promise<Model | null> {
+        const agentId = String(opts.agentId ?? "");
+        if (!agentId || !(await ctx.fns.jobs.canSee({ agentId }))) return null;
+        const agent = (ctx.state as any).agent?.[agentId] ?? await ctx.fns.session.load({ id: agentId });
+        if (!agent) return null;
+        const tasks: any[] = agent.scratchpad?.plan?.tasks ?? [];
+        if (!tasks.length) return { agentId, status: "none", title: "No plan — click to add tasks" };
+        // … count, state, the sentence of the tooltip …
+        return { agentId, status, count: `${done}/${tasks.length}`, tone, title };
+    }
+}
+```
+
+The flag only stops the function one step early. After the draw the main function adds nothing to the result,
+so everything seen on the screen went through the model. A route (`$route_`) takes a request and returns a
+`Response`, so the flag is not on it: it is on the main function the route calls. `@view` pages are main
+functions like any other.
+
+The function's metadata (`runtime.docs.get`, the parameter schema, `POST /rpc`) is read from the declaration
+with the body and the `type Opts` beside it; the JSDoc goes on the first overload.
+
+## A page made of parts
+
+A page's main function gathers its parts' models by calling their main functions with `onlyModel: true`. The
+page's draw calls only the parts' pure `Draw`s and never their main functions, which read. The whole page then
+draws on a board from one model.
+
+```ts
+// ui/chatColumn.ts — the page's main function (not moved yet; this is where it goes)
+const model = {
+    chip: await ctx.fns.chat.modelChip({ agentId, onlyModel: true }),
+    plan: await ctx.fns.agent.planBadge({ agentId, onlyModel: true }),
+};
+return opts.onlyModel ? model : ctx.fns.ui.chatColumnDraw(model);
+
+// ui/chatColumnDraw.ts — pure
+return `${opts.chip ? ctx.fns.chat.modelChipDraw(opts.chip) : ""}${opts.plan ? ctx.fns.agent.planBadgeDraw(opts.plan) : ""}`;
+```
+
+A part that refreshes itself is a live region (`ui.live`, itself pure): the draw that owns the region emits
+it, and its `url`, `topic` and pace are fields of that model (`agent.statusBarDraw`). The region's route calls
+the part's main function. What is already pure and reads nothing needs no second function.
 
 ## Tests
 
-- `xDraw.test.ts`, beside the file, on `mkDrawCtx()` (`src/_testCtx.entry.ts`): the ctx a board has — the whole
-  registry, empty `ctx.state`, no session — so a Draw that reads fails the test. Literal opts in, the words,
-  states, links and escaping out. Every state the component has.
-- One test that `x` gives exactly `xDraw` of what it read, on `mkTestCtx()` with the test database. HTML is not
-  asserted a second time there.
-- The tests `x` already has stay as they are: they prove the whole did not change.
+The draw: on a model written by hand, on `mkDrawCtx()` (`src/_testCtx.entry.ts`) — the ctx a board has: the
+whole registry, empty `ctx.state`, no session — so a draw that reads fails its test.
 
-## Moving an existing function
+```ts
+// agent/planBadgeDraw.test.ts
+const ctx = await mkDrawCtx();
+const html = ctx.fns.agent.planBadgeDraw({ agentId: "a1", status: "working", count: "1/3", tone: "info", title: "Release · now: <b>" });
+expect(html).toContain(">1/3</button>");
+expect(html).toContain("now: &lt;b&gt;");
+```
 
-1. Save what it returns today on real agents — many, picked to cover its states.
-2. Copy the drawing half into `xDraw.ts`, opts typed and documented; replace it in `x` with the call.
-3. Compare: `x` must return the same bytes as before, agent by agent. A component that shows a running clock is
-   compared only where two calls of the old code in a row agree.
-4. Write `xDraw.test.ts`; run the existing tests of `x`.
+The main function: on the test database (`mkTestCtx()`). The test checks the model, not the HTML, and once
+checks that the HTML is exactly the model drawn.
 
-## Moved so far
+```ts
+// agent/planBadge.test.ts
+await ctx.fns.session.plan({ agent, title: "Release", tasks: [{ id: "build", title: "Build it" }, { id: "test", title: "Test it" }] });
+const model = await ctx.fns.agent.planBadge({ agentId: agent.id, onlyModel: true });
 
-The chat's message box. Each was compared byte for byte, old against new, on 318 live agents.
+expect(model).toEqual({ agentId: agent.id, status: "working", count: "0/2", tone: "info", title: "Release · 0 of 2 tasks done · now: Build it — click to open" });
+expect(await ctx.fns.agent.planBadge({ agentId: agent.id })).toBe(ctx.fns.agent.planBadgeDraw(model!));   // nothing past the model
+```
 
-| reads | draws |
+`src/chat/modelChip.test.ts` also holds the type check of a pair, compiled by `tsc`: a plain call is a
+`string`, `onlyModel: true` is the model, and assigning the model to a `string` is an error.
+
+## Moving existing code
+
+- **Only new code and code being touched.** Nothing is rewritten in bulk: a component moves to this scheme
+  when it is changed or a board needs it.
+- **Every rewrite is proven.** Before the change, save what the main function returns for many live agents,
+  picked to cover its states, with `now` fixed. After it, the output must match byte for byte. Where the data
+  moved between the two calls (a running agent), the old code is called again beside the new one.
+
+Done so far — the chat's message box. Each was compared byte for byte on 359 live agents, old code against new:
+
+| main function | draw |
 |---|---|
 | `chat.modelChip` | `chat.modelChipDraw` |
 | `chat.contextRing` | `chat.contextRingDraw` |
@@ -100,11 +234,9 @@ The chat's message box. Each was compared byte for byte, old against new, on 318
 | `agent.goalBadge` | `agent.goalBadgeDraw` |
 | `agent.teamBadge` | `agent.teamBadgeDraw` |
 | `jobs.badge` | `jobs.badgeDraw` |
-| `agent.renderStatusBar` | `agent.statusBarDraw` |
+| `agent.renderStatusBar` (takes `now`) | `agent.statusBarDraw` |
 
 ## Not checked by a rule yet
 
-Nothing but the tests and review holds a Draw to this today. The planned `code.quality` rule: a function named
-`*Draw` may not read, take the clock, or call (through the call graph) a function that does. It needs the code
-index to follow calls made through a short name (`const db = ctx.fns.procs.db; db.select(…)`), which it does
-not see today.
+Nothing but the tests and review holds a draw to this today: there is no `code.quality` rule for it. A draw
+that reads fails its `mkDrawCtx()` test; a draw that formats or decides is caught only by a reader.

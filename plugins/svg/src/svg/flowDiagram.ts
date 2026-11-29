@@ -222,17 +222,19 @@ export default async function (
         const member=memberRoutes.get(i);
         if(member){
             routes.push({from:opts.edges[i]!.from,to:opts.edges[i]!.to,bundle:opts.edges[i]!.bundle,points:member.map(p=>({x:p.x+16,y:p.y+header}))});
-            fragments.push(`<path d="${member.map((p,j)=>(j?'L':'M')+' '+p.x+' '+p.y).join(' ')}" fill="none" stroke="${t.edge}" stroke-width="${t.connector}"/>`);
+            fragments.push(`<path data-edge-id="${esc(opts.edges[i]!.from+'--'+opts.edges[i]!.to)}" d="${member.map((p,j)=>(j?'L':'M')+' '+p.x+' '+p.y).join(' ')}" fill="none" stroke="${t.edge}" stroke-width="${t.connector}"/>`);
             continue;
         }
         const sections = e.sections ?? [];
         if (!sections.length) throw new Error('ELK returned an unrouted edge');
         const points = sections.flatMap(s => [s.startPoint,...(s.bendPoints ?? []),s.endPoint]);
         routes.push({from:opts.edges[i]!.from,to:opts.edges[i]!.to,points:points.map(p=>({x:p.x+16,y:p.y+header}))});
+        fragments.push(`<g data-edge-id="${esc(opts.edges[i]!.from+'--'+opts.edges[i]!.to)}">`);
         for(const s of sections) {
             const ps = [s.startPoint,...(s.bendPoints ?? []),s.endPoint];
             fragments.push(`<path d="${ps.map((p,j)=>(j?'L':'M')+' '+p.x+' '+p.y).join(' ')}" fill="none" stroke="${t.edge}" stroke-width="${t.connector}" stroke-linejoin="round" marker-end="url(#${prefix}-arrow)"/>`);
         }
+        fragments.push('</g>');
     }
     for(const b of bundles){
         fragments.push(`<path data-bundle="${esc(b.id)}" d="${b.points.map((p,j)=>(j?'L':'M')+' '+p.x+' '+p.y).join(' ')}" fill="none" stroke="${t.edge}" stroke-width="${t.connector}" stroke-linejoin="round" marker-end="url(#${prefix}-arrow)"/>`);
@@ -242,12 +244,14 @@ export default async function (
     for(const [i,n] of (layout.children ?? []).entries()) {
         const x=n.x!,y=n.y!,w=n.width!,h=n.height!, shape=opts.nodes[i]!.shape ?? 'rect';
         boxes.push({id:opts.nodes[i]!.id,x:x+16,y:y+header,width:w,height:h});
+        fragments.push(`<g data-node-id="${esc(opts.nodes[i]!.id)}">`);
         const style = `fill="${shape === 'diamond' ? t.diamondFill : shape === 'cylinder' ? t.cylinderFill : t.rectFill}" stroke="${shape === 'diamond' ? t.diamondStroke : shape === 'cylinder' ? t.cylinderStroke : t.rectStroke}" stroke-width="${t.border}"`;
         if(shape==='diamond') fragments.push(`<path d="M ${x+w/2} ${y} L ${x+w} ${y+h/2} L ${x+w/2} ${y+h} L ${x} ${y+h/2} Z" ${style}/>`);
         else if(shape==='cylinder') fragments.push(`<path d="M ${x} ${y+12} C ${x} ${y-4} ${x+w} ${y-4} ${x+w} ${y+12} L ${x+w} ${y+h-12} C ${x+w} ${y+h+4} ${x} ${y+h+4} ${x} ${y+h-12} Z" ${style}/><ellipse cx="${x+w/2}" cy="${y+12}" rx="${w/2}" ry="12" fill="${t.capFill}" stroke="${t.cylinderStroke}" stroke-width="${t.border}"/>`);
         else fragments.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${t.radius}" ${style}/>`);
         const lines=wrapped[i]!;
         fragments.push(`<text text-anchor="middle" font-size="${t.font}" font-weight="500" fill="${t.ink}">${lines.map((line,j)=>`<tspan x="${x+w/2}" y="${y+h/2-(lines.length-1)*t.line/2+t.font*5/14+(shape==='cylinder'?5:0)}" dy="${j*t.line}">${esc(line)}</tspan>`).join('')}</text>`);
+        fragments.push('</g>');
     }
     for(const e of layout.edges ?? []) for(const l of e.labels ?? []) fragments.push(`<rect x="${l.x}" y="${l.y}" width="${l.width}" height="${l.height}" rx="${t.labelRadius}" fill="${t.labelFill}" stroke="${t.labelStroke}"/><text x="${l.x!+l.width!/2}" y="${l.y!+t.labelY+t.labelLine/2+t.labelFont/3}" text-anchor="middle" font-size="${t.labelFont}" fill="${t.labelInk}">${esc(l.text ?? '')}</text>`);
     fragments.push('</g></g></svg>');

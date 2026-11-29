@@ -28,6 +28,7 @@ export default async function (
         + button("wf-boards-btn", "Boards", "Jump to a board ([ and ] step through them)", ` popovertarget="wf-boards"`) + sep
         + button("inspect-toggle", "Select", "Select (V): click a widget or a board caption. Click again or press Esc to leave")
         + button("hand", "Hand", "Hand (H): a click selects nothing, drag to pan. Space pans with any tool")
+        + button("browse", "Browse", "Browse (B): walk the mock-up like a page — select and copy text, hover, open what opens. Nothing is selected or sent. Scroll or Space+drag pans")
         + `<output id="inspect-label" aria-live="polite"></output>`
         + button("wf-problems", "", "Problems found in this design", ` popovertarget="wf-problems-list" hidden`)
         + button("zout", "−", "Zoom out") + button("reset", "100%", "Zoom to 100% (1)") + button("zin", "+", "Zoom in") + button("fit", "Fit", "Fit all boards (F)") + sep

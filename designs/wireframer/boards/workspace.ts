@@ -3,9 +3,9 @@ export default async function (ctx: Context, d: types.wireframer.Scope): Promise
     const w = ctx.fns.w;
     const muted = 'font-size:11px;color:var(--w-ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
     const tool = (id: string, label: string, pressed = false) => w.button({ widgetId: 'workspace.tool.' + id, label, size: 'sm', tone: pressed ? 'primary' : 'ghost' });
-    const toolbar = '<div data-widget-id="workspace.toolbar" data-selection-label="Панель инструментов" style="display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--w-border);border-radius:8px;background:var(--w-surface-chrome)">'
+    const toolbar = '<div data-widget-id="workspace.toolbar" data-selection-label="Панель инструментов" style="display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--w-border);border-radius:8px;background:var(--w-surface-document)">'
         + '<span data-widget-id="workspace.source" data-selection-label="Путь исходника" style="' + muted + '">designs/mini-crm/boards/contacts.ts</span>'
-        + tool('zoomOut', '−') + tool('fit', '62%') + tool('zoomIn', '+') + tool('hand', 'Hand') + tool('select', 'Select', true)
+        + tool('zoomOut', '−') + tool('fit', '62%') + tool('zoomIn', '+') + tool('hand', 'Hand') + tool('browse', 'Browse') + tool('select', 'Select', true)
         + '<span data-widget-id="workspace.status" data-selection-label="Статус выбора" style="' + muted + ';flex:1">Selected: Елена Орлова</span></div>';
     const boards: Array<{ id: string; caption: string; rows: Array<[id: string, label: string, detail: string, selected?: boolean]> }> = [
         { id: 'overview', caption: '01 / Обзор', rows: [['today', 'Сегодня', '3 задачи'], ['value', 'В работе', '4 сделки']] },

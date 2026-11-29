@@ -23,7 +23,8 @@ body {
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
-    background: var(--w-surface-chrome);
+    /* the document white, like the active canvas tab right above it: the tab and its tools read as one piece */
+    background: var(--w-surface-document);
     color: var(--w-ink);
     border-bottom: 1px solid var(--w-border);
 }
@@ -125,6 +126,10 @@ body {
 #view[data-mode="drag"] * {
     cursor: grabbing;
     user-select: none;
+}
+/* Browse: the boards are a page to walk — their text is selected and copied like any other. */
+#view[data-mode="browse"] .wf-sheet {
+    user-select: text;
 }
 #scene {
     position: absolute;

@@ -88,6 +88,14 @@ test.skipIf(!CDP)("an isolated board: its stylesheet stays inside its shadow roo
         expect((await until(state, s => s.picked === "screen.list")).picked).toBe("screen.list");
         expect(await evaluate(`document.getElementById('wf-parent').disabled`)).toBe(true);
 
+        // Browse reaches into the root: the text of an isolated board is selectable with that tool and with no other.
+        const selectable = () => evaluate(`getComputedStyle(${root}.querySelector('[data-widget-id="list.card.ann"] .w-row-label')).userSelect`);
+        expect(await selectable()).toBe("none");
+        await evaluate(`document.getElementById('browse').click()`);
+        expect(await until(selectable, v => v === "text")).toBe("text");
+        await evaluate(`document.getElementById('inspect-toggle').click()`);
+        expect(await until(selectable, v => v === "none")).toBe("none");
+
         // A selection kept in the tab state is found inside the root when the page loads.
         await ctx.fns.canvas.setState({ agentId: f.agent.id, itemId: opened.id, state: { selectedWidget: { id: "list.card.bob", boardId: "list" } } });
         await load();

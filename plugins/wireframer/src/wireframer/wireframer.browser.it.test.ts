@@ -273,6 +273,32 @@ test.skipIf(!CDP)("select a widget, ask the agent beside it, send: the turn carr
         const fitted = await until(() => inFrame(`(() => { const v = document.getElementById('view').getBoundingClientRect(), all = [...document.querySelectorAll('.wf-board')].map(b => b.getBoundingClientRect()); return all.every(r => r.left >= v.left && r.right <= v.right && r.top >= v.top) ? { zoom: document.getElementById('reset').textContent } : null; })()`), Boolean);
         expect(fitted).toBeTruthy();
 
+        // Browse (B): the mock-up is walked like a page. A drag over a row selects its text instead of moving the
+        // canvas, a click picks nothing, and the choice stays with the tab. V goes back and drops the text selection.
+        const walk = `(() => { const q = id => document.getElementById(id), label = document.querySelector('[data-widget-id="list.card.ann"] .w-row-label'), r = label.getBoundingClientRect(); return { browse: q('browse').getAttribute('aria-pressed'), select: q('inspect-toggle').getAttribute('aria-pressed'), hand: q('hand').getAttribute('aria-pressed'), mode: q('view').dataset.mode, userSelect: getComputedStyle(label).userSelect, text: String(getSelection()), picked: document.querySelector('[data-picked]')?.dataset.widgetId ?? null, hovered: !!document.querySelector('[data-hovered]'), box: [r.left, r.top, r.width, r.height].map(Math.round), bar: getComputedStyle(document.querySelector('.tools')).backgroundColor, page: getComputedStyle(document.body).backgroundColor }; })()`;
+        const still = await inFrame(walk);
+        expect(still).toMatchObject({ browse: "false", select: "true", mode: "normal", userSelect: "none", text: "" });
+        // the toolbar is the document white of the active canvas tab above it, not the grey of the chrome
+        expect(still.bar).toBe(still.page);
+        expect(await frameHasFocus()).toBe(true);
+        await key({ key: "b", code: "KeyB", windowsVirtualKeyCode: 66 });
+        expect(await until(() => inFrame(walk), t => t.browse === "true")).toMatchObject({ browse: "true", select: "false", hand: "false", mode: "browse", userSelect: "text", picked: "screen.list" });
+        const label = still.box, ly = at[3] + label[1] + label[3] / 2, lx = at[2] + label[0];
+        await tab.send("Input.dispatchMouseEvent", { type: "mousePressed", x: lx + 1, y: ly, button: "left", buttons: 1, clickCount: 1 });
+        for (const step of [0.25, 0.5, 0.75, 1]) await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: lx + 1 + (label[2] - 2) * step, y: ly, button: "left", buttons: 1 });
+        await tab.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: lx + label[2] - 1, y: ly, button: "left", buttons: 0, clickCount: 1 });
+        const walked = await until(() => inFrame(walk), t => t.text.length > 0);
+        expect("Ann <Lee>").toContain(walked.text.trim());
+        expect(walked.text.trim().length).toBeGreaterThan(2);
+        // …the canvas stayed where it was, nothing is outlined and the selection is the board picked before
+        expect(walked).toMatchObject({ box: label, picked: "screen.list", hovered: false });
+        await press(lx + label[2] / 2, ly);
+        expect(await until(tabState, st => st.tool === "browse")).toMatchObject({ tool: "browse", selectedWidget: { id: "screen.list" } });
+        expect((await inFrame(walk)).picked).toBe("screen.list");
+        await key({ key: "v", code: "KeyV", windowsVirtualKeyCode: 86 });
+        expect(await until(() => inFrame(walk), t => t.select === "true")).toMatchObject({ browse: "false", select: "true", mode: "normal", userSelect: "none", text: "", box: label });
+        expect((await until(tabState, st => st.tool === "select")).tool).toBe("select");
+
         // The tab follows the folder. A board file is saved: the frame draws itself again with the new text, the
         // changed board is outlined, and the camera and the selection are where they were.
         // (the camera of the fit has been saved: the page posts it a moment after the key)

@@ -38,3 +38,11 @@
     cursor: grabbing !important;
     user-select: none;
 }
+/* Text is selectable with Browse and with no other tool. A root starts from `all: initial`, which would leave its
+   text selectable under every tool (a drag meant to pan would also mark text), so both are said on the host. */
+:host-context(#view:not([data-mode="browse"])) {
+    user-select: none;
+}
+:host-context(#view[data-mode="browse"]) {
+    user-select: text !important;
+}

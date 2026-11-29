@@ -108,12 +108,14 @@ showSourceName(null);
 const view = document.getElementById("view"),
     scene = document.getElementById("scene"),
     reset = document.getElementById("reset"),
-    hand = document.getElementById("hand");
+    hand = document.getElementById("hand"),
+    browse = document.getElementById("browse");
 let z = 1,
     x = 0,
     y = 0,
     space = false,
     handMode = false,
+    browseMode = false,
     drag = null;
 let glide = 0;
 function stopGlide() {
@@ -124,7 +126,7 @@ function stopGlide() {
 function draw() {
     scene.style.transform = "translate(" + x + "px," + y + "px) scale(" + z + ")";
     reset.textContent = Math.round(z * 100) + "%";
-    view.dataset.mode = drag?.live ? "drag" : space || handMode ? "hand" : "normal";
+    view.dataset.mode = drag?.live ? "drag" : space || handMode ? "hand" : browseMode ? "browse" : "normal";
 }
 function home() {
     stopGlide();
@@ -150,6 +152,8 @@ reset.onclick = () => zoom(1, ...center());
 document.getElementById("fit").onclick = home;
 hand.setAttribute("aria-pressed", "false");
 hand.onclick = () => setMode(handMode ? "select" : "hand", true);
+browse.setAttribute("aria-pressed", "false");
+browse.onclick = () => setMode(browseMode ? "select" : "browse", true);
 view.addEventListener(
     "wheel",
     (e) => {
@@ -186,6 +190,9 @@ view.addEventListener("pointerdown", (e) => {
     stopGlide();
     swallow = null;
     const now = e.button === 1 || space || handMode;
+    // Browse: a press of the mouse belongs to the board — it starts a text selection, not a pan. A finger still
+    // pans (it selects text by a long press, which does not move).
+    if (browseMode && !now && e.pointerType !== "touch") return;
     if (now) e.preventDefault();
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, live: now, primary: e.button === 0 };
     if (now) {
@@ -329,7 +336,7 @@ function mark(node) {
 function refreshLabel() {
     const h = info(over),
         s = info(selected);
-    badge.textContent = h ? h.label : s ? "" : force ? "Click to select · Shift+click adds · drag to pan · Esc to leave" : "Drag to pan · V to select";
+    badge.textContent = h ? h.label : s ? "" : force ? "Click to select · Shift+click adds · drag to pan · Esc to leave" : browseMode ? "Select text, hover, open · scroll or Space+drag to pan · V to select" : "Drag to pan · V to select";
     showRow(!!s);
     if (s) {
         const at = whereIs(selected);
@@ -375,6 +382,11 @@ view.addEventListener(
             e.stopPropagation();
             return;
         }
+        // Browse: the board is a page. Nothing is picked, and a link goes nowhere — the frame has no other page to show.
+        if (browseMode && !space) {
+            if (up(origin(e), "a[href]")) e.preventDefault();
+            return;
+        }
         if (e.button !== 0 || handMode || space) return;
         const n = hit(origin(e));
         if (!n) {
@@ -397,8 +409,9 @@ window.addEventListener("keydown", (e) => {
             choose(null, true);
             mark(null);
         } else if (force) setMode("hand", true);
+        else if (browseMode) setMode("select", true);
     } else if (typing) return;
-    else if (e.code === "KeyV" || e.code === "KeyH") setMode(e.code === "KeyV" ? "select" : "hand", true);
+    else if (e.code === "KeyV" || e.code === "KeyH" || e.code === "KeyB") setMode(e.code === "KeyV" ? "select" : e.code === "KeyH" ? "hand" : "browse", true);
     else if (e.code === "KeyF") {
         home();
         saveCamera();
@@ -426,16 +439,22 @@ window.addEventListener("blur", () => {
 toggle.addEventListener("click", () => setMode(force ? "hand" : "select", true));
 // The tool is the person's choice and stays with the tab, like the camera: leaving Select survives Refresh.
 function setMode(m, save) {
+    const wasBrowse = browseMode;
     handMode = m === "hand";
-    force = !handMode;
+    browseMode = m === "browse";
+    force = m === "select";
+    // text selected while browsing is not left highlighted under a tool that cannot select text
+    if (wasBrowse && !browseMode) getSelection()?.removeAllRanges();
     hand.setAttribute("aria-pressed", String(handMode));
+    browse.setAttribute("aria-pressed", String(browseMode));
     toggle.setAttribute("aria-pressed", String(force));
     draw();
     refreshLabel();
     rehover();
     if (save) window.hyper?.setState({ tool: m });
 }
-setMode(window.hyper?.state?.tool === "hand" ? "hand" : "select");
+const keptTool = window.hyper?.state?.tool;
+setMode(keptTool === "hand" || keptTool === "browse" ? keptTool : "select");
 function restore(state) {
     const s = state?.selectedWidget,
         same = widgets.filter((n) => n.dataset.widgetId === s?.id);
@@ -632,6 +651,8 @@ window.addEventListener("keydown", (e) => {
         !e.shiftKey &&
         !e.altKey &&
         !overlay() &&
+        // Browse: Enter belongs to what has the focus on the board (a summary, a field), not to Ask
+        !browseMode &&
         !origin(e).closest?.("button,a,.tools,dialog,[popover],input,textarea,select,[contenteditable]") &&
         selected
     ) {
@@ -639,8 +660,11 @@ window.addEventListener("keydown", (e) => {
         compose();
     }
 });
+// A board never sends a form anywhere, with any tool (the frame's policy refuses it too: form-action 'none').
+for (const place of [view, ...roots]) place.addEventListener("submit", (e) => e.preventDefault(), true);
 view.addEventListener("contextmenu", (e) => {
-    if (!e.isTrusted) return;
+    // Browse leaves the browser's own menu: Copy for the selected text
+    if (!e.isTrusted || browseMode) return;
     const node = hit(origin(e));
     if (!node) return;
     e.preventDefault();

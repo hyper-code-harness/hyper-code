@@ -63,3 +63,17 @@ test("labels on top of each other and a label on a foreign arrow are reported", 
     expect(kinds).toContain("label-label");
     expect(kinds).toContain("label-wire");
 });
+
+test("widgetId is written verbatim as data-widget-id on pieces, groups and wires; existing data-widget-id survives selectable", () => {
+    const a = chip(ctx, null, { label: "app", widgetId: "crm.app" }), b = chip(ctx, null, { label: "db", id: "db" });
+    const g = row(ctx, null, { items: [a, b], gap: 4, widgetId: "crm.backend" });
+    const L = layout(ctx, null, { root: col(ctx, null, { items: [g] }) });
+    const html = render(ctx, null, { sheet: "s", layout: L, wires: [link(ctx, null, { layout: L, from: a, to: b, widgetId: "crm.sql" })] });
+    for (const id of ["crm.app", "crm.backend", "crm.sql", "s.db"]) expect(html).toContain(`data-widget-id="${id}"`);
+    expect(html).not.toContain("s.crm.");
+    expect(() => render(ctx, null, { sheet: "s", layout: layout(ctx, null, { root: row(ctx, null, { items: [chip(ctx, null, { label: "x", widgetId: "w.x" }), chip(ctx, null, { label: "y", widgetId: "w.x" })] }) }) })).toThrow(/duplicate widgetId/);
+    const kept = selectable(ctx, null, { sheet: "s", svg: `<svg width="10"><g data-widget-id="w.card" data-node-id="n1"/><g data-node-id="n2"/></svg>`, attrs: ["data-node-id"] });
+    expect(kept).toContain(`data-widget-id="w.card" data-selection-label="w.card"`);
+    expect(kept).not.toContain("s.n1");
+    expect(kept).toContain(`data-widget-id="s.n2"`);
+});

@@ -10,6 +10,7 @@
  * @param opts.dashed Dashed line. @default false
  * @param opts.both Arrow heads at both ends. @default false
  * @param opts.id Selection name; a labelled arrow is selectable by its label otherwise.
+ * @param opts.widgetId Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection.
  */
 export default function (
     ctx: Context,
@@ -31,6 +32,8 @@ export default function (
         both?: boolean;
         /** Selection name; a labelled arrow is selectable by its label otherwise. */
         id?: string;
+        /** Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection. */
+        widgetId?: string;
     },
 ): types.diagramer.draw.Wire {
     type B = types.diagramer.draw.Rect;
@@ -68,5 +71,5 @@ export default function (
     for (let i = 1; i < pts.length; i++) { const u = pts[i - 1]!, v = pts[i]!; if (Math.abs(v[0] - u[0]) + Math.abs(v[1] - u[1]) > Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]) + 0.01) { a = u; b = v; } }
     const labelAt: [number, number] | undefined = opts.label ? (a[0] === b[0] ? [a[0] + 0.75, (a[1] + b[1]) / 2 + 0.5] : [(a[0] + b[0]) / 2, a[1] - 0.75]) : undefined;
     const labelAnchor = opts.label && a[0] !== b[0] ? "middle" as const : undefined;
-    return { segs: [{ pts, arrow: true }], from: pieceOf(opts.from), to: [pieceOf(opts.to)], label: opts.label, labelAt, labelAnchor, dashed: opts.dashed, both: opts.both, id: opts.id };
+    return { segs: [{ pts, arrow: true }], from: pieceOf(opts.from), to: [pieceOf(opts.to)], label: opts.label, labelAt, labelAnchor, dashed: opts.dashed, both: opts.both, id: opts.id, widgetId: opts.widgetId };
 }

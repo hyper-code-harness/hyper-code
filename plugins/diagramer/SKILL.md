@@ -33,7 +33,7 @@ const html = g.render({ sheet: "backend", layout: L, wires });
 - **Layout:** `layout({ root, hints })` — everything on a grid of 8 px steps. Hints move single pieces: `under` (centre under/over another), `align` (one line on an axis). A hint that drags a piece into another is reported by `check`.
 - **Arrows:** `link` (one arrow, label on its longest segment), `fan` (one to many: trunk, bus, drops). Point arrows at the piece you mean; to enter a framed group, target the inner group rather than a chip behind its title.
 - **Self-check:** `check` → sentences ("arrow connect crosses the title of Backends"); `report` → the same as data (rectangles, overlap, shift that clears it, advice). Always fix until `check` is empty — the examples test fails on any problem.
-- **Ids:** give `id` to every piece someone may point at; ids are unique per sheet (`render` throws on duplicates).
+- **Ids:** give `id` to every piece someone may point at — it becomes `data-widget-id="<sheet>.<id>"`; ids are unique per sheet (`render` throws on duplicates). Every piece, group and arrow also takes `widgetId`: a full Wireframer widget id written verbatim (no sheet prefix), the same as `widgetId` of the `w.*` kit. `selectable` keeps any `data-widget-id` already present in the SVG, so kit markup and hand-tagged SVG mix with diagram parts.
 
 ## On a Wireframer board
 

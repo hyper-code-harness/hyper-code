@@ -31,7 +31,13 @@ export default function (
     const r = (n: number) => Math.round(n * 10) / 10;
     const tone = (t: P["tone"]): [string, string] => t === "none" ? ["none", "none"] : t === "plain" ? [st.bg, st.tones.neutral[1]] : st.tones[t ?? "neutral"];
     const used = new Set<string>(), labels: Record<string, string> = {};
-    const part = (p: P | { id?: string; label?: string }, fallback?: string) => {
+    const part = (p: P | { id?: string; widgetId?: string; label?: string }, fallback?: string) => {
+        if (p.widgetId) {
+            // A full widget id, as the w.* kit gives it: written verbatim, not prefixed with the sheet.
+            if (used.has("w:" + p.widgetId)) throw new Error(`diagramer.draw.render: duplicate widgetId ${p.widgetId}`);
+            used.add("w:" + p.widgetId);
+            return ` data-widget-id="${esc(p.widgetId)}" data-selection-label="${esc((p.label ?? p.widgetId).replace(/\n/g, " ").slice(0, 120))}"`;
+        }
         let id = p.id ?? (fallback ? fallback.replace(/\s+/g, "_").replace(/[^A-Za-z0-9._-]/g, "") : "");
         if (!id) return "";
         if (used.has(id)) { if (p.id) throw new Error(`diagramer.draw.render: duplicate id ${id}`); let k = 2; while (used.has(`${id}_${k}`)) k++; id = `${id}_${k}`; }
@@ -48,7 +54,7 @@ export default function (
     for (const p of L.order) {
         const g = L.boxes.get(p)!, b = { x: g.x * S, y: g.y * S, w: g.w * S, h: g.h * S };
         const [fill, stroke] = tone(p.tone);
-        if (p.kind === "group") { if (p.id && p !== L.root) svg.push(`<rect${part(p)} x="${r(b.x)}" y="${r(b.y)}" width="${r(b.w)}" height="${r(b.h)}" fill="transparent"/>`); continue; }
+        if (p.kind === "group") { if ((p.id || p.widgetId) && p !== L.root) svg.push(`<rect${part(p)} x="${r(b.x)}" y="${r(b.y)}" width="${r(b.w)}" height="${r(b.h)}" fill="transparent"/>`); continue; }
         if (p.kind === "space") continue;
         if (p.kind === "text") { const a = part(p, p.label?.slice(0, 24)); svg.push(`<g${a}>${lines(b.x + b.w / 2, b.y, p.label ?? "", p.font, { fill: p.muted ? st.muted : st.ink, bold: p.bold })}</g>`); continue; }
         if (p.kind === "box") {
@@ -71,7 +77,7 @@ export default function (
     }
     // Every wire is selectable: by its id, else its label, else "<from>--<to>".
     for (const w of opts.wires ?? []) {
-        const a = part({ id: w.id, label: w.label ?? `${name(w.from)} → ${w.to.map(name).join(", ")}` }, w.label ?? `${name(w.from)}--${w.to.map(name).join("-")}`);
+        const a = part({ id: w.id, widgetId: w.widgetId, label: w.label ?? `${name(w.from)} → ${w.to.map(name).join(", ")}` }, w.label ?? `${name(w.from)}--${w.to.map(name).join("-")}`);
         const dash = w.dashed ? ' stroke-dasharray="5 4"' : "";
         const paths = w.segs.map(s => `<path d="${s.pts.map((p, i) => `${i ? "L" : "M"}${r(p[0] * S)} ${r(p[1] * S)}`).join("")}" fill="none" stroke="${st.line}" stroke-width="1.5"${dash}${s.arrow ? ' marker-end="url(#dr-ah)"' : ""}${s.arrow && w.both ? ' marker-start="url(#dr-ah)"' : ""}/>`).join("");
         const label = w.label && w.labelAt ? `<text x="${r(w.labelAt[0] * S)}" y="${r(w.labelAt[1] * S)}" font-size="${st.small}"${w.labelAnchor === "middle" ? ' text-anchor="middle"' : ""} fill="${st.muted}" stroke="${st.bg}" stroke-width="4" paint-order="stroke" stroke-linejoin="round">${esc(w.label)}</text>` : "";

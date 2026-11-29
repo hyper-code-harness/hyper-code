@@ -5,6 +5,7 @@
  * @param opts.title Title; empty for a frame only.
  * @param opts.body Content piece.
  * @param opts.id Selection name `<sheet>.<id>`; derived from the title when absent.
+ * @param opts.widgetId Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection.
  * @param opts.tone Fill from the sketch theme. @default "neutral"
  * @param opts.dashed Dashed outline; a box is drawn as a folder (pale, dashed, coloured title) so the chips inside read as cards. @default true
  * @param opts.font Title font size in px. @default 15 @minimum 8 @maximum 40
@@ -24,6 +25,8 @@ export default function (
         body?: types.diagramer.draw.Piece;
         /** Selection name `<sheet>.<id>`; derived from the title when absent. */
         id?: string;
+        /** Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection. */
+        widgetId?: string;
         /** Fill from the sketch theme. @default "neutral" */
         tone?: types.diagramer.sketch.Tone | "plain" | "none";
         /** Dashed outline; a box is drawn as a folder (pale, dashed, coloured title) so the chips inside read as cards. @default true */
@@ -49,5 +52,5 @@ export default function (
     const w = Math.max(opts.w ?? 0, Math.ceil(t.w / S) + 2 * pad, (b?.w ?? 0) + 2 * pad);
     const h = Math.max(opts.h ?? 0, pad + head + (b?.h ?? 0) + pad);
     const children = b ? [{ piece: b, x: opts.bodyAlign === "start" ? pad : Math.floor((w - b.w) / 2), y: pad + head + Math.floor((h - 2 * pad - head - b.h) / 2) }] : [];
-    return { kind: "box", w, h, label: opts.title, id: opts.id, tone: opts.tone ?? "neutral", dashed: opts.dashed ?? true, pad, bold: true, font, titleAlign: opts.titleAlign ?? "start", children };
+    return { kind: "box", w, h, label: opts.title, id: opts.id, widgetId: opts.widgetId, tone: opts.tone ?? "neutral", dashed: opts.dashed ?? true, pad, bold: true, font, titleAlign: opts.titleAlign ?? "start", children };
 }

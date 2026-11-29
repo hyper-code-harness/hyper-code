@@ -5,6 +5,7 @@
  * @param opts.label Main text.
  * @param opts.note Smaller grey line(s) under the label.
  * @param opts.id Selection name `<sheet>.<id>`; derived from the label when absent.
+ * @param opts.widgetId Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection.
  * @param opts.tone Fill from the sketch theme. @default "green"
  * @param opts.font Label font size in px. @default 15 @minimum 8 @maximum 40
  * @param opts.w Minimum width in grid steps (1 step = 8 px).
@@ -20,6 +21,8 @@ export default function (
         note?: string;
         /** Selection name `<sheet>.<id>`; derived from the label when absent. */
         id?: string;
+        /** Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection. */
+        widgetId?: string;
         /** Fill from the sketch theme. @default "green" */
         tone?: types.diagramer.sketch.Tone | "plain" | "none";
         /** Label font size in px. @default 15 @minimum 8 @maximum 40 */

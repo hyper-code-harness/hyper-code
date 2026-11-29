@@ -11,4 +11,6 @@ export type Wire = {
     /** Arrow head at the start too. */
     both?: boolean;
     id?: string;
+    /** Full widget id taken verbatim as data-widget-id. */
+    widgetId?: string;
 };

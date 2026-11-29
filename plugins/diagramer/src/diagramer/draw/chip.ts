@@ -5,6 +5,7 @@
  * @param opts.label Main text; "\n" starts a new line.
  * @param opts.note Smaller grey line(s) under the label.
  * @param opts.id Selection name `<sheet>.<id>`; derived from the label when absent.
+ * @param opts.widgetId Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection.
  * @param opts.tone Fill from the sketch theme. @default "neutral"
  * @param opts.font Label font size in px. @default 15 @minimum 8 @maximum 40
  * @param opts.w Minimum width in grid steps (1 step = 8 px).
@@ -21,6 +22,8 @@ export default function (
         note?: string;
         /** Selection name `<sheet>.<id>`; derived from the label when absent. */
         id?: string;
+        /** Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection. */
+        widgetId?: string;
         /** Fill from the sketch theme. @default "neutral" */
         tone?: types.diagramer.sketch.Tone | "plain" | "none";
         /** Label font size in px. @default 15 @minimum 8 @maximum 40 */
@@ -40,5 +43,5 @@ export default function (
     const padX = Math.round(font * 0.8), padY = Math.round(font * 0.45);
     const w = Math.max(opts.w ?? 0, Math.ceil((Math.max(l.w, n?.w ?? 0) + 2 * padX) / S));
     const h = Math.max(opts.h ?? 0, Math.ceil((l.h + (n ? n.h + 2 : 0) + 2 * padY) / S));
-    return { kind: "chip", w, h, label: opts.label, note: n?.lines.join("\n"), id: opts.id, tone: opts.tone, font };
+    return { kind: "chip", w, h, label: opts.label, note: n?.lines.join("\n"), id: opts.id, widgetId: opts.widgetId, tone: opts.tone, font };
 }

@@ -12,6 +12,8 @@ export type Piece = {
     note?: string;
     /** Name in the selection id `<sheet>.<id>`; derived from the label when absent. */
     id?: string;
+    /** Full widget id taken verbatim as data-widget-id. */
+    widgetId?: string;
     /** Fill tone from the sketch theme. */
     tone?: types.diagramer.sketch.Tone | "plain" | "none";
     /** Dashed outline (box). */

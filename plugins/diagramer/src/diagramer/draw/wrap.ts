@@ -7,6 +7,7 @@
  * @param opts.gap Space between pieces and rows in grid steps. @default 1 @minimum 0
  * @param opts.align Row alignment. @default "center"
  * @param opts.id Selection name; a group without id is not selectable.
+ * @param opts.widgetId Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection.
  */
 export default function (
     ctx: Context,
@@ -22,6 +23,8 @@ export default function (
         align?: "start" | "center";
         /** Selection name; a group without id is not selectable. */
         id?: string;
+        /** Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection. */
+        widgetId?: string;
     },
 ): types.diagramer.draw.Piece {
     const gap = opts.gap ?? 1, rows: types.diagramer.draw.Piece[][] = [];
@@ -40,5 +43,5 @@ export default function (
         for (const p of r) { children.push({ piece: p, x, y: y + Math.floor((rh - p.h) / 2) }); x += p.w + gap; }
         y += rh + gap;
     });
-    return { kind: "group", w, h: Math.max(0, y - gap), id: opts.id, font: 15, children };
+    return { kind: "group", w, h: Math.max(0, y - gap), id: opts.id, widgetId: opts.widgetId, font: 15, children };
 }

@@ -8,6 +8,7 @@
  * @param opts.label Text next to the trunk.
  * @param opts.dashed Dashed line. @default false
  * @param opts.id Selection name; a labelled fan is selectable by its label otherwise.
+ * @param opts.widgetId Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection.
  */
 export default function (
     ctx: Context,
@@ -25,6 +26,8 @@ export default function (
         dashed?: boolean;
         /** Selection name; a labelled fan is selectable by its label otherwise. */
         id?: string;
+        /** Full widget id used as is for data-widget-id (no `<sheet>.` prefix), like widgetId of the w.* kit; overrides id for selection. */
+        widgetId?: string;
     },
 ): types.diagramer.draw.Wire {
     const box = (p: types.diagramer.draw.Piece) => {
@@ -44,5 +47,5 @@ export default function (
         { pts: [[Math.min(sx, ...xs), bus], [Math.max(sx, ...xs), bus]], arrow: false },
         ...T.map((b, i) => ({ pts: [[xs[i]!, bus], [xs[i]!, down ? b.y : b.y + b.h]] as Array<[number, number]>, arrow: true })),
     ];
-    return { segs, from: opts.from, to: opts.to, label: opts.label, labelAt: opts.label ? [sx + 0.75, (sy + bus) / 2 + 0.5] : undefined, dashed: opts.dashed, id: opts.id };
+    return { segs, from: opts.from, to: opts.to, label: opts.label, labelAt: opts.label ? [sx + 0.75, (sy + bus) / 2 + 0.5] : undefined, dashed: opts.dashed, id: opts.id, widgetId: opts.widgetId };
 }

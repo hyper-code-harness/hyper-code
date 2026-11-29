@@ -59,6 +59,7 @@ export default async function (
                 mode: 'markdown',
                 readable,
                 maxChars,
+                maxNodes: 2_000,
             });
             attempts = attempt + 1;
             const content = String(page.content ?? '').trim();

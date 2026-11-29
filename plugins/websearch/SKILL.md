@@ -40,6 +40,11 @@ Use `websearch.answer` when the question matters more than the links. One call s
 
 `websearch.read` opens a URL and returns readable Markdown with no LLM involved. It re-snapshots until the extracted length stops growing, so client-rendered pages are not captured half-empty, and it always closes the tab. `fetch` and `answer` both read through it.
 
+
+## Compiling one page for deterministic processing
+
+`websearch.compile` reads a page through `websearch.read` and converts the captured Markdown into a deterministic typed block document without an LLM. Use it when downstream code needs canonical Markdown, a SHA-256 content hash, stable block IDs, or exact Markdown offset and line provenance. It recognizes headings, paragraphs, lists and task items, quotes, fenced or indented code, Markdown tables, links, and images when the captured syntax supports them; malformed or unsupported input is preserved rather than repaired or invented. Source provenance is limited honestly to requested/resolved URLs and Markdown ranges because the readable capture does not expose DOM selectors.
+
 ## Long pages
 
 `answer` does not truncate an over-long page at a character limit: passages are scored with `jev.rank` and only the relevant ones reach the model, so the answer survives even when the useful section sits at the bottom of the page.

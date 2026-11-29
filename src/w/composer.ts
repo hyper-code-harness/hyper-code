@@ -9,8 +9,8 @@
  * ([data-attachments]) a page script fills; the attach button carries [data-attach-button].
  *
  * With `popup` it is a small form of the shell popup instead (hx-popup, the text goes to that function as
- * `text`): a rounded field with the send button inside and nothing else — no attach, tools or meters. Enter
- * sends, Shift+Enter makes a new line (rpc.js).
+ * `text`): a rounded field with the send button inside and nothing else — no attach, tools or meters; `hint`
+ * is a quiet line left of the button there. Enter sends, Shift+Enter makes a new line (rpc.js).
  * @param opts.post Where the form posts.
  * @param opts.placeholder Hint in the empty field. @default "Ask the agent…"
  * @param opts.tools Trusted HTML of the tool chips on the left (model, effort).
@@ -24,7 +24,7 @@
  * @param opts.id Id of the form element.
  * @param opts.inputId Id of the text field. @default "input" with id, none without
  * @param opts.hidden Hidden fields sent with every message (name → value).
- * @param opts.hint Tooltip of the text field (its keys).
+ * @param opts.hint The keys of the field: its tooltip; in a popup form a visible quiet line left of send.
  * @param opts.attrs Behaviour hooks on the form (w.hooks): data-*, aria-*.
  */
 export default function (ctx: Context, _session: Session | null, opts: {
@@ -60,7 +60,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     inputId?: string;
     /** Hidden fields sent with every message (name → value). */
     hidden?: Record<string, string>;
-    /** Tooltip of the text field (its keys). */
+    /** The keys of the field: its tooltip; in a popup form a visible quiet line left of send. */
     hint?: string;
     /** Behaviour hooks on the form (w.hooks): data-*, aria-*. */
     attrs?: Record<string, string | number | boolean | null | undefined>;
@@ -77,8 +77,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
             + hidden
             + `<div class="w-composer-box">`
             + (opts.above ? `<div class="w-composer-above">${opts.above}</div>` : "")
-            + `<textarea name="text" rows="2" required aria-label="Message"${a("maxlength", opts.maxlength)}${a("id", opts.inputId)} placeholder="${esc(opts.placeholder ?? "Ask the agent…")}"${a("title", opts.hint)}></textarea>`
-            + `<div class="w-composer-bar"><span class="w-composer-tools"></span><span class="w-composer-send">${send}</span></div>`
+            + `<textarea name="text" rows="2" required aria-label="Message"${a("maxlength", opts.maxlength)}${a("id", opts.inputId)} placeholder="${esc(opts.placeholder ?? "Ask the agent…")}"></textarea>`
+            + `<div class="w-composer-bar"><span class="w-composer-tools">${opts.hint ? `<span class="w-composer-keys">${esc(opts.hint)}</span>` : ""}</span><span class="w-composer-send">${send}</span></div>`
             + `</div>${opts.below ?? ""}</form>`;
     }
     if (!opts.post) throw new Error("w.composer: pass post or popup");

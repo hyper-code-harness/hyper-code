@@ -107,12 +107,13 @@ test.skipIf(!CDP)("select a widget, ask the agent beside it, send: the turn carr
         const popup = `(() => { const d = document.getElementById('app-popup'), form = d.querySelector('form[hx-popup="wireframer.ask"]'); if (!d.open || !form) return null; const r = d.getBoundingClientRect();
             return { kind: d.dataset.popupKind, modal: d.matches(':modal'), titleBar: document.getElementById('app-popup-title').getClientRects().length, value: form.querySelector('textarea').value,
                 send: (() => { const b = form.querySelector('button.w-send[type="submit"]').getBoundingClientRect(), box = form.querySelector('.w-composer-box').getBoundingClientRect(); return b.width === b.height && b.left > box.left && b.right < box.right && b.bottom < box.bottom; })(), target: form.querySelector('[data-role="ask-target"]').textContent,
+                keys: (() => { const k = form.querySelector('.w-composer-keys'), s = form.querySelector('button.w-send'); return k && k.getClientRects().length && k.scrollWidth <= k.clientWidth && k.getBoundingClientRect().right <= s.getBoundingClientRect().left ? k.textContent : ''; })(),
                 focused: document.activeElement === form.querySelector('textarea'), box: [r.left, r.top, r.width, r.height] }; })()`;
         const shown = await until(() => tab.evaluate(popup), Boolean);
         // When the popup did not come, say what the shell and the page looked like instead of "null is not an object".
         if (!shown) throw new Error("the Ask popup did not open: " + await tab.evaluate(`JSON.stringify({ open: document.getElementById('app-popup').open, kind: document.getElementById('app-popup').dataset.popupKind ?? null, body: document.getElementById('app-popup-body').innerHTML.slice(0, 160), hasFocus: document.hasFocus(), active: document.activeElement?.tagName, visible: document.visibilityState, generation: window.hyperPopup.generation() })`) + " frame " + JSON.stringify(await inFrame(`JSON.stringify({ picked: document.querySelector('[data-picked]')?.dataset.widgetId ?? null, active: document.activeElement?.id || document.activeElement?.tagName, hasFocus: document.hasFocus(), mode: document.getElementById('view').dataset.mode })`)));
-        // No title bar; the round send button sits inside the field, as in the chat.
-        expect(shown).toMatchObject({ kind: "anchored", modal: false, titleBar: 0, send: true, target: "01 / People › Ann <Lee>", focused: true });
+        // No title bar; the round send button sits inside the field, as in the chat, the keys in full left of it.
+        expect(shown).toMatchObject({ kind: "anchored", modal: false, titleBar: 0, send: true, keys: "↵ send · ⇧↵ new line · Esc close", target: "01 / People › Ann <Lee>", focused: true });
         // Beside the selection, inside the frame's area and fully on screen — not in the middle of the page as a modal.
         const [x, y, w, h] = shown.box;
         expect(x).toBeGreaterThanOrEqual(at[2]); expect(x + w).toBeLessThanOrEqual(1400);

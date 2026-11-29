@@ -9,7 +9,7 @@ export default async function (ctx: Context, d: types.wireframer.Scope): Promise
         + '<div style="display:grid;gap:4px;padding:6px 10px;border:1px solid var(--w-focus);border-radius:12px;background:var(--w-surface-document)">'
         + '<div data-widget-id="ask.popup.target" data-selection-label="Цель над текстом" style="' + muted + '">03 / Контакты › Елена Орлова</div>'
         + '<div data-widget-id="ask.popup.input" data-selection-label="Поле сообщения" style="min-height:40px;font-size:14px">Сделай имя жирным и добавь должность</div>'
-        + '<div style="display:flex;align-items:center;justify-content:space-between"><span data-widget-id="ask.popup.keys" data-selection-label="Подсказка клавиш" style="' + muted + '">↵ — отправить · ⇧↵ — новая строка · Esc — закрыть</span>'
+        + '<div style="display:flex;align-items:center;justify-content:space-between"><span data-widget-id="ask.popup.keys" data-selection-label="Подсказка клавиш" style="' + muted + '">↵ send · ⇧↵ new line · Esc close</span>'
         + '<span data-widget-id="ask.popup.send" data-selection-label="Кнопка отправки">' + w.sendButton({}) + '</span></div></div></div>';
     const target = w.card({ widgetId: 'ask.target', title: 'Что получит агент', body: w.keyValue({ items: [
         { key: 'Дизайн', value: 'Mini CRM' },

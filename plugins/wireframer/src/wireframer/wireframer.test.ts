@@ -525,6 +525,8 @@ describe("Ask agent", () => {
         expect(html).toContain('<button type="submit" class="w-send"');
         expect(html).toContain('maxlength="2000"');
         expect(html).toContain('data-popup-error hidden');
+        // the keys are written under the text, in English like the rest of the tool
+        expect(html).toContain('<span class="w-composer-keys">↵ send · ⇧↵ new line · Esc close</span>');
         expect(html).not.toContain("w-btn");
         expect(params).toMatchObject({ agentId: f.agent.id, itemId: opened.id, id: "list.card.ann" });
         expect(params.requestId).toMatch(/^[0-9a-f-]{36}$/);

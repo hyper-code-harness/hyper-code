@@ -36,11 +36,11 @@ export default async function (
     }
     const params = { agentId: tab.agentId, itemId: tab.itemId, id: target.id, board: target.boardId, ...(also.length ? { also } : {}), requestId: crypto.randomUUID() };
     const about = [target.board, target.label].filter((v, i, a) => v && a.indexOf(v) === i).join(" › ") + (also.length ? ` + ${also.length} more` : "");
-    // The chat's own field (w.composer): the place it is about above the text, the round send button inside.
+    // The chat's own field (w.composer): the place it is about above the text, the keys and the round send button under it.
     const html = w.composer({
         popup: { method: "wireframer.ask", params },
         placeholder: "What would you like to change?",
-        hint: "Enter sends · Shift+Enter makes a new line · Esc closes",
+        hint: "↵ send · ⇧↵ new line · Esc close",
         maxlength: 2000,
         above: `<span class="w-composer-about" title="${esc([target.file + " · " + target.id, ...also.map(a => a.id)].join("\n"))}" ${w.marks({ role: "ask-target" })}>${esc(about)}</span>`,
         below: `<div class="w-composer-error" role="status" data-popup-error hidden></div>`,

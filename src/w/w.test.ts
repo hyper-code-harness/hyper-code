@@ -285,6 +285,11 @@ test("composer: slots, attachments, ids for the page script; sendButton; disclos
     expect(inline.endsWith("</div><i>B</i></form>")).toBe(true);
     expect(inline).not.toContain("hx-post");
     expect(inline).not.toContain("data-attach-button");
+    // its keys are a line one can read, left of send — not a tooltip nobody finds
+    expect(inline).not.toContain("w-composer-keys");
+    const keyed = w.composer({ popup: { method: "demo.send" }, hint: "↵ send <now>" });
+    expect(keyed).toContain('<span class="w-composer-tools"><span class="w-composer-keys">↵ send &lt;now&gt;</span></span>');
+    expect(keyed).not.toMatch(/<textarea[^>]*title=/);
     expect(() => w.composer({})).toThrow("pass post or popup");
     expect(w.sendButton({})).toContain('type="submit" class="w-send"');
     expect(w.sendButton({ running: true, stop: { post: "/stop" } })).toMatch(/w-send-wrap" data-running>.*hx-post="\/stop"/);

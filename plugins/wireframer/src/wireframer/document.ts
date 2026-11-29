@@ -133,18 +133,50 @@ export default async function (
             kits.push({ name, dir, files: map });
         } catch (e: any) { problems.push({ boardId: "", kind: "design", message: `kits: ${name.slice(0, 60)}: ` + says(e) }); }
     }
-    // styles: ["<file.css>", …] — finished stylesheets (a kit's, already built) put on the page before design.css.
-    const styles: Array<{ path: string; bytes: number }> = [];
-    let outsideCss = "";
+    // styles: what is put on the page before design.css, in order. An entry is a finished stylesheet
+    // ("<file.css>") or a command that prints one ({ build: [command, …args], cwd, watch }): another project
+    // compiles its own sheet, scanning this design's boards too. The command runs only when a drawing is made
+    // (wireframer.buildStyle keeps the result until its sources change; `fresh` runs it anyway).
+    const styles: types.wireframer.Design["styles"] = [];
+    const sheets: string[] = [];
+    const builds: Array<{ at: number; entry: types.wireframer.Design["styles"][number]; build: string[]; cwd: string; label: string }> = [];
     if (doc.styles != null && !Array.isArray(doc.styles)) problems.push({ boardId: "", kind: "design", message: 'styles: expected ["<file.css>", …]' });
     for (const where of Array.isArray(doc.styles) ? doc.styles.slice(0, 8) : []) {
+        if (where && typeof where === "object" && !Array.isArray(where)) {
+            const asked = (where as any).build;
+            const label = "styles: build " + (Array.isArray(asked) ? asked.slice(0, 3).map(a => String(a).slice(0, 60)).join(" ") : "");
+            try {
+                if (!Array.isArray(asked) || !asked.length || asked.length > 32 || asked.some(a => typeof a !== "string" || !a || a.length > 1000)) throw new Error('expected { "build": ["command", "arg", …], "cwd": "<folder>", "watch": ["<folder>", …] }');
+                const cwdAsked = (where as any).cwd;
+                if (cwdAsked != null && (typeof cwdAsked !== "string" || !cwdAsked.trim())) throw new Error("cwd: expected a folder");
+                const cwd = cwdAsked == null ? folder : await fs.realpath(elsewhere(cwdAsked)).catch(() => { throw new Error("cwd: folder not found: " + cwdAsked); });
+                if (!(await fs.stat(cwd)).isDirectory()) throw new Error("cwd: not a folder: " + cwdAsked);
+                // The folders the stylesheet is made from besides the boards and the kits (the style sources):
+                // relative to cwd. A change of a file in one of them is a new drawing, and the tab follows them.
+                const watchAsked = (where as any).watch;
+                if (watchAsked != null && (!Array.isArray(watchAsked) || watchAsked.length > 16 || watchAsked.some(w => typeof w !== "string" || !w.trim()))) throw new Error("watch: expected up to 16 folders");
+                const watch: string[] = [];
+                for (const w of (watchAsked ?? []) as string[]) {
+                    const dir = await fs.realpath(path.resolve(cwd, w.startsWith("~/") ? path.join(os.homedir(), w.slice(2)) : w)).catch(() => null);
+                    if (!dir || !(await fs.stat(dir)).isDirectory()) { problems.push({ boardId: "", kind: "design", message: `${label}: watch: folder not found: ${w.slice(0, 120)}` }); continue; }
+                    watch.push(dir);
+                    for (const n of (await fs.readdir(dir)).sort().slice(0, 2000)) { const st = await fs.stat(path.join(dir, n)).catch(() => null); if (st?.isFile()) outsideSeen.push(["", path.join(dir, n), st.mtimeMs, st.size]); }
+                }
+                const entry: types.wireframer.Design["styles"][number] = { path: cwd, bytes: 0, build: asked as string[], watch };
+                outsideSeen.push(["build", asked, cwd]);
+                builds.push({ at: sheets.length, entry, build: asked as string[], cwd, label });
+                sheets.push("");
+                styles.push(entry);
+            } catch (e: any) { problems.push({ boardId: "", kind: "design", message: `${label}: ` + says(e) }); }
+            continue;
+        }
         try {
             if (typeof where !== "string" || !where.trim()) throw new Error("expected the path of a .css file");
             const full = await fs.realpath(elsewhere(where)).catch(() => { throw new Error("file not found"); });
             const st = await fs.stat(full);
             if (!st.isFile() || !full.endsWith(".css")) throw new Error("not a .css file");
             if (st.size > 2_000_000) throw new Error("larger than 2 MB and was not applied");
-            outsideCss += (await fs.readFile(full, "utf8")).replace(/<\//g, "<\\/") + "\n";
+            sheets.push((await fs.readFile(full, "utf8")).replace(/<\//g, "<\\/") + "\n");
             styles.push({ path: full, bytes: st.size });
             outsideSeen.push(["", full, st.mtimeMs, st.size]);
         } catch (e: any) { problems.push({ boardId: "", kind: "design", message: `styles: ${String(where).slice(0, 120)}: ` + says(e) }); }
@@ -296,6 +328,11 @@ export default async function (
         for (const part of partFiles) { const at = spelled(part.source, id); if (at) return { file: part.path, line: at }; }
         return null;
     };
+    // The stylesheets that are built, while the boards are drawn. What they are built from besides their own
+    // sources: the design's boards and parts, and the kits.
+    const styleKey = Bun.hash(JSON.stringify([files.filter(f => f.path.endsWith(".ts")), outsideSeen])).toString(36);
+    const building = builds.map(b => ctx.fns.wireframer.buildStyle({ build: b.build, cwd: b.cwd, source: folder, key: styleKey, force: !!opts.fresh })
+        .catch((e: any) => ({ ok: false, css: "", cached: false, ms: 0, error: says(e), stale: false as boolean | undefined })));
     const boards: types.wireframer.Design["boards"] = [];
     const html: string[] = [];
     const used = new Set<string>();
@@ -357,6 +394,15 @@ export default async function (
         html.push(out);
     }
     } finally { stop(); }
+    for (const [i, b] of builds.entries()) {
+        const built = await building[i]!;
+        sheets[b.at] = built.css.replace(/<\//g, "<\\/") + "\n";
+        Object.assign(b.entry, { bytes: built.css.length, ms: built.ms, cached: built.cached, ...(built.ok ? {} : { error: built.error ?? "failed" }) });
+        // A build that failed leaves the sheet it made last on the page, when there is one: a red line in the list
+        // of problems, not an unstyled design.
+        if (!built.ok) problems.push({ boardId: "", kind: "design", message: `${b.label}: ${built.error ?? "failed"} — ${built.stale ? "the stylesheet built last is shown" : "no stylesheet"}; Refresh runs it again` });
+    }
+    const outsideCss = sheets.join("");
     // problems of the design itself come after those of its boards
     problems.sort((a, b) => Number(a.boardId === "") - Number(b.boardId === ""));
     // What was drawn, not only what it was drawn from: the same sources can give another result (a function

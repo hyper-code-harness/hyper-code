@@ -31,7 +31,7 @@ export default async function (
     // manifest names other folders.
     let outside: Array<{ close: () => void }> = [], outsideDirs = "";
     const follow = (design: types.wireframer.Design) => {
-        const dirs = [...new Set([...design.kits.map(k => k.dir), ...design.styles.map(s => path.dirname(s.path))])].sort();
+        const dirs = [...new Set([...design.kits.map(k => k.dir), ...design.styles.flatMap(s => s.build ? s.watch ?? [] : [path.dirname(s.path)])])].sort();
         if (dirs.join("\n") === outsideDirs) return;
         for (const other of outside) other.close();
         outside = []; outsideDirs = dirs.join("\n");

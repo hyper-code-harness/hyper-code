@@ -26,12 +26,18 @@ Optional keys of `studio.json`: `lang`, `columns` (boards per row, default 3), `
   "styles": ["~/hw-uswr-prompts/build/app.css"] }
 ```
 
-`kits` maps a namespace to a folder: every `<fn>.ts` of the folder that default-exports `(ctx, session, opts) => string` is callable from a board as `ctx.fns.<namespace>.<fn>(opts)`, with sample data as literals. `styles` lists finished `.css` files (up to 8, 2 MB each) put on the page before `design.css`. Paths are absolute, start with `~/`, or are relative to the design folder; these are the only files of a design that may live outside it, and they are trusted code like the boards — opening the design runs them. The tab follows the kit folder: an edited kit widget or stylesheet redraws it.
+`kits` maps a namespace to a folder: every `<fn>.ts` of the folder that default-exports `(ctx, session, opts) => string` is callable from a board as `ctx.fns.<namespace>.<fn>(opts)`, with sample data as literals. `styles` lists what is put on the page before `design.css` (up to 8 entries): a finished `.css` file (2 MB at most), or a command that builds one — see below. Paths are absolute, start with `~/`, or are relative to the design folder; these are the only files of a design that may live outside it, and they are trusted code like the boards — opening the design runs them. The tab follows the kit folder: an edited kit widget or stylesheet redraws it.
 
 What to know before using one:
 - The namespace is the kit's own. `ctx.fns.procs.ui.badge` is the kit's `badge.ts` or an error naming the missing file — never a function Hyper has under the same name. A kit cannot be named `w`, `markdown`, `wireframer`, `diagramer`, `diagrams` or `svg`.
 - A kit function gets what a board gets: other kit functions and the library, an empty `ctx.state`, no database. One that needs more fails its board with a message naming the call.
-- A stylesheet must be already built. A Tailwind source is not compiled here, so a class the built sheet does not contain is not styled: take the sheet from a build that covers the classes the boards use.
+- A stylesheet file must be already built: nothing is compiled here, so a class the sheet does not contain is not styled. When the boards use utility classes (Tailwind), let the other project build the sheet instead:
+
+  ```json
+  "styles": [{ "build": ["bun", "procs/script/css.ts"], "cwd": "~/hw-uswr-prompts", "watch": ["procs/src/procs/styles"] }]
+  ```
+
+  `build` is a command as an argv array (no shell); it is run in `cwd` (default: the design folder) with `--source <absolute design folder>` appended, and must print the finished CSS to stdout and nothing else. Scanning the boards and parts under `--source` for classes is the command's job. `watch` names the folders of its style sources, relative to `cwd`. The command runs only when a drawing is made and its inputs changed — a board or part, a kit file, a file in a `watch` folder — and when a person presses Refresh; otherwise the sheet built last is reused. It gets 60 s and 4 MB, and a short environment (PATH, HOME — none of the server's settings). When it fails (non-zero exit, nothing printed, too long) the design is still drawn with the sheet built last and the failure is in the problems, with the first lines of what the command wrote to stderr.
 - An element is selectable only if the kit gives it `data-widget-id`, and the ids must be unique in the design like any others. Ids a kit makes up for inner parts (`pulse`, `step-up`) repeat as soon as two boards use the same widget: `wireframer.check` reports them.
 - The line of a kit widget is found by its id as text, not by the call, unless the kit function takes `widgetId`.
 - Not checked: how a kit's base styles and Hyper's widgets look on one board beyond a simple case. Look at the picture (`wireframer.snapshot`) when a board mixes them.

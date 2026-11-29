@@ -14,8 +14,8 @@ export type Design = {
     css: string;
     /** Widget kits studio.json names in `kits`: the namespace a board calls them by (`ctx.fns.<name>.<fn>`), the folder they were read from and how many function files it has. */
     kits: Array<{ name: string; dir: string; functions: number }>;
-    /** Stylesheets studio.json names in `styles`, in order: the absolute file and its size. */
-    styles: Array<{ path: string; bytes: number }>;
+    /** Stylesheets studio.json names in `styles`, in order. A file: its absolute path and size. A build command: `build` is its argv, `path` the folder it ran in, `watch` the absolute folders of its style sources, `bytes` what it printed, `ms` how long it took (0 with `cached`), `error` why it failed. */
+    styles: Array<{ path: string; bytes: number; build?: string[]; watch?: string[]; ms?: number; cached?: boolean; error?: string }>;
     /** Width of one board in px. */
     boardWidth: number;
     /** Boards per row on the canvas. */

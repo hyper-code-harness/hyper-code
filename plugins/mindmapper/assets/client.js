@@ -159,7 +159,7 @@ async function poll() {
 }
 setInterval(poll, 2000);
 
-function select(n) { selected = n; for (const r of els.values()) r.el.classList.toggle("sel", r.n === n); if (n) reveal(n); }
+function select(n) { const changed = selected !== n; selected = n; for (const r of els.values()) r.el.classList.toggle("sel", r.n === n); if (n) reveal(n); if (changed) track(); }
 // Unfolding opens one level by default: children that have their own children come up folded ("step" mode,
 // a viewer preference). Shift/Alt on the dot or "*" opens or closes the whole subtree.
 let step = localStorage.mmStep !== "0";
@@ -179,21 +179,105 @@ function markLevel(depth) { document.querySelectorAll("#bar [data-level]").forEa
 function markStep() { const b = document.querySelector("#bar [data-act=step]"); if (b) { b.classList.toggle("on", step); b.title = step ? "Раскрывать по одному уровню (вкл)" : "Раскрывать ветку целиком (вкл)"; } }
 
 // Articles: a popup over almost the whole page; the fragment comes sanitized from GET /mindmapper/doc.
-async function showDoc(n) {
+// `openDoc` is the branch whose article is shown (null for an article reached by a link inside another one).
+let docPath = null;
+const docNodes = () => { const out = []; walk(root, n => { if (n.doc) out.push(n); }); return out; };
+function showDoc(n) {
     if (!n?.doc) { if (n) say("у ветки нет статьи"); return; }
-    openDoc = n; layout();
-    $docTitle.textContent = n.text; $doc.hidden = false; $docBody.innerHTML = '<p class="missing">…</p>';
+    openDoc = n; unfoldTo(n); layout(); select(n);
+    loadDoc(n.doc, n.text);
+}
+async function loadDoc(doc, title) {
+    docPath = doc;
+    const list = docNodes(), i = openDoc ? list.indexOf(openDoc) : -1;
+    $doc.querySelector("[data-act=prev]").disabled = i <= 0;
+    $doc.querySelector("[data-act=next]").disabled = i < 0 || i >= list.length - 1;
+    $docTitle.textContent = title; $doc.hidden = false; $docBody.innerHTML = '<p class="missing">…</p>';
+    track();
     try {
-        const res = await fetch(`/mindmapper/doc?map=${encodeURIComponent(MM.path)}&doc=${encodeURIComponent(n.doc)}`, { cache: "no-cache" });
-        if (openDoc !== n) return;
+        const res = await fetch(`/mindmapper/doc?map=${encodeURIComponent(MM.path)}&doc=${encodeURIComponent(doc)}`, { cache: "no-cache" });
+        if (docPath !== doc) return;
         $docBody.innerHTML = await res.text();
         const frag = $docBody.querySelector("article")?.dataset.fragment;
-        const target = frag && [...$docBody.querySelectorAll("h1,h2,h3,h4,h5,h6,[id]")].find(h => h.id === frag || h.textContent.trim().toLowerCase().replace(/\s+/g, "-") === frag.toLowerCase());
+        const slug = (t) => t.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
+        const target = frag && [...$docBody.querySelectorAll("h1,h2,h3,h4,h5,h6,[id]")].find(h => h.id === frag || slug(h.textContent) === slug(frag));
         if (target) target.scrollIntoView({ block: "start" }); else $docBody.scrollTop = 0;
     } catch (e) { $docBody.innerHTML = ""; const p = document.createElement("p"); p.className = "missing"; p.textContent = "ошибка: " + e.message; $docBody.append(p); }
     $doc.querySelector("[data-act=close]").focus({ preventScroll: true });
 }
-function closeDoc() { const n = openDoc; openDoc = null; $doc.hidden = true; $docBody.innerHTML = ""; layout(); if (n) { select(n); document.body.focus(); } }
+function stepDoc(d) { const list = docNodes(), i = openDoc ? list.indexOf(openDoc) : -1; const n = list[i + d]; if (n) showDoc(n); }
+async function createDoc() {
+    if (!docPath) return;
+    const res = await fetch("/mindmapper/doc", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", "x-csrf-token": MM.csrf },
+        body: JSON.stringify({ map: MM.path, doc: docPath.split("#")[0], title: $docTitle.textContent }) });
+    if (!res.ok) { say("не создано: " + ((await res.json().catch(() => ({}))).error || res.status)); return; }
+    say("статья создана: " + (await res.json()).rel); loadDoc(docPath, $docTitle.textContent);
+}
+function closeDoc() { const n = openDoc; openDoc = null; docPath = null; $doc.hidden = true; $docBody.innerHTML = ""; layout(); track(); if (n) { select(n); document.body.focus(); } }
+
+// Search: "/" opens the field; matching branches are marked, their folded ancestors open, Enter walks the hits.
+const $search = document.getElementById("search");
+let hits = [], hit = -1;
+function unfoldTo(n) { for (let p = n._parent; p; p = p._parent) p.folded = false; }
+function runSearch() {
+    const q = $search.value.trim().toLowerCase();
+    hits = []; hit = -1;
+    walk(root, n => { if (q && n.text.toLowerCase().includes(q)) hits.push(n); });
+    hits.forEach(unfoldTo);
+    layout();
+    for (const r of els.values()) { r.el.classList.toggle("hit", hits.includes(r.n)); r.el.classList.toggle("dim", !!q && !hits.includes(r.n)); }
+    say(q ? (hits.length ? `найдено: ${hits.length}` : "ничего не найдено") : "");
+    if (hits.length) nextHit(1);
+}
+function nextHit(d) { if (!hits.length) return; hit = (hit + d + hits.length) % hits.length; select(hits[hit]); say(`${hit + 1} из ${hits.length}`); }
+function openSearch() { document.body.classList.add("searching"); $search.focus(); $search.select(); }
+function closeSearch() { $search.value = ""; document.body.classList.remove("searching"); runSearch(); document.body.focus(); }
+$search.addEventListener("input", runSearch);
+$search.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); nextHit(e.shiftKey ? -1 : 1); }
+    else if (e.key === "Escape") { e.preventDefault(); closeSearch(); }
+});
+
+// Address of what is shown: #node=<texts from the centre, joined by " / ">&doc=1 — the page can be linked and
+// reopened on the same branch and article. The canvas tab gets the same as its state, so the agent sees it.
+const nodeKey = (n) => { const t = []; for (let x = n; x && x._parent; x = x._parent) t.unshift(x.text); return t.join(" / "); };
+const byKey = (k) => { let n = root; for (const t of k.split(" / ")) { n = n.children.find(c => c.text === t); if (!n) return null; } return n; };
+let trackTimer = 0, booted = false;
+setTimeout(() => { booted = true; }, 1500); // the first select(root) must not wipe the state the tab kept
+function track() {
+    clearTimeout(trackTimer);
+    trackTimer = setTimeout(() => {
+        const node = selected && selected !== root ? nodeKey(selected) : "";
+        const doc = openDoc ? openDoc.doc : docPath;
+        const h = new URLSearchParams();
+        if (node) h.set("node", node);
+        if (doc && openDoc) h.set("doc", "1"); else if (doc) h.set("article", doc);
+        const hash = h.toString() ? "#" + h.toString() : "";
+        if (hash !== location.hash) history.replaceState(null, "", location.pathname + location.search + hash);
+        if (parent !== window && booted) parent.postMessage({ hyperCanvas: 1, type: "state", state: { node: node || null, doc: doc || null } }, "*");
+    }, 250);
+}
+function applyAddress(h) {
+    const q = new URLSearchParams(h.replace(/^#/, ""));
+    const n = q.get("node") ? byKey(q.get("node")) : null;
+    if (n) { unfoldTo(n); layout(); select(n); }
+    if (n && q.get("doc")) showDoc(n);
+    else if (q.get("article")) { openDoc = null; loadDoc(q.get("article"), q.get("article")); }
+}
+function copyLink() {
+    track(); clearTimeout(trackTimer);
+    const node = selected && selected !== root ? nodeKey(selected) : "";
+    const h = new URLSearchParams(); if (node) h.set("node", node); if (openDoc) h.set("doc", "1");
+    const url = `${location.origin}${location.pathname}?path=${encodeURIComponent(MM.path)}${h.toString() ? "#" + h : ""}`;
+    navigator.clipboard?.writeText(url).then(() => say("ссылка скопирована"), () => { prompt("Ссылка", url); });
+}
+// The canvas restores the tab's state into the frame on load; use it when the address itself names nothing.
+addEventListener("message", (e) => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.hyperCanvas !== 1 || m.type !== "state" || !m.state || location.hash) return;
+    if (m.state.node) applyAddress(`node=${encodeURIComponent(m.state.node)}${m.state.doc && byKey(m.state.node)?.doc === m.state.doc ? "&doc=1" : ""}`);
+});
 
 // Keyboard: arrows walk the map in screen directions, Space folds (Shift — whole subtree), * opens a subtree, - closes it,
 // 1–9 show that many levels, 0 fits, Enter opens the article.
@@ -212,15 +296,19 @@ function move(dir) {
     if (sib[i]) select(sib[i]);
 }
 document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); if (openDoc) closeDoc(); else select(null); return; }
-    if (e.target.closest?.("#doc")) return; // the panel scrolls and selects text by itself
+    if (e.key === "Escape") { e.preventDefault(); if (docPath) closeDoc(); else if (document.body.classList.contains("searching")) closeSearch(); else select(null); return; }
+    if (docPath) { // the popup is open: it scrolls and selects text itself; ← → step through the articles
+        if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.target.closest?.("input,textarea")) { e.preventDefault(); stepDoc(e.key === "ArrowLeft" ? -1 : 1); }
+        return;
+    }
     const n = selected || root, k = e.key;
-    if (k === "Enter") { e.preventDefault(); showDoc(n); }
+    if (k === "/" || ((e.metaKey || e.ctrlKey) && k === "f")) { e.preventDefault(); openSearch(); }
+    else if (k === "Enter") { e.preventDefault(); showDoc(n); }
     else if (k === " ") { e.preventDefault(); toggle(n, e.shiftKey); }
     else if (k === "*") { e.preventDefault(); if (n.children.length) { n.folded = true; toggle(n, true); } }
     else if (k === "-" || k === "_") { e.preventDefault(); if (n.children.length) { walk(n, d => { if (d.children.length) d.folded = true; }); layout(); saveFolds(); } }
     else if (k >= "1" && k <= "9") { e.preventDefault(); showLevels(Number(k)); }
-    else if (k.startsWith("Arrow")) { e.preventDefault(); move(k.slice(5).toLowerCase()); if (openDoc && selected?.doc) showDoc(selected); }
+    else if (k.startsWith("Arrow")) { e.preventDefault(); move(k.slice(5).toLowerCase()); }
     else if (k === "0") fit();
 });
 
@@ -257,14 +345,29 @@ document.getElementById("bar").addEventListener("click", (e) => {
     if (act === "fit") fit();
     else if (act === "level") showLevels(Number(e.target.closest("button").dataset.level));
     else if (act === "step") { step = !step; localStorage.mmStep = step ? "1" : "0"; markStep(); say(step ? "раскрытие по одному уровню" : "раскрытие веткой целиком"); }
+    else if (act === "search") document.body.classList.contains("searching") ? closeSearch() : openSearch();
+    else if (act === "link") copyLink();
     else if (act === "theme") { document.documentElement.classList.toggle("dark"); localStorage.mmTheme = document.documentElement.classList.contains("dark") ? "dark" : ""; }
 });
 addEventListener("resize", () => fit());
-$doc.addEventListener("click", (e) => { if (e.target.closest("[data-act=close]")) closeDoc(); });
+$doc.addEventListener("click", (e) => {
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "close") closeDoc();
+    else if (act === "prev" || act === "next") stepDoc(act === "prev" ? -1 : 1);
+    else if (act === "create") createDoc();
+    const a = e.target.closest("a[href^='#mm-doc=']");
+    if (a) { // a link to another article: open it here, on its branch when one links it
+        e.preventDefault();
+        const doc = decodeURIComponent(a.getAttribute("href").slice(8));
+        const n = docNodes().find(x => x.doc === doc || x.doc.split("#")[0] === doc);
+        if (n && n.doc === doc) showDoc(n); else { openDoc = null; layout(); loadDoc(doc, n ? n.text : doc.split("/").pop()); }
+    }
+});
 // A click on the dimmed map around the popup closes it.
-document.addEventListener("pointerdown", (e) => { if (openDoc && !e.target.closest("#doc")) { e.stopImmediatePropagation(); closeDoc(); } }, true);
+document.addEventListener("pointerdown", (e) => { if (docPath && !e.target.closest("#doc")) { e.stopImmediatePropagation(); closeDoc(); } }, true);
 
 if (localStorage.mmTheme === "dark" || (!localStorage.mmTheme && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
 loadFolds(); layout(); fit(); select(root); markStep();
+if (location.hash) applyAddress(location.hash);
 say(version ? "" : "файла карты ещё нет");
 })();

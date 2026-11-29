@@ -61,3 +61,20 @@ test("articles render passively: no scripts, no fence renderers, html sanitized"
     expect((await ctx.fns.mindmapper.doc({ map: `${rel}/m.mindmap.ts`, doc: "none.md" })).exists).toBe(false);
     await rm(proj, { recursive: true, force: true });
 });
+
+test("article links open in the popup, relative images go through the asset route, maps are listed", async () => {
+    const ctx = await mk();
+    await Bun.write(`${proj}/${rel}/m.mindmap.ts`, `export default (ctx, m) => m.map("M");\n`);
+    await Bun.write(`${proj}/${rel}/sub/a.md`, "[next](b.md#part) [out](https://example.com) [code](x.ts)\n\n![pic](img/p.png) ![up](../../../x.png)\n");
+    const a = await ctx.fns.mindmapper.doc({ map: `${rel}/m.mindmap.ts`, doc: "sub/a.md" });
+    expect(a.html).toContain(`href="#mm-doc=${encodeURIComponent("sub/b.md#part")}"`);
+    expect(a.html).toContain(`target="_blank" href="https://example.com"`);
+    expect(a.html).not.toContain("x.ts");
+    expect(a.html).toContain(`src="/mindmapper/asset?path=${encodeURIComponent("maps/sub/img/p.png")}"`);
+    expect(a.html).not.toContain("x.png");
+    expect(ctx.fns.mindmapper.file({ path: "maps/sub/a.md", kind: "image" })).rejects.toThrow(/image/);
+    await Bun.write(`${proj}/src/hidden.mindmap.ts`, "x");
+    await Bun.write(`${proj}/.git/h.mindmap.ts`, "x");
+    expect((await ctx.fns.mindmapper.list({})).map((r: any) => r.path)).toEqual(["maps/m.mindmap.ts"]);
+    await rm(proj, { recursive: true, force: true });
+});

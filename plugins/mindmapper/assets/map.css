@@ -66,3 +66,12 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--bg); color
 #doc-body table { border-collapse:collapse; } #doc-body td, #doc-body th { border:1px solid color-mix(in srgb, var(--ink) 14%, transparent); padding:4px 8px; }
 #doc-body blockquote { margin:0; padding-left:12px; border-left:3px solid color-mix(in srgb, var(--ink) 15%, transparent); color:var(--muted); }
 #doc-body .missing { color:var(--muted); }
+/* Search: the field opens in the bar; hits are ringed, everything else fades. */
+#search { display:none; width:180px; height:28px; border:0; border-radius:8px; padding:0 10px; font:13px system-ui; outline:none;
+  background:color-mix(in srgb, var(--ink) 7%, transparent); color:var(--ink); }
+body.searching #search { display:block; }
+.node.dim { filter:opacity(.28); } .node.hit .t { box-shadow:0 0 0 2.5px var(--bg), 0 0 0 4.5px #f59f00; }
+.node.hit.sel .t { box-shadow:0 0 0 2.5px var(--bg), 0 0 0 5px var(--sel); }
+#doc header button[disabled] { opacity:.25; cursor:default; background:transparent; }
+#doc header button[data-act=prev], #doc header button[data-act=next] { font-size:20px; }
+#doc-body button.create { border:0; border-radius:8px; padding:7px 14px; background:var(--sel); color:#fff; font:600 13px system-ui; cursor:pointer; }

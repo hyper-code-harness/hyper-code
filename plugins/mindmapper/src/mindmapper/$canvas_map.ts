@@ -17,6 +17,6 @@ export default {
         return `<iframe data-canvas-frame="${opts.item.id}" src="${esc(src)}" title="${esc(opts.item.title)}" class="block h-full w-full border-0 bg-base-100"></iframe>`;
     },
     describe(_ctx: Context, opts: { item: types.canvas.Item }) {
-        return `Mind map ${opts.item.args.path} — read it with mindmapper.load({ path: "${opts.item.args.path}" }), rewrite with mindmapper.write({ path, root, baseVersion }) or edit the file`;
+        return `Mind map ${opts.item.args.path} — read it with mindmapper.load({ path: "${opts.item.args.path}" }), rewrite with mindmapper.write({ path, root, baseVersion }) or edit the file; state.node is the branch the person selected (texts from the centre joined by " / "), state.doc the article open in the popup`;
     },
 } satisfies types.canvas.Kind;

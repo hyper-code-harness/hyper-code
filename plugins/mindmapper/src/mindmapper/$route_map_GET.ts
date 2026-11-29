@@ -15,6 +15,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         if (opts.req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
         return Response.json({ root: m.root, version: m.version, error: m.error }, { headers });
     }
-    const html = ctx.fns.mindmapper.page({ path: m.rel, root: m.root, version: m.version });
+    const csrf = await ctx.fns.auth.csrfToken({ req: opts.req });
+    const html = ctx.fns.mindmapper.page({ path: m.rel, root: m.root, version: m.version, csrf });
     return new Response(html, { headers: { ...headers, "content-type": "text/html; charset=utf-8", "x-frame-options": "SAMEORIGIN" } });
 }

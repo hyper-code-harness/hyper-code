@@ -27,9 +27,16 @@ export default function (ctx: Context, m: types.mindmapper.Scope) {
 - Articles: `doc` is a `.md`/`.html` path relative to the map, optional `#heading`. Paths must stay inside the project,
   never through hidden files or `src/`/`node_modules`. `mindmapper.doc({ map, doc })` returns the text and the safe html:
   Markdown is rendered without fence renderers and all html is sanitized, so an article never runs code.
-- On the canvas the map is read-only: click selects, the dot or Space folds (kept in the browser, never in the
-  file), the article icon / double click / Enter opens the article in a popup over almost the whole page, Esc or a click outside closes, arrows walk,
-  0 fits, drag pans, wheel/pinch zooms. Every branch has `data-widget-id="<map>.b<path>"`.
+- Find maps: `mindmapper.list({})` → `[{ path, bytes, mtime }]` (does not run them).
+- On the canvas the map is read-only: click selects, the dot or Space folds (Shift — the whole subtree), `1`–`3`/`∞`
+  in the bar (or keys 1–9) show that many levels, `⤵` toggles one-level unfolding; fold state stays in the browser.
+  `/` searches branches (hits ringed, folded parents open, Enter/Shift+Enter walk them). The article icon, a double
+  click or Enter opens the article in a popup over the page: `‹ ›` or ←/→ step through articles in map order, links
+  to other .md/.html open in the same popup, relative images are served from the project
+  (`/mindmapper/asset`), a missing .md offers "Создать" (writes `# <branch>`). Esc or a click outside closes.
+- Addresses: the page keeps `#node=<texts from the centre, " / ">&doc=1` in its URL; 🔗 copies a link to the
+  selected branch. The canvas tab gets the same as its state (`node`, `doc`), so the agent sees what is selected.
+  Every branch has `data-widget-id="<map>.b<path>"`.
 
 ## Design: maps as documents (proposed, under review)
 

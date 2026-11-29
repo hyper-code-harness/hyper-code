@@ -1,0 +1,65 @@
+:root { --bg:#f2f2f4; --ink:#1d1d1f; --muted:#86868b; --card:#fff; --grid:#e8e8ee; --sel:#0a84ff; }
+:root.dark { --bg:#1f2024; --ink:#ececf1; --muted:#8a8f98; --card:#23252b; --grid:#24262c; --sel:#4aa3ff; }
+html, body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--ink);
+  font:15px/1.35 Inter, "IBM Plex Sans", system-ui, -apple-system, sans-serif; user-select:none; }
+#stage { position:absolute; left:0; top:0; transform-origin:0 0; will-change:transform; }
+#links { position:absolute; left:0; top:0; width:1px; height:1px; overflow:visible; pointer-events:none; }
+#links path { fill:none; stroke-linecap:round; transition:d .38s cubic-bezier(.2,.8,.2,1), opacity .3s; }
+.node { position:absolute; left:0; top:0; white-space:nowrap; cursor:pointer;
+  transition:transform .38s cubic-bezier(.2,.8,.2,1), opacity .3s; }
+.node .t { display:inline-block; padding:3px 4px 4px; border-bottom:2.5px solid var(--c); border-radius:2px; outline:none; }
+.node.d1 .t { padding:7px 16px; border:0; border-radius:999px; background:var(--c); color:#fff; font-weight:600;
+  box-shadow:0 2px 8px color-mix(in srgb, var(--c) 35%, transparent); }
+.node.d0 .t { padding:12px 26px; border:0; border-radius:16px; background:var(--ink); color:var(--bg); font-size:20px; font-weight:700;
+  box-shadow:0 6px 24px rgba(0,0,0,.18); }
+.node.d2 .t { font-weight:500; }
+.node.d3 .t, .node.d4 .t, .node.d5 .t { font-size:14px; color:color-mix(in srgb, var(--ink) 85%, var(--muted)); border-bottom-width:2px; }
+.node.sel .t { box-shadow:0 0 0 2.5px var(--bg), 0 0 0 4.5px var(--sel); }
+.node .k { position:absolute; top:50%; width:16px; height:16px; margin-top:-8px; border-radius:50%; box-sizing:border-box;
+  border:2px solid var(--c); background:var(--bg); color:var(--c); font:700 10px/12px system-ui; text-align:center;
+  opacity:0; transition:opacity .2s, transform .2s; cursor:pointer; }
+/* The dot sits exactly where the child branches leave: the middle of a pill's edge, the end of an underline. */
+.node.d1 .k, .node.d0 .k { top:50%; }
+.node.d2 .k, .node.d3 .k, .node.d4 .k, .node.d5 .k { top:auto; bottom:-8px; margin-top:0; }
+.node.right .k { left:100%; margin-left:-8px; } .node.left .k { right:100%; margin-right:-8px; }
+.node:hover .k, .node.folded .k, .node.sel .k { opacity:1; }
+.node .k:hover { transform:scale(1.2); }
+.node.folded .k { background:var(--c); color:#fff; min-width:16px; width:auto; padding:0 4px; border-radius:8px; }
+.node.right.folded .k { margin-left:-4px; } .node.left.folded .k { margin-right:-4px; }
+#bar { position:fixed; left:12px; bottom:12px; display:flex; gap:4px; align-items:center; padding:4px; border-radius:12px;
+  background:color-mix(in srgb, var(--card) 85%, transparent); backdrop-filter:blur(8px); box-shadow:0 2px 12px rgba(0,0,0,.1); }
+#bar button { width:30px; height:30px; border:0; border-radius:8px; background:transparent; color:var(--ink); font-size:16px; cursor:pointer; }
+#bar button:hover { background:color-mix(in srgb, var(--ink) 8%, transparent); }
+#status { font-size:12px; color:var(--muted); padding:0 8px; min-width:80px; }
+#help { position:fixed; right:12px; bottom:14px; font-size:11.5px; color:var(--muted); }
+/* Article icon: a small outline document right after the branch text, in the branch colour (white on pills). */
+.node { display:flex; align-items:center; }
+.node .a { display:inline-flex; width:15px; height:15px; margin-left:5px; color:var(--c); opacity:.75; cursor:pointer; flex:none; }
+.node .a svg { width:100%; height:100%; display:block; }
+.node .a:hover { opacity:1; transform:scale(1.15); }
+.node.d1 .a, .node.d0 .a { position:absolute; right:12px; color:#fff; opacity:.9; margin:0; }
+.node.d0 .a { color:var(--bg); right:14px; }
+.node.d1.has-doc .t { padding-right:34px; } .node.d0.has-doc .t { padding-right:40px; }
+.node.doc-open .t { box-shadow:0 0 0 2.5px var(--bg), 0 0 0 4.5px var(--c); }
+/* The article: a popup over almost the whole page, a dimmed map around it; click outside or Esc closes. */
+#doc { position:fixed; inset:24px; display:flex; flex-direction:column; max-width:1100px; margin:0 auto;
+  background:var(--card); color:var(--ink); border-radius:16px; user-select:text; z-index:5;
+  box-shadow:0 0 0 100vmax color-mix(in srgb, #000 38%, transparent), 0 12px 48px rgba(0,0,0,.3); }
+#doc[hidden] { display:none; }
+#doc header { display:flex; align-items:center; gap:8px; padding:14px 16px 12px 24px; border-bottom:1px solid color-mix(in srgb, var(--ink) 10%, transparent); }
+#doc-title { flex:1; font-weight:650; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#doc header button { width:28px; height:28px; border:0; border-radius:8px; background:transparent; color:var(--muted); font-size:14px; cursor:pointer; }
+#doc header button:hover, #doc header button:focus-visible { background:color-mix(in srgb, var(--ink) 8%, transparent); color:var(--ink); outline:none; }
+#doc-body { flex:1; overflow:auto; padding:8px 48px 40px; font-size:15.5px; line-height:1.65; }
+#doc-body article { max-width:760px; margin:0 auto; }
+#doc-body .doc-src { max-width:760px; margin-left:auto !important; margin-right:auto !important; }
+#doc-body .doc-src { font-size:11.5px; margin:4px 0 8px; } #doc-body .doc-src a { color:var(--muted); text-decoration:none; }
+#doc-body .doc-src a:hover { color:var(--sel); }
+#doc-body h1 { font-size:1.5em; margin:.6em 0 .4em; } #doc-body h2 { font-size:1.25em; margin:1.2em 0 .4em; } #doc-body h3 { font-size:1.08em; margin:1em 0 .3em; }
+#doc-body a { color:var(--sel); } #doc-body img { max-width:100%; }
+#doc-body code { font:12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background:color-mix(in srgb, var(--ink) 7%, transparent); padding:1px 4px; border-radius:4px; }
+#doc-body pre { background:color-mix(in srgb, var(--ink) 6%, transparent); padding:10px 12px; border-radius:8px; overflow:auto; }
+#doc-body pre code { background:none; padding:0; }
+#doc-body table { border-collapse:collapse; } #doc-body td, #doc-body th { border:1px solid color-mix(in srgb, var(--ink) 14%, transparent); padding:4px 8px; }
+#doc-body blockquote { margin:0; padding-left:12px; border-left:3px solid color-mix(in srgb, var(--ink) 15%, transparent); color:var(--muted); }
+#doc-body .missing { color:var(--muted); }

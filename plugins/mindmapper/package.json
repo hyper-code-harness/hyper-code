@@ -1,0 +1,11 @@
+{
+  "name": "mindmapper",
+  "private": true,
+  "type": "module",
+  "procs": {
+    "src": "src",
+    "label": "Mindmapper",
+    "icon": "ph-tree-structure",
+    "description": "Draw collapsible mind maps on the canvas from .mindmap.ts files kept with the docs, fold branches and open each branch's Markdown or HTML article in a side panel."
+  }
+}

@@ -99,26 +99,40 @@ export default async function (
     if (opts.freshness) params.set('freshness', String(opts.freshness));
     if (opts.extraSnippets) params.set('extra_snippets', 'true');
 
-    const response = await fetch(`https://api.search.brave.com/res/v1/web/search?${params}`, {
-        headers: {
-            Accept: 'application/json',
-            'Accept-Encoding': 'gzip',
-            'X-Subscription-Token': apiKey,
-        },
-        signal: AbortSignal.timeout(15_000),
-    });
-    const body = await response.text();
-    if (!response.ok) {
-        const compact = body.replace(/\s+/g, ' ').slice(0, 500);
-        throw new Error(`brave.search: Brave API returned ${response.status} ${response.statusText}${compact ? `: ${compact}` : ''}`);
-    }
-
-    let raw: BraveResponse;
-    try {
-        raw = JSON.parse(body) as BraveResponse;
-    } catch {
-        throw new Error('brave.search: Brave API returned invalid JSON');
-    }
+    const raw = await ctx.fns.braveUsage.observe({ send: async onResponse => {
+        let response: Response;
+        const signal = AbortSignal.timeout(15_000);
+        try {
+            response = await fetch(`https://api.search.brave.com/res/v1/web/search?${params}`, {
+                headers: {
+                    Accept: 'application/json',
+                    'Accept-Encoding': 'gzip',
+                    'X-Subscription-Token': apiKey,
+                },
+                redirect: 'error',
+                signal,
+            });
+        } catch (error) {
+            if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
+                throw new DOMException('brave.search: Brave API request timed out', 'TimeoutError');
+            }
+            throw new Error('brave.search: Brave API request failed before a response');
+        }
+        onResponse(response);
+        if (!response.ok) {
+            await response.body?.cancel().catch(() => {});
+            throw new Error(`brave.search: Brave API returned HTTP ${response.status}`);
+        }
+        try {
+            const body = await response.json() as BraveResponse | null;
+            if (!body || typeof body !== 'object' || Array.isArray(body) ||
+                (body.web?.results !== undefined && (!Array.isArray(body.web.results) ||
+                    body.web.results.some(item => !item || typeof item !== 'object')))) throw new Error('Invalid response');
+            return body;
+        } catch {
+            throw new Error('brave.search: Brave API returned an unreadable or invalid JSON response');
+        }
+    } }) as BraveResponse;
 
     const seen = new Set<string>();
     const results: SearchResult[] = [];

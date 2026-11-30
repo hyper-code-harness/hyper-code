@@ -1,5 +1,5 @@
 // A mind map as a canvas tab (kind mindmapper.map): the plugin's read-only map page for one .mindmap.ts file in a frame.
-// The page follows the file (the agent or an editor changes it) and opens branch articles in a side panel.
+// The page follows the file (the agent or an editor changes it) and opens branch articles in a popup.
 
 export const hint = "a collapsible, read-only mind map from a `.mindmap.ts` file kept with the docs — args `{ path }` relative to the project root, e.g. `{ path: \"docs/hyper.mindmap.ts\" }`; branches may link articles (`doc: \"x.md\"`) that open by double click; the map runs as code, so read a map you did not write first; the agent reads it with mindmapper.load({ path }) and rewrites it with mindmapper.write({ path, root, baseVersion }) or by editing the file";
 

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 
 /**
- * Renders the standalone, read-only page of one mind map: pannable, zoomable, collapsible, with branch articles in a side panel
+ * Renders the standalone, read-only page of one mind map: pannable, zoomable, collapsible, with branch articles in a popup
  *
  * Used by GET /mindmapper/map?path=… inside the mindmapper.map canvas tab. The page draws the tree with curved
  * coloured branches on both sides of the centre and folds a branch on click with animation (one level at a time by default, the whole subtree with Shift), shows the map down to 1–3 levels or fully from the toolbar; fold state is kept

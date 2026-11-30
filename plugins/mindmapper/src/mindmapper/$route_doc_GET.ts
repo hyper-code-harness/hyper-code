@@ -1,5 +1,5 @@
 /**
- * Returns the article of one mind map branch as a sanitized HTML fragment for the map's side panel:
+ * Returns the article of one mind map branch as a sanitized HTML fragment for the map's article popup:
  * `?map=docs/x.mindmap.ts&doc=queue.md`. 404 with a short note (and a "create" button for .md) when the article file does not exist yet.
  * @param opts.req Incoming HTTP request.
  */

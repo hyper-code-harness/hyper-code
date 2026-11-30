@@ -1,6 +1,6 @@
 ---
 name: mindmapper
-description: "Collapsible read-only mind maps on the canvas from .mindmap.ts files kept with the docs: each map is code returning m.map(centre, [m.b(text, children, { fold, doc })]); branches open their .md/.html article in a side panel."
+description: "Collapsible read-only mind maps on the canvas from .mindmap.ts files kept with the docs: each map is code returning m.map(centre, [m.b(text, children, { fold, doc })]); branches open their .md/.html article in a popup."
 ---
 
 # Mindmapper

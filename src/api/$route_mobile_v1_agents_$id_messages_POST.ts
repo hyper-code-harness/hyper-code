@@ -1,4 +1,4 @@
-/** Appends a native mobile user message with optional photo/file attachments and schedules the agent. */
+/** Appends a native mobile user message with optional photo/file attachments and schedules the agent. An `Idempotency-Key` header (or `requestId` field) makes retries safe: the same key stores the turn once and answers `duplicate: true`. */
 export default async function (ctx: Context, _session: Session | null, opts: { req: Request; params: Record<string, string> }) {
     const id = opts.params.id!;
     // Writing to an archived agent brings it back (agent.unarchiveOnMessage).
@@ -9,11 +9,13 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
 
     const contentType = opts.req.headers.get("content-type") ?? "";
     let text = "", debounceMs = 100;
+    let requestId = opts.req.headers.get("idempotency-key")?.trim() ?? "";
     let files: File[] = [];
     if (contentType.startsWith("multipart/form-data")) {
         const form = await opts.req.formData();
         text = String(form.get("text") ?? "").trim();
         debounceMs = Number(form.get("debounceMs") ?? 100) || 0;
+        requestId ||= typeof form.get("requestId") === "string" ? String(form.get("requestId")).trim() : "";
         files = form.getAll("files").flatMap(value => {
             const file = value as File;
             return typeof file?.arrayBuffer === "function" && Number(file.size) > 0 ? [file] : [];
@@ -23,6 +25,12 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
         try { body = await opts.req.json(); } catch { return Response.json({ error: "invalid_json", message: "Expected JSON or multipart form data" }, { status: 400 }); }
         text = typeof body?.text === "string" ? body.text.trim() : "";
         debounceMs = Number(body?.debounceMs ?? 100) || 0;
+        requestId ||= typeof body?.requestId === "string" ? body.requestId.trim() : "";
+    }
+    if (requestId.length > 200) return Response.json({ error: "bad_request_id", message: "Idempotency key is at most 200 characters" }, { status: 400 });
+    if (requestId) {
+        const prior = (await ctx.fns.procs.db.select({ sql: "SELECT idx FROM messages WHERE agent_id = ? AND client_request_id = ?", params: [id, requestId] }) as any[])[0];
+        if (prior) return Response.json({ version: 1, ok: true, duplicate: true, messageIdx: Number(prior.idx) });
     }
     if (!text && files.length === 0) return Response.json({ error: "empty_message", message: "Message text or an attachment is required" }, { status: 400 });
     if (text.length > 200_000) return Response.json({ error: "message_too_large", message: "Message is too large" }, { status: 413 });
@@ -36,7 +44,8 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
     if (text) content.push({ type: "text", text });
     content.push(...uploads.map(upload => upload.ref));
     const ts = Date.now();
-    const appended = await ctx.fns.session.appendMessage({ id, message: { role: "user", content: uploads.length ? content : text }, ts });
+    const appended = await ctx.fns.session.appendMessage({ id, message: { role: "user", content: uploads.length ? content : text }, ts, ...(requestId ? { clientRequestId: requestId } : {}) });
+    if (appended.duplicate) return Response.json({ version: 1, ok: true, duplicate: true, messageIdx: appended.idx });
     if (uploads.length) await ctx.fns.attachments.commitUploads({ agentId: id, messageIdx: appended.idx, uploads });
     const event: any = { type: "user", text, attachments: uploads.map(upload => upload.meta), messageIdx: appended.idx, ts };
     event.actor = await ctx.fns.auth.actorId({ agentId: id }) ?? undefined;

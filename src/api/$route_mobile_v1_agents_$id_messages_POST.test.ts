@@ -20,3 +20,16 @@ test("native multipart message commits attachments", async () => {
     expect(body.attachments).toHaveLength(1);
     expect(events[0].actor).toBe("u1");   // the message is recorded as the signed-in person's
 });
+
+test("an Idempotency-Key stores the turn once; a retry answers duplicate", async () => {
+    const { mkTestCtx } = await import("../_testCtx.entry");
+    const ctx = await mkTestCtx();
+    const a = await ctx.fns.agent.start({ model: "mock:echo" });
+    const send = () => route(ctx, null, { req: new Request(`http://localhost/api/mobile/v1/agents/${a.id}/messages`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": "k-1" }, body: JSON.stringify({ text: "hello once", debounceMs: 30000 }) }), params: { id: a.id } });
+    const first: any = await (await send()).json();
+    const second: any = await (await send()).json();
+    expect(first.duplicate).toBeUndefined();
+    expect(second).toMatchObject({ ok: true, duplicate: true, messageIdx: first.messageIdx });
+    const msgs = await ctx.fns.session.getMessages({ id: a.id });
+    expect(msgs.filter((m: any) => m.role === "user" && m.content === "hello once")).toHaveLength(1);
+});

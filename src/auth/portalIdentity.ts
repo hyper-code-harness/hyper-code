@@ -6,6 +6,7 @@
  * signed with the control plane's OIDC keys. This verifies signature, issuer, `aud` = auth.portalAudience
  * (e.g. `hn:hr/studio/hyper`), expiry and a lifetime of at most 120 s, then finds or creates the user for
  * that person as a member (identity provider `oidc`, subject = `sub`, the same row the OIDC button uses).
+ * With auth.portalAutoCreate off only people who already exist in this Hyper are signed in.
  * Returns null when the mode is off, the header is missing or invalid, or the user is disabled — the caller
  * then falls back to the ordinary sign-in. Bare X-Hn-User / X-Hn-* headers are never trusted.
  * Called by auth.currentUser on every request; verified assertions are cached until they expire.
@@ -59,11 +60,13 @@ export default async function (
     const email = String(claims.email ?? "").toLowerCase();
     if (!email) return fail("assertion has no email");
 
+    const auto = await setting("portalAutoCreate");
+    const autoCreate = auto === undefined || auto === null ? true : auto === true || auto === "true" || auto === "1";
     const user = await ctx.fns.auth.linkIdentity({
         provider: "oidc", sub: String(claims.sub), email, name: String(claims.name ?? email.split("@")[0]),
-        picture: typeof claims.picture === "string" ? claims.picture : null, autoCreate: true, memberOnly: true,
+        picture: typeof claims.picture === "string" ? claims.picture : null, autoCreate, memberOnly: true,
     });
-    if (!user) return fail(`${email} is disabled in this Hyper`);
+    if (!user) return fail(autoCreate ? `${email} is disabled in this Hyper` : `${email} is not a user of this Hyper`);
     const device = typeof claims.hn_device === "string" ? claims.hn_device : null;
     for (const [k, v] of seen) if (v.exp < nowSec) seen.delete(k);
     seen.set(assertion, { userId: user.id, device, exp: Number(claims.exp) });

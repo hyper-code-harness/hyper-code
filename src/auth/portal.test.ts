@@ -83,6 +83,14 @@ test("an existing user is linked by email and keeps their role", async () => {
     expect(who.user?.role).toBe("owner");
 });
 
+test("auto-create off: only people who already exist are signed in", async () => {
+    const ctx = await hyper({ HYPER_PORTAL_AUTO_CREATE: "false" });
+    expect((await ctx.fns.auth.currentUser({ req: req(await sign({})) })).user).toBeNull();
+    expect((await ctx.fns.auth.listUsers({})).map(u => u.email)).toEqual(["niquola@health-samurai.io"]);
+    const nik = await ctx.fns.auth.currentUser({ req: req(await sign({ sub: "p-nik", email: "niquola@health-samurai.io", name: "Nikolai" })) });
+    expect(nik.user?.email).toBe("niquola@health-samurai.io");
+});
+
 test("forged signature is rejected: redirect to login", async () => {
     const ctx = await hyper();
     const forged = await sign({}, { key: attacker.privateKey });

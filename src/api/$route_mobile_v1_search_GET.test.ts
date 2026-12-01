@@ -24,3 +24,31 @@ test("search finds person and agent messages across listed chats with their titl
     expect(one.hits.map((h: any) => h.agentId)).toEqual([b.id]);
     expect((await get(ctx, "q=")).status).toBe(400);
 });
+
+test("search finds files by name and by their text, and the file downloads through the chat", async () => {
+    const ctx = await mkTestCtx();
+    const a = await ctx.fns.agent.start({ model: "mock:echo", title: "Docs" });
+    const other = await ctx.fns.agent.start({ model: "mock:echo", title: "Other" });
+    const send = (id: string, file: File, text = "see attached") => {
+        const form = new FormData();
+        form.set("text", text); form.set("debounceMs", "30000"); form.append("files", file);
+        return ctx.fns.procs.http.dispatch({ method: "POST", url: `/api/mobile/v1/agents/${id}/messages`, body: form });
+    };
+    expect((await send(a.id, new File(["quarterly budget: walrus tusks 42 units"], "budget-q3.txt", { type: "text/plain" }))).status).toBe(202);
+    expect((await send(a.id, new File(["nothing here"], "walrus-plan.md", { type: "text/markdown" }))).status).toBe(202);
+    await send(other.id, new File(["zebra"], "zebra.txt", { type: "text/plain" }));
+
+    const byName: any = await (await get(ctx, "q=walrus%20plan")).json();
+    expect(byName.hits[0]).toMatchObject({ kind: "file", agentId: a.id, title: "Docs", attachment: { name: "walrus-plan.md" } });
+    const byText: any = await (await get(ctx, "q=tusks")).json();
+    const hit = byText.hits.find((h: any) => h.kind === "file");
+    expect(hit.attachment.name).toBe("budget-q3.txt");
+    expect(hit.snippet).toContain("<b>tusks</b>");
+    expect((await (await get(ctx, "q=tusks&files=0")).json() as any).hits.filter((h: any) => h.kind === "file")).toEqual([]);
+
+    const res = await ctx.fns.procs.http.dispatch({ url: `/api/mobile/v1/agents/${a.id}/attachments/${hit.attachment.id}` });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("walrus tusks 42");
+    // Another chat's id does not open this chat's file.
+    expect((await ctx.fns.procs.http.dispatch({ url: `/api/mobile/v1/agents/${other.id}/attachments/${hit.attachment.id}` })).status).toBe(404);
+});

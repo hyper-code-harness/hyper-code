@@ -3,7 +3,8 @@
  *
  * Without cursors returns the newest page. `after` = the `next` of a previous call returns only what came later
  * (use it to follow a conversation); `before` = `older` pages back; `around` = a messageIdx from hyperchats.search.
- * Tool calls are collapsed to one line each unless `tools` is true. `running` says whether the agent is still working.
+ * Tool calls are collapsed to one line each unless `tools` is true. Attached files are listed in `files` — fetch one
+ * with hyperchats.file. `running` says whether the agent is still working.
  * @param opts.peer Configured peer name.
  * @param opts.chat Chat id on the remote Hyper.
  * @param opts.after Event cursor: return events from this index on (the `next` of a previous read).
@@ -31,7 +32,7 @@ export default async function (
         /** Include one-line tool calls. @default false */
         tools?: boolean;
     },
-): Promise<{ chat: string; messages: Array<{ idx: number; ts: number; role: "user" | "assistant" | "error" | "tool"; author: string | null; text: string }>; next: number; older: number | null; running: boolean; partial: string | null }> {
+): Promise<{ chat: string; messages: Array<{ idx: number; ts: number; role: "user" | "assistant" | "error" | "tool"; author: string | null; text: string; files?: Array<{ id: string; name: string; mimeType: string; size: number }> }>; next: number; older: number | null; running: boolean; partial: string | null }> {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(opts.chat)) throw new Error("hyperchats: invalid chat id");
     const qs = new URLSearchParams({ limit: String(Math.max(1, Math.min(200, opts.limit ?? 60))) });
     if (opts.after != null) qs.set("after", String(Math.max(0, Math.floor(opts.after))));
@@ -41,7 +42,8 @@ export default async function (
     const messages = (body.events ?? []).flatMap((e: any) => {
         if (e.type === "user" || e.type === "assistant" || e.type === "error") {
             const text = String(e.text ?? "");
-            return text || e.type !== "assistant" ? [{ idx: Number(e.idx), ts: Number(e.ts), role: e.type, author: e.type === "user" ? (e.author?.name ?? null) : null, text }] : [];
+            const files = (Array.isArray(e.attachments) ? e.attachments : []).filter((a: any) => a?.id).map((a: any) => ({ id: String(a.id), name: String(a.name ?? "file"), mimeType: String(a.contentType ?? "application/octet-stream"), size: Number(a.size ?? 0) }));
+            return text || files.length || e.type !== "assistant" ? [{ idx: Number(e.idx), ts: Number(e.ts), role: e.type, author: e.type === "user" ? (e.author?.name ?? null) : null, text, ...(files.length ? { files } : {}) }] : [];
         }
         if (opts.tools && e.type === "tool_call") return [{ idx: Number(e.idx), ts: Number(e.ts), role: "tool" as const, author: null, text: String(e.preview ?? e.name ?? "tool") }];
         return [];

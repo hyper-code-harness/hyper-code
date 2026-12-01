@@ -53,7 +53,7 @@ beforeAll(async () => {
         const headers: Record<string, string> = {};
         req.headers.forEach((v, k) => { if (!k.startsWith("x-hn-") && k !== "cookie" && k !== "host") headers[k] = v; });
         if (caller) headers["x-hn-assertion"] = await assertion(caller);
-        const body = req.method === "GET" ? undefined : await req.text();
+        const body = req.method === "GET" ? undefined : await req.arrayBuffer();
         return remote.fns.procs.http.dispatch({ method: req.method, url: `https://hyper.zlata.example${url.pathname}${url.search}`, headers, body });
     } });
 
@@ -151,6 +151,57 @@ test("read-only SQL for owners of the remote Hyper; members refused; writes fail
     caller = "niquola@health-samurai.io";
 });
 
+test("sends files, finds them by name and text, downloads them; starts a new chat", async () => {
+    caller = "niquola@health-samurai.io";
+    const dir = await local.fns.workspace.tmp({ path: "hc-test" });
+    const notes = `${dir}/moose-notes.txt`, logo = `${dir}/logo.png`;
+    await Bun.write(notes, "moose budget: 17 antlers\nsecond line");
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+    await Bun.write(logo, png);
+    const sent = await local.fns.hyperchats.send({ peer: "zlata", chat: chatId, text: "файлы", files: [notes, logo], key: "files-1" });
+    expect(sent.files.map((f: any) => f.name)).toEqual(["moose-notes.txt", "logo.png"]);
+    expect((await local.fns.hyperchats.send({ peer: "zlata", chat: chatId, text: "файлы", files: [notes, logo], key: "files-1" })).duplicate).toBe(true);
+
+    const hits = await local.fns.hyperchats.search({ peer: "zlata", query: "antlers" });
+    const fileHit = hits.find((h: any) => h.kind === "file");
+    expect(fileHit).toMatchObject({ peer: "zlata", chat: chatId, file: { name: "moose-notes.txt" } });
+    expect(fileHit.snippet).toContain("**antlers**");
+    const got = await local.fns.hyperchats.file({ peer: "zlata", chat: chatId, id: fileHit.file.id });
+    expect(got.name).toBe("moose-notes.txt");
+    expect(await Bun.file(got.path).text()).toBe("moose budget: 17 antlers\nsecond line");
+
+    const page = await local.fns.hyperchats.read({ peer: "zlata", chat: chatId, limit: 5 });
+    const withFiles = page.messages.find((m: any) => m.files?.length === 2);
+    const image = withFiles.files.find((f: any) => f.name === "logo.png");
+    const img = await local.fns.hyperchats.file({ peer: "zlata", chat: chatId, id: image.id });
+    expect(new Uint8Array(await Bun.file(img.path).arrayBuffer())).toEqual(png);
+    expect(img.mimeType).toBe("image/png");
+
+    const fresh = await local.fns.hyperchats.newChat({ peer: "zlata", title: "Новый из другого Hyper", text: "первое сообщение" });
+    expect(fresh.cursor).not.toBeNull();
+    expect((await local.fns.hyperchats.chats({ peer: "zlata", query: "Новый из" })).chats[0].id).toBe(fresh.chat);
+    expect((await local.fns.hyperchats.read({ peer: "zlata", chat: fresh.chat })).messages[0]).toMatchObject({ role: "user", author: "Nik", text: "первое сообщение" });
+});
+
+test("searchAll asks every reachable Hyper and reports the ones it could not enter", async () => {
+    caller = "niquola@health-samurai.io";
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: any) => {
+        const u = String(input?.url ?? input);
+        if (u.startsWith("https://hyper.cs.")) return new Response("", { status: 401 });
+        if (u.startsWith("https://hyper.zlata.")) return Response.json({ hits: [{ kind: "message", agentId: "z1", title: "Zlata chat", messageIdx: 3, role: "user", ts: 1, snippet: "<b>морж</b>" }] });
+        return realFetch(input, init);
+    }) as typeof fetch;
+    try {
+        const r = await local.fns.hyperchats.searchAll({ query: "морж" });
+        // "zlata" is configured (local hub) and also in the catalog: the configured one wins, one entry.
+        expect(r.searched).toEqual(["zlata"]);
+        expect(r.skipped).toEqual([{ peer: "cs", reason: expect.stringContaining("did not let you in") }]);
+        expect(r.hits.length).toBeGreaterThan(0);
+        expect(r.hits.every((h: any) => h.peer === "zlata")).toBe(true);
+    } finally { globalThis.fetch = realFetch; }
+});
+
 test("only configured peers and only the chat API are reachable", async () => {
     await expect(local.fns.hyperchats.chats({ peer: "nope" })).rejects.toThrow(/unknown peer/);
     // A catalog Hyper is a peer without configuration: the call goes to its hypermesh address (stubbed, no network).
@@ -166,6 +217,8 @@ test("only configured peers and only the chat API are reachable", async () => {
     expect(seen[0]).toStartWith("https://hyper.cs.in.hn.hyper-mesh.xyz/api/mobile/v1/agents?");
     await expect(local.fns.hyperchats.request({ peer: "zlata", path: "/rpc" })).rejects.toThrow(/outside the chat API/);
     await expect(local.fns.hyperchats.request({ peer: "zlata", path: "/api/mobile/v1/../../rpc" })).rejects.toThrow(/outside the chat API/);
+    await expect(local.fns.hyperchats.request({ peer: "zlata", path: "/api/mobile/v1/%2e%2e/%2e%2e/rpc" })).rejects.toThrow(/outside the chat API/);
+    await expect(local.fns.hyperchats.file({ peer: "zlata", chat: chatId, id: "../x" })).rejects.toThrow(/invalid file id/);
     await local.fns.settings.set({ module: "hyperchats", scopeType: "global", key: "peers", value: [{ name: "evil", url: "http://evil.example" }] });
     await expect(local.fns.hyperchats.chats({ peer: "evil" })).rejects.toThrow(/https hypermesh address/);
 });

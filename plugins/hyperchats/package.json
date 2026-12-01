@@ -1,0 +1,12 @@
+{
+  "name": "hyperchats",
+  "private": true,
+  "type": "module",
+  "procs": {
+    "src": "src",
+    "label": "Hyperchats",
+    "icon": "ph-chats-circle",
+    "optional": true,
+    "description": "Read, search and write the existing chats of another Hyper on hypermesh as yourself: list chats, full-text search, read history by cursor, send with an idempotency key and wait for the agent's reply."
+  }
+}

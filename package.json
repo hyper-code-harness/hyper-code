@@ -86,6 +86,9 @@
       "google": {},
       "research": {},
       "arxiv": {},
+      "hyperchats": {
+        "path": "plugins/hyperchats"
+      },
       "knowledge": {
         "path": "plugins/knowledge"
       },

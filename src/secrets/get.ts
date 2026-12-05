@@ -23,26 +23,23 @@ export default async function (
 ): Promise<string | null> {
     const ref = String(opts.ref ?? "").trim();
         if (!ref) return null;
+        // A plugged-in store ($secretstore_<id>.ts) owns every reference under its prefix;
+        // its value stays in memory for the store's ttlMs and is never written locally.
+        if (!ref.startsWith("env://") && await ctx.fns.secrets.store({ op: "owner", ref })) {
+            const root = ((ctx.state as any).secrets ??= {});
+            const remoteCache: Map<string, { value: string; until: number }> = (root.remote ??= new Map());
+            const hit = remoteCache.get(ref);
+            if (!opts.refresh && hit && hit.until > Date.now()) return hit.value;
+            const answer: any = await ctx.fns.secrets.store({ op: "get", ref, args: { refresh: Boolean(opts.refresh) } });
+            const value = answer?.value == null ? null : String(answer.value);
+            const ttl = Math.max(0, Math.min(600_000, Number(answer?.ttlMs ?? 60_000)));
+            if (value != null && ttl > 0) remoteCache.set(ref, { value, until: Date.now() + ttl });
+            else remoteCache.delete(ref);
+            return value;
+        }
         // secret://<namespace>/<name> names an entry written by secrets.set or
         // secureInput.prompt({ saveAs }) — local storage only, no bootstrap.
         if (ref.startsWith("secret://")) {
-            // A plugin that owns a remote store answers for its namespace
-            // (secrets/$point_provider.ts); the value stays in memory only.
-            const remote = /^secret:\/\/([A-Za-z0-9][\w.-]*)\/(.+)$/.exec(ref);
-            if (remote) {
-                const root = ((ctx.state as any).secrets ??= {});
-                const remoteCache: Map<string, { value: string; until: number }> = (root.remote ??= new Map());
-                const hit = remoteCache.get(ref);
-                if (!opts.refresh && hit && hit.until > Date.now()) return hit.value;
-                const answer: any = await ctx.fns.secrets.store({ op: "get", namespace: remote[1], args: { ref, path: remote[2], refresh: Boolean(opts.refresh) } });
-                if (answer && typeof answer === "object" && "value" in answer) {
-                    const value = answer.value == null ? null : String(answer.value);
-                    const ttl = Math.max(0, Math.min(600_000, Number(answer.ttlMs ?? 60_000)));
-                    if (value != null && ttl > 0) remoteCache.set(ref, { value, until: Date.now() + ttl });
-                    else remoteCache.delete(ref);
-                    return value;
-                }
-            }
             const parsed = ctx.fns.secrets.parseRef({ ref });
             const root = ((ctx.state as any).secrets ??= {});
             const cache: Map<string,string> = (root.values ??= new Map());

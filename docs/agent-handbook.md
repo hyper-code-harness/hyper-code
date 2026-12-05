@@ -237,9 +237,11 @@ Before asking a human for credentials, call `await ctx.fns.secrets.list({ query 
 to discover existing `secret://` references and safe metadata — it never returns
 values. Use a reference through a tool's `secrets` map, for example
 `bash({ secrets: { TOKEN: "secret://namespace/name" } })`. Never print, log or
-fetch a plain value into the transcript. A plugin may plug a remote store into a namespace (`secrets.provider.<ns>` hook, e.g. `secret://hn/<vault>/<item>/<field>`
-from the hnsecrets plugin): then `secrets.get`, `set`, `list` and `move` read and write that store and nothing of the
-namespace is kept locally. `secrets.move({ from, to })` copies a value between references and verifies it.
+fetch a plain value into the transcript. A plugin plugs in a secret store with `<module>/$secretstore_<id>.ts` (types.secrets.SecretStore: label, prefix,
+get/set/list function names, ttlMs) — e.g. hnsecrets registers `secret://hypermesh/` for
+`secret://hypermesh/<vault>/<item>/<field>`. Every reference under a registered prefix (longest wins) is read and
+written through that store by `secrets.get`, `set`, `list` and `move`, and nothing of it is kept locally;
+`secrets.store({ op: "stores" })` lists the stores. `secrets.move({ from, to })` copies a value between references and verifies it.
 
 ## Further reading
 

@@ -79,6 +79,7 @@ export default async function (
     const cache = ((ctx.state as any).brave ??= {} as { apiKey?: string });
     const apiKey = cache.apiKey
         ?? ctx.env.BRAVE_SEARCH_API_KEY
+        ?? await ctx.fns.secrets.resolveSetting({ module: 'brave', key: 'apiKey' })
         ?? await ctx.fns.secrets.getLocal({ namespace: 'brave', name: 'apiKey' })
         ?? await ctx.fns.secrets.get({ ref: 'op://hyper/brave api_key.txt/credential', namespace: 'brave', name: 'apiKey' });
     if (!apiKey) throw new Error('brave.search: BRAVE_SEARCH_API_KEY is not configured');

@@ -237,7 +237,9 @@ Before asking a human for credentials, call `await ctx.fns.secrets.list({ query 
 to discover existing `secret://` references and safe metadata — it never returns
 values. Use a reference through a tool's `secrets` map, for example
 `bash({ secrets: { TOKEN: "secret://namespace/name" } })`. Never print, log or
-fetch a plain value into the transcript.
+fetch a plain value into the transcript. A plugin may plug a remote store into a namespace (`secrets.provider.<ns>` hook, e.g. `secret://hn/<vault>/<item>/<field>`
+from the hnsecrets plugin): then `secrets.get`, `set`, `list` and `move` read and write that store and nothing of the
+namespace is kept locally. `secrets.move({ from, to })` copies a value between references and verifies it.
 
 ## Further reading
 

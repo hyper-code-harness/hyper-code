@@ -29,13 +29,12 @@ export default async function (
             // A plugin that owns a remote store answers for its namespace
             // (secrets/$point_provider.ts); the value stays in memory only.
             const remote = /^secret:\/\/([A-Za-z0-9][\w.-]*)\/(.+)$/.exec(ref);
-            const providerPoint = remote ? `secrets.provider.${remote[1]}` : "";
-            if (remote && (ctx.state as any).procs?.hooks?.handlers?.[providerPoint]?.size) {
+            if (remote) {
                 const root = ((ctx.state as any).secrets ??= {});
                 const remoteCache: Map<string, { value: string; until: number }> = (root.remote ??= new Map());
                 const hit = remoteCache.get(ref);
                 if (!opts.refresh && hit && hit.until > Date.now()) return hit.value;
-                const answer: any = await ctx.fns.procs.hooks.first({ name: providerPoint, opts: { ref, namespace: remote[1], path: remote[2], refresh: Boolean(opts.refresh) } });
+                const answer: any = await ctx.fns.secrets.store({ op: "get", namespace: remote[1], args: { ref, path: remote[2], refresh: Boolean(opts.refresh) } });
                 if (answer && typeof answer === "object" && "value" in answer) {
                     const value = answer.value == null ? null : String(answer.value);
                     const ttl = Math.max(0, Math.min(600_000, Number(answer.ttlMs ?? 60_000)));

@@ -16,7 +16,9 @@ export default async function (ctx: Context, _session: Session | null, opts: { e
     const points = ((ctx.state.procs.hooks ??= {}).points ??= {});
     for (const entry of opts.entries) {
         const name = `${entry.moduleDir.replaceAll("/", ".")}.${entry.name}`;
-        const doc = entry.fn;
+        // hyper-code2: a hot-loaded point (dev.sync → collectStateFile) arrives with `abs` but no `fn`, so a
+        // family point re-synced from disk lost `family` and every `$hook_` under it failed lint.
+        const doc = entry.fn ?? (entry.abs ? (await import(entry.abs + `?t=${Date.now()}`)).default : undefined);
         points[name] = { module: entry.moduleDir.replaceAll("/", "."), rel: entry.rel, doc, family: doc?.family === true };
         ctx.fns.procs.log.debug({ event: "load.point", msg: name, from: `${entry.root}/${entry.rel}` });
     }

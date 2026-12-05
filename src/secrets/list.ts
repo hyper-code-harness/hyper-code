@@ -1,7 +1,7 @@
 /**
  * Lists stored secret references and safe metadata without decrypting values
  *
- * Returns secret:// references, source, version and timestamps from encrypted local storage. Use to discover whether credentials already exist before asking a human. Never reads, decrypts or returns secret values or ciphertext.
+ * Returns secret:// references, source, version and timestamps from encrypted local storage and from plugged-in remote stores (secrets.provider.<ns>, e.g. hn). Use to discover whether credentials already exist before asking a human. Never reads, decrypts or returns secret values or ciphertext.
  * @param opts.namespace Optional exact namespace filter, such as google.
  * @param opts.query Optional case-insensitive substring matched against namespace and name.
  * @param opts.limit Maximum entries returned. @default 100 @minimum 1 @maximum 500
@@ -30,5 +30,18 @@ export default async function (
             ORDER BY namespace,name LIMIT ?`,
       params: [namespace, namespace, query, query ? `%${query.replace(/[\%_]/g, "\\$&")}%` : "", limit],
     }) as any[];
-    return rows.map(row => ({ ref: `secret://${row.namespace}/${row.name}`, namespace: String(row.namespace), name: String(row.name), source: String(row.source), version: Number(row.version), createdAt: Number(row.createdAt), updatedAt: Number(row.updatedAt) }));
+    const local = rows.map(row => ({ ref: `secret://${row.namespace}/${row.name}`, namespace: String(row.namespace), name: String(row.name), source: String(row.source), version: Number(row.version), createdAt: Number(row.createdAt), updatedAt: Number(row.updatedAt) }));
+    // Remote stores (secrets/$point_provider.ts) add their references; one that is down is skipped, not fatal.
+    const stores: string[] = await ctx.fns.secrets.store({ op: "stores" });
+    const remote: typeof local = [];
+    for (const ns of stores) {
+        if (namespace && namespace !== ns) continue;
+        const answer: any = await ctx.fns.secrets.store({ op: "list", namespace: ns, args: { query: opts.query ?? "", limit } }).catch(() => null);
+        for (const it of Array.isArray(answer?.items) ? answer.items : []) {
+            const ref = String(it?.ref ?? "");
+            if (!ref.startsWith(`secret://${ns}/`)) continue;
+            remote.push({ ref, namespace: ns, name: String(it.name ?? ref.slice(`secret://${ns}/`.length)), source: String(it.source ?? ns), version: Number(it.version ?? 1), createdAt: Number(it.createdAt ?? it.updatedAt ?? 0), updatedAt: Number(it.updatedAt ?? 0) });
+        }
+    }
+    return [...local, ...remote].slice(0, limit);
 }

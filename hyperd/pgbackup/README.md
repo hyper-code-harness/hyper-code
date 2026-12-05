@@ -77,8 +77,12 @@ than on the primary — keep them equal (first runs failed on exactly that).
   files moved to `../orig-conf.d`. Settings in `conf.d/zz-standby.conf`: port 5460, localhost + socket
   `/var/run/postgresql`, hot_standby on, restore_command wal-fetch, `recovery_target_timeline = latest`,
   archive off, `cron.launch_active_jobs = off`, limits equal to the primary. pg_hba: local peer (postgres → hyper).
-- systemd: `pgbackup-standby-hyper.service` (pg_ctl; needs `/backup` mounted — the pool is encrypted, after a
-  reboot `zfs load-key` first), `pgbackup-standby-report.timer` (every 60 s → standby/hn-backup.json).
+- systemd: `pgbackup-standby-hyper.service` (pg_ctl, `Restart=always` every 60 s, no start limit; ExecStartPre waits
+  for the data dir), `pgbackup-standby-report.timer` (every 60 s → standby/hn-backup.json).
+- After a reboot the ZFS pool is locked (key only in Hyper: secret://hn-backup/zfs-key). The Hyper cron
+  `unlock-standby` (plugin pgbackup, `pgbackup.unlockStandby`, every 5 min) sees `keystatus=unavailable`, pipes the
+  key over ssh stdin into `zfs load-key` + `zfs mount -a`; the unit then starts by itself. Tested 2026-12-05 by
+  unload-key: standby back and caught up within ~2 min. Needs the Mac's Hyper running.
 - Read on the standby only by seqscan for checks (`set enable_indexscan = off`): text btree indexes follow macOS
   collation and BM25 (pg_search) does not work on a standby. People read a ZFS clone → promote → REINDEX.
 
@@ -91,7 +95,7 @@ than on the primary — keep them equal (first runs failed on exactly that).
 | run a restore test now | `cd ~/.hyper/pgbackup && bun bin/cli.ts --env hyper.env verify` (~6 min for 20 GB) |
 | restore to a point in time | `backup-fetch LATEST <new dir> --before '<time>'`, then `recovery.signal` + `restore_command` + `recovery_target_time` |
 | standby state | `systemctl status pgbackup-standby-hyper`; `journalctl -u pgbackup-standby-report -n 3` |
-| after hn-backup reboot | `zfs load-key -a` (secret://hn-backup/zfs-key), `zfs mount -a`, `systemctl start pgbackup-standby-hyper` |
+| after hn-backup reboot | automatic (cron `unlock-standby`); by hand: `pgbackup.unlockStandby({})` in Hyper |
 | fail over to the standby | `zfs snapshot` → `pg_ctl promote` → REINDEX text/bm25 indexes → point clients to it (Linux collation) |
 | rebuild the standby | stop unit, `zfs destroy -r backup/data/pg/standby-hyper`, `zfs create`, `backup-fetch LATEST`, copy zz-standby.conf / pg_hba / pg_ident, `standby.signal`, start |
 

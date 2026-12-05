@@ -26,6 +26,24 @@ export default async function (
         // secret://<namespace>/<name> names an entry written by secrets.set or
         // secureInput.prompt({ saveAs }) — local storage only, no bootstrap.
         if (ref.startsWith("secret://")) {
+            // A plugin that owns a remote store answers for its namespace
+            // (secrets/$point_provider.ts); the value stays in memory only.
+            const remote = /^secret:\/\/([A-Za-z0-9][\w.-]*)\/(.+)$/.exec(ref);
+            const providerPoint = remote ? `secrets.provider.${remote[1]}` : "";
+            if (remote && (ctx.state as any).procs?.hooks?.handlers?.[providerPoint]?.size) {
+                const root = ((ctx.state as any).secrets ??= {});
+                const remoteCache: Map<string, { value: string; until: number }> = (root.remote ??= new Map());
+                const hit = remoteCache.get(ref);
+                if (!opts.refresh && hit && hit.until > Date.now()) return hit.value;
+                const answer: any = await ctx.fns.procs.hooks.first({ name: providerPoint, opts: { ref, namespace: remote[1], path: remote[2], refresh: Boolean(opts.refresh) } });
+                if (answer && typeof answer === "object" && "value" in answer) {
+                    const value = answer.value == null ? null : String(answer.value);
+                    const ttl = Math.max(0, Math.min(600_000, Number(answer.ttlMs ?? 60_000)));
+                    if (value != null && ttl > 0) remoteCache.set(ref, { value, until: Date.now() + ttl });
+                    else remoteCache.delete(ref);
+                    return value;
+                }
+            }
             const parsed = ctx.fns.secrets.parseRef({ ref });
             const root = ((ctx.state as any).secrets ??= {});
             const cache: Map<string,string> = (root.values ??= new Map());

@@ -29,4 +29,16 @@ describe("encrypted local secret store", () => {
         expect(await ctx.fns.secrets.get({ ref: "op://vault/item/field", namespace: "service", name: "api" })).toBe("from-provider");
         expect(calls).toBe(1);
     });
+
+    test("secret://<ns>/… goes to a registered provider and is never stored locally", async () => {
+        const ctx = await mkTestCtx({ env: { HYPER_OAUTH_ENCRYPTION_KEY: Buffer.alloc(32, 14).toString("base64") } });
+        let calls = 0;
+        ctx.fns.procs.hooks.register({ name: "secrets.provider.hn", id: "test", fn: async (_c: any, _s: any, o: any) => { calls++; return { value: o.path === "ops/github/password" ? "remote-secret" : null }; } });
+        expect(await ctx.fns.secrets.get({ ref: "secret://hn/ops/github/password" })).toBe("remote-secret");
+        expect(await ctx.fns.secrets.get({ ref: "secret://hn/ops/github/password" })).toBe("remote-secret");
+        expect(calls).toBe(1);
+        expect(await ctx.fns.secrets.get({ ref: "secret://hn/ops/missing/password" })).toBeNull();
+        const rows = await ctx.fns.procs.db.select({ sql: "SELECT count(*) AS n FROM local_secrets WHERE namespace = 'hn'", params: [] });
+        expect(Number(rows[0].n)).toBe(0);
+    });
 });

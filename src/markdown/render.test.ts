@@ -1,12 +1,13 @@
 import { test, expect, describe, mock } from "bun:test";
 import render from "./render";
 import highlight from "./highlight";
+import fenceBlocks from "./fenceBlocks";
 
 // Hand-built ctx: fns are opts-only (the shape the injecting Proxy exposes to
 // call sites), delegating to the raw (ctx, session, opts) implementations.
 const mkCtx = (mermaid: (opts: { source: string }) => Promise<string> = async () => "") => {
     const ctx: any = {};
-    ctx.fns = { markdown: { highlight: (o: any) => highlight(ctx, null, o) } };
+    ctx.fns = { markdown: { highlight: (o: any) => highlight(ctx, null, o), fenceBlocks: (o: any) => fenceBlocks(ctx, null, o) } };
     ctx.state = { markdown: { fences: { mermaid: { lang: "mermaid", module: "markdown", rel: "mermaid/$fence_mermaid.ts", render: (_c: any, _s: any, o: any) => mermaid(o) } } } };
     return ctx as Context;
 };
@@ -118,6 +119,18 @@ describe("markdown.render", () => {
         expect(html).toContain('href="/files/absolute/Users/me/project/a.md#part"');
         expect(html).toContain('href="https://example.com"');
         expect(html).toContain('href="#x"');
+    });
+
+    test("keeps links to app pages; only real file paths go to the Files UI", async () => {
+        const ctx = mkCtx();
+        const html = await render(ctx, null, {
+            source: "[agent](/agent/cfig) [rpc](/rpc/canvas.show?x=1) [tmp](/tmp) [outside](/Users/someone-else/x.md)",
+            fileBaseDir: "/Users/me/project",
+        });
+        expect(html).toContain('href="/agent/cfig"');
+        expect(html).toContain('href="/rpc/canvas.show?x=1"');
+        expect(html).toContain('href="/files/absolute/tmp"');           // exists on disk
+        expect(html).toContain('href="/Users/someone-else/x.md"');      // neither workspace, home nor on disk
     });
 
     test("GFM-style autolinks plain URLs, www hosts and email outside code", async () => {

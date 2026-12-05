@@ -14,7 +14,16 @@ export type FenceRenderer = (ctx: Context, session: Session | null, opts: { sour
  */
 export type FenceHint = string | ((ctx: Context) => string | null | Promise<string | null>);
 
+/**
+ * Whether one block's picture depends on the world outside its text — code it runs, a database, files.
+ *
+ * Such a block is a snapshot: a chat answer keeps the HTML it rendered when the answer was written and shows that
+ * original, because rendering it again later would show something else. A block that is a pure function of its
+ * text (a mermaid diagram, plain SVG, a chart with inline values) is not a snapshot and renders on every read.
+ */
+export type FenceSnapshot = boolean | ((opts: { source: string; info: string }) => boolean);
+
 export type State = {
-    /** Fence language (lower-case) → its renderer, its prompt hint and the file that declared it. */
-    fences?: Record<string, { lang: string; module: string; rel: string; render: FenceRenderer; hint?: FenceHint }>;
+    /** Fence language (lower-case) → its renderer, its prompt hint, its snapshot rule and the file that declared it. */
+    fences?: Record<string, { lang: string; module: string; rel: string; render: FenceRenderer; hint?: FenceHint; snapshot?: FenceSnapshot }>;
 };

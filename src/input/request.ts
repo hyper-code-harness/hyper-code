@@ -49,7 +49,6 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     // fold by message (the compact "fresh tail") keep events that carry one.
     const lastIdx = Number((await ctx.fns.procs.db.select({ sql: "SELECT COALESCE(MAX(idx), -1) AS i FROM messages WHERE agent_id = ?", params: [agentId] }))[0]?.i ?? -1);
     const event: any = { type: "input", inputId: id, kind: kindName, title, ts: now, messageIdx: lastIdx + 1 };
-    event.html = await ctx.fns.agent.renderEventHtml({ event, agentId });
     await ctx.fns.session.appendEvent({ id: agentId, event, ts: now });
     const live = (ctx.state as any).agent?.[agentId];
     if (live) await ctx.fns.session.syncAgentState({ agent: live });

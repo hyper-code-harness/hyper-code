@@ -21,12 +21,14 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
     const aroundRaw = url.searchParams.get("aroundMessageIdx");
     let targetEventIdx: number | null = null;
     if (aroundRaw != null && /^\d+$/.test(aroundRaw)) {
+        // Compare the number, not the JSON text: a payload rewritten through jsonb writes `"messageIdx": 5` with a space.
         const rows = await ctx.fns.procs.db.select({
-            sql: `SELECT idx, payload FROM events WHERE agent_id = ? AND payload LIKE ? ORDER BY idx ASC LIMIT 20`,
-            params: [id, `%"messageIdx":${Number(aroundRaw)}%`],
+            sql: `SELECT idx FROM events WHERE agent_id = ? AND type IN ('user', 'assistant')
+                    AND CASE WHEN payload IS JSON OBJECT THEN payload::jsonb->>'messageIdx' END = ?
+                  ORDER BY idx ASC LIMIT 1`,
+            params: [id, String(Number(aroundRaw))],
         }) as any[];
-        const hit = rows.find((r) => { try { return Number(JSON.parse(r.payload)?.messageIdx) === Number(aroundRaw); } catch { return false; } });
-        targetEventIdx = hit ? Number(hit.idx) : null;
+        targetEventIdx = rows[0] ? Number(rows[0].idx) : null;
     }
     const events = targetEventIdx != null
         ? await ctx.fns.session.getEvents({ id, fromIdx: Math.max(0, targetEventIdx - Math.floor(limit / 2)), limit })
@@ -71,6 +73,11 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
     }
 
 
+    // Event payloads keep data, not markup. The answer's HTML comes from the same path as the web chat (agent.answerHtml):
+    // rendered with the agent's session, snapshot blocks from their stored original, everything sanitized.
+    const renderSession = events.some((event: any) => event.type === "assistant" && !event.terminal) ? await ctx.fns.agent.renderSession({ agentId: id }) : undefined;
+    const answerHtml = new Map<number, string>();
+    for (const event of events as any[]) if (event.type === "assistant") answerHtml.set(Number(event.idx), await ctx.fns.agent.answerHtml({ event, agentId: id, renderSession }));
     const mobileEvents = events
         .filter((event: any) => ["user", "assistant", "error", "tool_call", "tool_result", "stop"].includes(String(event.type)))
         .map((event: any) => ({
@@ -79,7 +86,7 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
             type: String(event.type),
             text: typeof event.text === "string" ? event.text : (typeof event.error === "string" ? event.error : null),
             mentions: mentioned.get(Number(event.idx)) ?? [],
-            html: typeof event.html === "string" ? event.html : null,
+            html: answerHtml.get(Number(event.idx)) ?? null,
             author: typeof event.actor === "string" ? authors.get(event.actor) ?? null : null,
             name: typeof event.name === "string" ? event.name : null,
             preview: event.type === "tool_call"

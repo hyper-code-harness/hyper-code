@@ -4,6 +4,8 @@ import toolMeta from "./toolMeta";
 import sanitizeHtmlBody from "./sanitizeHtmlBody";
 import sanitizeSvgImage from "./sanitizeSvgImage";
 import toolLang from "./toolLang";
+import answerHtml from "./answerHtml";
+import fenceBlocks from "../markdown/fenceBlocks";
 import renderEditArgs from "./renderEditArgs";
 import renderToolRun from "./renderToolRun";
 import toolCallCell from "./toolCallCell";
@@ -21,6 +23,8 @@ const ctx = { fns: {
   agent: {
     sanitizeSvgImage: (opts: {svg: string}) => sanitizeSvgImage(ctx, null, opts),
     sanitizeHtmlBody: (opts: { html: string }) => sanitizeHtmlBody(ctx, null, opts),
+    answerHtml: (opts: any) => answerHtml(ctx, null, opts),
+    renderSession: async ({ agentId }: any) => ({ kind: 'agent', agentId, agent: { id: agentId, workspaceDir: '/w' } }),
     toolMeta: (opts: any) => toolMeta(ctx, null, opts),
     toolLang: (opts: any) => toolLang(ctx, null, opts),
     renderEditArgs: (opts: any) => renderEditArgs(ctx, null, opts),
@@ -29,15 +33,23 @@ const ctx = { fns: {
     runningToolCall: (opts: any) => runningToolCall(ctx, null, opts),
   },
   tools: { runs: () => [] },
-  markdown: { highlight: async ({ code }: any) => `<pre>${String(code)}</pre>` },
+  // The chat renders an answer's Markdown when it is shown: the stub answers with the HTML a test says Markdown made.
+  markdown: { fenceBlocks: (o: any) => fenceBlocks(ctx, null, o), highlight: async ({ code }: any) => `<pre>${String(code)}</pre>`, render: async ({ source }: any) => markdownOut.get(String(source)) ?? `<p>${escHtml(String(source))}</p>` },
   procs: { ui: {
     escape: ({ text }: any) => String(text),
     button: (o: any) => `<button type="${o.type ?? 'button'}" class="${o.appearance === 'plain' ? o.class ?? '' : `ui-button ui-button--${o.size ?? 'sm'} ui-button--${o.tone ?? 'default'}`}"${o.post ? ` hx-post="${o.post}"` : ''}${o.swap ? ` hx-swap="${o.swap}"` : ''}${o.vals ? ` hx-vals='${JSON.stringify(o.vals)}'` : ''}${o.title ? ` title="${o.title}"` : ''}${o.attrs ? Object.entries(o.attrs).map(([name, value]) => ` ${name}="${String(value)}"`).join('') : ''}>${o.html ?? o.label ?? ''}</button>`,
   } }, w: kit.fns.w,
   ui: { popup: (opts: any) => `<button type="button" hx-popup="${opts.method}" hx-popup-params='${JSON.stringify(opts.params)}' ${opts.attrs}>${opts.html}</button>` },
 } } as unknown as Context;
-const renderEventHtml = (c: any, event: any, opts: { agentId?: string } = {}) =>
-    renderEventHtmlFn(c, null, { event, agentId: opts.agentId });
+const markdownOut = new Map<string, string>();
+// A test that gives an answer `html` means "Markdown rendered its text to this"; events no longer store it.
+const renderEventHtml = (c: any, event: any, opts: { agentId?: string } = {}) => {
+    if (event?.type === "assistant" && !event.terminal && typeof event.html === "string") {
+        markdownOut.set(String(event.text ?? ""), event.html);
+        const { html: _html, ...rest } = event; event = rest;
+    }
+    return renderEventHtmlFn(c, null, { event, agentId: opts.agentId });
+};
 
 describe("agent.renderEventHtml", () => {
   test('assistant: old stored events and raw Markdown HTML are sanitized on display', async () => {
@@ -97,7 +109,7 @@ describe("agent.renderEventHtml", () => {
 
 
   test("renders assistant as left bubble with htmx delete buttons when agentId given", async () => {
-    const html = await renderEventHtml(ctx, { type: "assistant", html: "<p>ok</p>", usage: { prompt_tokens: 1234, total_tokens: 1300 }, messageIdx: 7 }, { agentId: 'a1' });
+    const html = await renderEventHtml(ctx, { type: "assistant", html: "<p>ok</p>", text: "ok", usage: { prompt_tokens: 1234, total_tokens: 1300 }, messageIdx: 7 }, { agentId: 'a1' });
     expect(html).toContain('<div id="m-7" class="w-msg" data-role="agent">');
     expect(html).toContain("w-msg-text w-markdown");
     expect(html).toContain(`hx-post="/agent/a1/messages/delete"`);

@@ -35,7 +35,6 @@ export default async function (
         retrieved: Number(opts.retrieved ?? 0),
         injected: String(opts.injected).slice(0, 6000),
     };
-    event.html = await ctx.fns.agent.renderEventHtml({ event, agentId: opts.agent.id });
     const result = await ctx.fns.session.replaceEventAt({ id: opts.agent.id, idx: event.idx, event });
     if (result.updated) {
         await ctx.fns.session.syncAgentState({ agent: opts.agent });

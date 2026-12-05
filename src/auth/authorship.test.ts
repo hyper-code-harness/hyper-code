@@ -62,7 +62,9 @@ test("chat shows the author badge on user messages once there are two users", as
     await ra.fns.session.appendUserMessage({ id: agent.id, text: "hi from Anna" });
     const [ev] = await ctx.fns.procs.db.select({ sql: "SELECT actor, payload FROM events WHERE agent_id = ? AND type = 'user' ORDER BY idx DESC LIMIT 1", params: [agent.id] });
     expect(ev.actor).toBe(anna.id);
-    const payload = typeof ev.payload === "string" ? JSON.parse(ev.payload) : ev.payload;
+    const stored = typeof ev.payload === "string" ? JSON.parse(ev.payload) : ev.payload;
+    expect(stored.html).toBeUndefined();                       // events keep data; the bubble is drawn on read
+    const payload = { html: await ctx.fns.agent.renderEventHtml({ event: { ...stored, actor: ev.actor }, agentId: agent.id }) };
     expect(payload.html).toContain('data-author="anna"');
     expect(payload.html).toContain("Anna K");
     expect(payload.html).toContain(">AK<");
@@ -105,8 +107,9 @@ test("photo from the ID token's picture claim is stored and shown as the avatar"
     const agent = await r.fns.agent.start({ model: "mock:echo" });
     await r.fns.session.save({ agent });
     await r.fns.session.appendUserMessage({ id: agent.id, text: "hi" });
-    const [ev] = await ctx.fns.procs.db.select({ sql: "SELECT payload FROM events WHERE agent_id = ? AND type = 'user' ORDER BY idx DESC LIMIT 1", params: [agent.id] });
-    const payload = typeof ev.payload === "string" ? JSON.parse(ev.payload) : ev.payload;
+    const [ev] = await ctx.fns.procs.db.select({ sql: "SELECT actor, payload FROM events WHERE agent_id = ? AND type = 'user' ORDER BY idx DESC LIMIT 1", params: [agent.id] });
+    const stored = typeof ev.payload === "string" ? JSON.parse(ev.payload) : ev.payload;
+    const payload = { html: await ctx.fns.agent.renderEventHtml({ event: { ...stored, actor: ev.actor }, agentId: agent.id }) };
     expect(payload.html).toContain('<img src="https://lh3.googleusercontent.com/a/v=s96-c"');
     expect(payload.html).toContain("Valeria F");
 });

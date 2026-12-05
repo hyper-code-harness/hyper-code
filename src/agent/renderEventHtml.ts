@@ -1,33 +1,5 @@
-import { parseFragment, serialize } from "parse5";
-
 function esc(s: any): string {
     return String(s ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]!));
-}
-
-// Assistant html is model/markdown output and may be malformed. We parse it
-// with parse5 — the WHATWG-spec parser, the same algorithm the browser uses —
-// and inject the re-serialized tree, so every element opened inside a bubble
-// is closed inside that bubble and stray close tags are dropped. One bad
-// bubble can no longer swallow the rest of the chat.
-//
-// Some tokenizer errors mean the tag itself is garbage, e.g. the model wrote
-// `<strong Why this is better: …` without '>': the browser (and parse5) turn the
-// following prose into attributes and the text silently disappears. For those
-// we show the plain text in <pre> instead of the mangled tree.
-const FATAL_PARSE_ERRORS = new Set([
-    'unexpected-character-in-attribute-name',
-    'unexpected-equals-sign-before-attribute-name',
-    'unexpected-character-in-unquoted-attribute-value',
-    'missing-whitespace-between-attributes',
-    'unexpected-solidus-in-tag',
-    'eof-in-tag',
-    'eof-in-comment',
-    'eof-in-script-html-comment-like-text',
-]);
-function safeAssistantHtml(html: string): string | null {
-    let fatal = false;
-    const fragment = parseFragment(html, { onParseError: (err) => { if (FATAL_PARSE_ERRORS.has(err.code)) fatal = true; } });
-    return fatal ? null : serialize(fragment);
 }
 
 // The right-click menu of a chat message (w.menu items): copy its text, delete it, delete from it on.
@@ -48,7 +20,9 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         /** Event to persist or render. */
 event: any;
         /** Agent id used by the operation. */
-agentId?: string }): Promise<string> {
+agentId?: string;
+        /** The agent's render session (agent.renderSession), resolved once per page by the caller. */
+renderSession?: Session }): Promise<string> {
 
 // @mentions of known people become chips; a renderer without the mentions module keeps the plain text.
 async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'): Promise<string> {
@@ -74,7 +48,7 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
 
     if (ev.excludedFromLlm) {
         // Collapsed out of the LLM's view after a successful correction — the audit stays visible, dimmed.
-        const inner: string = await (ctx as any).fns.agent.renderEventHtml({ event: { ...ev, excludedFromLlm: false }, agentId });
+        const inner: string = await (ctx as any).fns.agent.renderEventHtml({ event: { ...ev, excludedFromLlm: false }, agentId, renderSession: opts.renderSession });
         return ctx.fns.w.dim({ body: inner, label: 'outside context' });
     }
 
@@ -93,6 +67,7 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
             const ownerName = am.onBehalfOf ? await (ctx as any).fns.auth?.getUser?.({ id: String(am.onBehalfOf) }).then((u: any) => u?.name ?? null).catch(() => null) : null;
             const meta = ['agent', am.hop ? 'hop ' + am.hop : '', ownerName ? 'for ' + ownerName : ''].filter(Boolean).join(' · ');
             const href = '/agent/' + encodeURIComponent(fromId);
+            // The sender's face: its icon and model (a sender nobody knows any more, or no database, is a robot).
             const avatar = '<a href="' + esc(href) + '" title="' + esc(name) + '" data-author="agent:' + esc(fromId) + '">' + await ctx.fns.w.avatar({ agentId: fromId, name, size: 32 }) + '</a>';
             return ctx.fns.w.message({ role: 'peer', id, author: name, authorHref: href, meta, avatar, html: esc(body), ts, actions, marks: { 'agent-message': fromId } });
         }
@@ -130,12 +105,9 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         // A quiet mark that the person's status line was applied to this answer.
         const statusLine = ev.instructionIndicators?.statusLine;
         const trail = statusLine ? ctx.fns.w.tooltip({ label: 'Status line: ' + String(statusLine), html: `<span aria-label="status line applied">${ctx.fns.w.dot({ state: 'idle' })}</span>` }) : '';
-        // Defensive: if the pre-rendered html is unbalanced (markdown.render sometimes chokes on heredoc / shell
-        // `>` / mixed-code prose) fall back to the plain text as code. One bad answer must not break the page.
-        const rawHtml = ev.html || ('<p>' + esc(ev.text || '') + '</p>');
-        // Sanitize at display time too: stored events and raw Markdown HTML are untrusted.
-        const normalized = safeAssistantHtml(rawHtml);
-        const safe = normalized != null ? ctx.fns.agent.sanitizeHtmlBody({ html: normalized }) : await ctx.fns.w.code({ code: String(ev.text || '') });
+        // The one path web and mobile share: Markdown rendered now with the agent's session, snapshot blocks shown
+        // from what the answer stored, a respondHtml answer as its own HTML — all sanitized.
+        const safe = await ctx.fns.agent.answerHtml({ event: ev, agentId, renderSession: opts.renderSession, interactive: !!agentId });
         return ctx.fns.w.message({ role: 'agent', id: 'm-' + idx, html: await mentionChips(ctx, safe, 'light'), ts, trail, actions: messageActions(idx, agentId) });
     }
     if (ev.type === "thinking") {

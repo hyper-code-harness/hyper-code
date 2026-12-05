@@ -501,6 +501,16 @@ button.w-badge { font-family: inherit; cursor: pointer; } button.w-badge:hover {
 .w-markdown[data-size="compact"] { font-size: var(--w-text-ui); line-height: 1.55; }
 .w-markdown > :first-child { margin-top: 0; } .w-markdown > :last-child { margin-bottom: 0; }
 .w-markdown :is(p, ul, ol, blockquote, table, pre, figure, .mermaid-diagram, .reladraw-diagram) { margin: .625em 0; }
+/* A snapshot block of a chat answer (agent.snapshotFrameDraw): the picture as it was when the answer was written, framed
+   and captioned so it reads differently from blocks drawn now; dashed while it shows a recompute that is not saved. */
+.md-snapshot { margin: .625em 0; border: 1px solid var(--w-border); border-radius: var(--w-radius-item); overflow: hidden; }
+.md-snapshot[data-state="live"] { border-style: dashed; border-color: var(--w-ink-muted); }
+.md-snapshot[data-state="failed"] { border-color: var(--w-danger); }
+.md-snapshot-bar { display: flex; align-items: center; gap: var(--w-s2); padding: var(--w-s1) var(--w-s2); border-bottom: var(--w-rule); font-size: var(--w-text-small); line-height: var(--w-line-small); color: var(--w-ink-faint); }
+.md-snapshot-tag { font-family: var(--w-mono); color: var(--w-ink-muted); } .md-snapshot-caption { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.md-snapshot[data-state="failed"] .md-snapshot-caption { color: var(--w-danger); }
+.md-snapshot-body { padding: var(--w-s2); overflow: auto; } .md-snapshot-body > :first-child { margin-top: 0; } .md-snapshot-body > :last-child { margin-bottom: 0; }
+.md-snapshot-body > .w-code { margin: 0; border: 0; }
 .w-markdown :is(h1, h2, h3, h4) { margin: 1.1em 0 .4em; line-height: 1.3; font-weight: 500; color: var(--w-ink); }
 .w-markdown h1 { font-size: 1.45em; } .w-markdown h2 { font-size: 1.2em; } .w-markdown h3 { font-size: 1.05em; } .w-markdown h4 { font-size: 1em; color: var(--w-ink-muted); }
 .w-markdown :is(ul, ol) { padding-left: 1.4em; } .w-markdown ul { list-style: disc; } .w-markdown ol { list-style: decimal; } .w-markdown li { margin: .2em 0; } .w-markdown li::marker { color: var(--w-ink-faint); }

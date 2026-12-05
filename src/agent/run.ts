@@ -316,13 +316,16 @@ export default async function (
         await ctx.fns.session.syncAgentState({ agent });
 
         if (prose.trim()) {
-            const html = await ctx.fns.markdown.render({ source: prose, fileBaseDir: agent.workspaceDir || process.cwd() });
             const activeStatus = String(agent.scratchpad?.activeStatusLine ?? "");
             const instructionIndicators = {
                 statusLine: activeStatus.split("\n").find((line: string) => line.startsWith("User status line: "))?.slice("User status line: ".length) || null,
             };
+            // Blocks whose picture depends on the world (svg tsx, vega-lite eval, a chart over a file) run once, now,
+            // with this agent's session; the answer keeps their HTML and the chat shows that original later.
+            const snapshots = await Promise.resolve().then(() => ctx.fns.markdown.snapshotFences({ source: prose })).catch(() => ({}));
             await ctx.fns.session.appendAssistantEvent({ id: agent.id, payload: {
-                text: prose, html, usage, messageIdx: append.idx, instructionIndicators,
+                text: prose, usage, messageIdx: append.idx, instructionIndicators,
+                ...(Object.keys(snapshots).length ? { snapshots } : {}),
             } });
             await ctx.fns.session.syncAgentState({ agent });
         }
@@ -473,7 +476,8 @@ export default async function (
                 statusLine: activeStatus.split('\n').find((line: string) => line.startsWith('User status line: '))?.slice('User status line: '.length) || null,
             };
             await ctx.fns.session.appendAssistantEvent({ id: agent.id, payload: {
-                text, html, usage, messageIdx: final.idx, instructionIndicators,
+                // respondHtml: the HTML is the answer itself and cannot be rebuilt from text, so it is stored.
+                text, html, terminal: true, usage, messageIdx: final.idx, instructionIndicators,
             } });
             await ctx.fns.session.syncAgentState({ agent });
             delete agent.scratchpad.activeStatusLine;

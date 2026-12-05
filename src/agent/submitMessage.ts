@@ -73,7 +73,6 @@ export default async function (
     }
     // Author before rendering, so the chat shows who wrote it.
     event.actor = await ctx.fns.auth.actorId({ agentId: id }) ?? undefined;
-    event.html = await ctx.fns.agent.renderEventHtml({ event, agentId: id });
     await ctx.fns.session.appendEvent({ id, event, ts });
     await ctx.fns.session.syncAgentState({ agent });
 
@@ -108,7 +107,6 @@ export default async function (
                 timeoutMs: running.timeoutMs,
                 ts: Date.now(),
             };
-            busy.html = await ctx.fns.agent.renderEventHtml({ event: busy, agentId: id });
             await ctx.fns.session.appendEvent({ id, event: busy, ts: busy.ts });
         }
     }

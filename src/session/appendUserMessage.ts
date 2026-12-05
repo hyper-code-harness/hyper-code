@@ -39,7 +39,6 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const out = await ctx.fns.session.appendMessage({ id, message, ts });
     const event = { ...(opts.eventExtra ?? {}), type: "user", text, messageIdx: out.idx, ts } as any;
     event.actor = opts.author ?? await ctx.fns.auth.actorId({ agentId: id }) ?? undefined;
-    event.html = await ctx.fns.agent.renderEventHtml({ event, agentId: id });
     await ctx.fns.session.appendEvent({ id, event, ts });
     return out;
 }

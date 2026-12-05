@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 
 const ENTITIES: Record<string, string> = {
@@ -32,26 +34,42 @@ function frontmatterTable(source: string): { source: string; html: string } | nu
 // A fenced block whose language some `$fence_<lang>.ts` answers is replaced by
 // that renderer's HTML before Markdown parsing; the rest stay code blocks and
 // are highlighted below. A renderer that throws leaves its block as code.
-const FENCE = /^(`{3,}|~{3,})[ \t]*([A-Za-z][\w+-]*)([^\n]*)\n([\s\S]*?)^\1[ \t]*$/gm;
-
-async function preprocessFences(ctx: Context, text: string): Promise<string> {
+// With `snapshotSlots` a block that is a snapshot of the world (markdown.fenceBlocks) does not run: it becomes a slot
+// the chat fills with the HTML the answer stored when it was written.
+async function preprocessFences(ctx: Context, session: Session | null, text: string, snapshotSlots: boolean): Promise<string> {
     const fences = (ctx.state as any)?.markdown?.fences as types.markdown.State["fences"];
     if (!fences || Object.keys(fences).length === 0) return text;
-    const matches = [...text.matchAll(FENCE)].filter(m => fences[m[2]!.toLowerCase()]);
-    if (matches.length === 0) return text;
+    const blocks = ctx.fns.markdown.fenceBlocks({ source: text });
+    if (blocks.length === 0) return text;
     let out = text;
-    for (const m of matches.reverse()) {
-        const lang = m[2]!.toLowerCase();
-        const source = (m[4] ?? "").replace(/\n$/, "");
+    for (const block of blocks.reverse()) {
+        if (snapshotSlots && block.snapshot) {
+            out = out.slice(0, block.start) + `\n${block.indent}<div class="md-snapshot-slot">${SLOT}${block.hash}${SLOT}</div>\n` + out.slice(block.end);
+            continue;
+        }
         try {
-            const html = await fences[lang]!.render(ctx, null, { source: source.trim(), lang, info: (m[3] ?? "").trim() });
+            const html = await fences[block.lang]!.render(ctx, session, { source: block.source, lang: block.lang, info: block.info });
             if (typeof html !== "string" || !html) continue;
-            out = out.slice(0, m.index!) + html + out.slice(m.index! + m[0]!.length);
+            out = out.slice(0, block.start) + indentLines(html, block.indent) + out.slice(block.end);
         } catch {
             continue;
         }
     }
     return out;
+}
+
+/** A block inside a list item keeps its indent on every line, or Markdown would end the item at the HTML. */
+function indentLines(html: string, indent: string): string {
+    return indent ? html.split("\n").map(line => indent + line).join("\n") : html;
+}
+
+/** Marks a snapshot slot: private-use characters survive Markdown and the HTML sanitizer as ordinary text. */
+const SLOT = "\uE000";
+
+function isFilePath(path: string, baseDir: string): boolean {
+    const under = (root: string) => !!root && root !== "/" && (path === root || path.startsWith(root.replace(/\/+$/, "") + "/"));
+    if (under(resolve(baseDir)) || under(homedir())) return true;
+    try { return existsSync(path); } catch { return false; }
 }
 
 function rewriteFileLinks(html: string, baseDir: string): string {
@@ -63,6 +81,9 @@ function rewriteFileLinks(html: string, baseDir: string): string {
         const match = /^([^?#]*)([?#].*)?$/.exec(decodedUrl);
         const pathPart = match?.[1] ?? decodedUrl;
         const suffix = match?.[2] ?? "";
+        // A root path is a file only when it is one: inside the workspace or home, or present on disk.
+        // Anything else — /agent/<id>, /rpc/…, /llms — is a page of this app and keeps its link.
+        if (pathPart.startsWith("/") && !isFilePath(pathPart, baseDir)) return full;
         const absolute = pathPart.startsWith("/") ? pathPart : resolve(baseDir, pathPart);
         const encoded = absolute.split("/").filter(Boolean).map(encodeURIComponent).join("/");
         return `<a${before}href="/files/absolute/${encoded}${escapeHtml(suffix)}"${after}>`;
@@ -109,13 +130,19 @@ function linkifyText(text: string): string {
 
 /**
  * Renders Markdown to highlighted HTML; fenced blocks whose language has a `$fence_<lang>` renderer (such as mermaid) become diagrams.
+ *
+ * Fence renderers get the caller's session, so a block that reads files resolves them against the agent's workspace.
  * @param opts.source Markdown source.
+ * @param opts.fileBaseDir Resolve ordinary Markdown links as local files relative to this directory.
+ * @param opts.snapshotSlots Leave snapshot blocks as slots instead of running them. @default false
  */
-export default async function (ctx: Context, _session: Session | null, opts: { source: string; /** Resolve ordinary Markdown links as local files relative to this directory. */ fileBaseDir?: string }): Promise<string> {
+export default async function (ctx: Context, session: Session | null, opts: { source: string; /** Resolve ordinary Markdown links as local files relative to this directory. */ fileBaseDir?: string;
+    /** Do not run snapshot blocks (markdown.fenceBlocks): leave `<div class="md-snapshot-slot">\uE000<hash>\uE000</div>` for the caller to fill with the stored original. @default false */
+    snapshotSlots?: boolean }): Promise<string> {
     let source = opts.source;
     const frontmatter = frontmatterTable(source);
     if (frontmatter) source = frontmatter.source;
-    source = await preprocessFences(ctx, source);
+    source = await preprocessFences(ctx, session, source, opts.snapshotSlots === true);
     let html = autolinkTextNodes(Bun.markdown.html(source));
     const re = /<pre><code class="language-([^"]+)">([\s\S]*?)<\/code><\/pre>/g;
     const replacements: Array<{ full: string; pretty: string }> = [];

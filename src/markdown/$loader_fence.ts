@@ -27,7 +27,10 @@ export default async function (ctx: Context, _session: Session | null, opts: { e
         if (typeof render !== "function") throw new Error(`${entry.rel}: $fence_ file must default-export a render function`);
         const hint = imported?.hint;
         if (hint !== undefined && typeof hint !== "string" && typeof hint !== "function") throw new Error(`${entry.rel}: $fence_ hint must be a string or a function of ctx`);
-        fences[lang] = { lang, module: entry.moduleDir === "." ? "app" : String(entry.moduleDir), rel: entry.rel, render, hint };
+        // `snapshot` (boolean, or a function of the block): its picture depends on the world, so a chat answer keeps the original.
+        const snapshot = imported?.snapshot;
+        if (snapshot !== undefined && typeof snapshot !== "boolean" && typeof snapshot !== "function") throw new Error(`${entry.rel}: $fence_ snapshot must be a boolean or a function of { source, info }`);
+        fences[lang] = { lang, module: entry.moduleDir === "." ? "app" : String(entry.moduleDir), rel: entry.rel, render, hint, snapshot };
         ctx.fns.procs.log.debug({ event: "load.fence", msg: lang, from: entry.rel });
     }
 }

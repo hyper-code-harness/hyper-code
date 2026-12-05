@@ -18,6 +18,9 @@ export const hint = async (ctx: Context): Promise<string> => {
         + "; info string takes width= and height=; scripts and animation are stripped";
 };
 
+/** A `tsx` drawing runs code, so a chat answer keeps the picture it drew when written; plain markup is its own picture. */
+export const snapshot = (opts: { source: string; info: string }): boolean => String(opts.info ?? "").split(/\s+/).includes("tsx");
+
 /**
  * Renders a ```svg fence as an inline drawing.
  *

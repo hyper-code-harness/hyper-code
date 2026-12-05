@@ -100,10 +100,12 @@ export default async function (
             return run.length ? ctx.fns.agent.renderToolRun({ agentId, events: run, oob: true, elapsedMs: doneMs(closed, run) }) : "";
         })().catch(() => "")
         : "";
+    // One render session for the page: the agent's, so its answers' blocks read its workspace (one SELECT, not one per answer).
+    const renderSession = events.some((e: any) => e?.type === "assistant" && !e.terminal) ? await ctx.fns.agent.renderSession({ agentId }) : undefined;
     return closePrev + (await Promise.all(parts.map(async (part, i) => {
         if (part.kind === "event") {
             try {
-                return await ctx.fns.agent.renderEventHtml({ event: part.event, agentId });
+                return await ctx.fns.agent.renderEventHtml({ event: part.event, agentId, renderSession });
             } catch (error: any) {
                 return failed(part.event?.idx, error);
             }

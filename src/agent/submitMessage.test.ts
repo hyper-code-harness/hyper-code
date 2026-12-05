@@ -14,9 +14,11 @@ describe("agent.submitMessage", () => {
         const events = (await ctx.fns.session.getEvents({ id: agent.id })).filter((e: any) => e.type === "user");
         expect(events).toHaveLength(1);
         expect(events[0]).toMatchObject({ text: "make it bold", caption: "Design › Board › Row <1>", captionTitle: "designs/x/a.ts · a.b", messageIdx: out.messageIdx });
-        expect(events[0].html).toContain(">make it bold<");
-        expect(events[0].html).toContain('<div class="w-msg-caption" data-no-copy title="designs/x/a.ts · a.b">Design › Board › Row &lt;1&gt;</div>');
-        expect(events[0].html).not.toContain("design-target");
+        expect(events[0].html).toBeUndefined();                           // events keep data; the chat draws them on read
+        const bubble = await ctx.fns.agent.renderEventHtml({ event: events[0], agentId: agent.id });
+        expect(bubble).toContain(">make it bold<");
+        expect(bubble).toContain('<div class="w-msg-caption" data-no-copy title="designs/x/a.ts · a.b">Design › Board › Row &lt;1&gt;</div>');
+        expect(bubble).not.toContain("design-target");
         const row = (await ctx.fns.procs.db.select({ sql: "SELECT next_run_at FROM agents WHERE id = ?", params: [agent.id] }))[0];
         expect(Number(row.next_run_at)).toBeGreaterThanOrEqual(before);
     });
@@ -45,7 +47,7 @@ describe("agent.submitMessage", () => {
         const event = (await ctx.fns.session.getEvents({ id: agent.id })).find((e: any) => e.type === "user");
         expect(event.text).toBe(typed);
         expect(event.caption).toBeUndefined();
-        expect(event.html).not.toContain("w-msg-caption");
+        expect(await ctx.fns.agent.renderEventHtml({ event, agentId: agent.id })).not.toContain("w-msg-caption");
         expect((await ctx.fns.session.getMessages({ id: agent.id })).find((m: any) => m.role === "user").content).toBe(typed);
         expect((await ctx.fns.agent.acceptMessage({ req: new Request(`http://localhost/agent/${agent.id}`, { method: "POST", body: "  " }), params: { id: agent.id } })).status).toBe(400);
         expect((await ctx.fns.agent.acceptMessage({ req: new Request("http://localhost/agent/nope", { method: "POST", body: "hi" }), params: { id: "nope" } })).status).toBe(404);

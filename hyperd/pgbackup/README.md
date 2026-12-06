@@ -23,6 +23,7 @@ Mac (hyper-db :54412)                    S3 niquola/pg/hs/macniquola/hyper      
 | `wal/<24 hex>.zst.enc` | WAL segment, zstd + AES-256-GCM (format PGB2: salt + HKDF per-object key, 64 KB chunks) |
 | `base/<id>/data.tar.zst.enc` | `pg_basebackup -Ft -X none` tar stream (includes backup_manifest) |
 | `base/<id>/meta.json` | id, systemId, start/stop LSN, startWal, timeline, times, sizes — written only after WAL start..stop is archived |
+| `base/<id>/verify.json` | restore test of that backup (same shape as below); shown by backup-list, deleted with the backup by expire |
 | `verify/last.json` | last restore test: `{ at, ok, backupId, seconds, restoredTo, replayedLsn, databases, detail }` |
 | `standby/<name>.json` | standby report: `{ at, up, inRecovery, replayWal, archiveWal, behindSegments, replayedAt, error }` |
 
@@ -55,7 +56,8 @@ Env: `PGBACKUP_REPO`, `PGBACKUP_KEY_FILE` (0600), `PGBACKUP_S3_ENDPOINT`, `PGBAC
    `recovery_target_action = promote`; replays the whole archive.
 4. `pg_amcheck --all` (heap + btree; data checksums are checked on every page read). Same OS as the primary,
    so text btree order matches; bm25 indexes are not checked.
-5. Stops the server and deletes everything, also on SIGTERM/SIGINT; result → verify/last.json.
+5. Stops the server and deletes everything, also on SIGTERM/SIGINT; result → `base/<id>/verify.json` (next to the
+   tested backup) and `verify/last.json`.
 
 Recovery refuses to start when `max_connections`, `max_worker_processes`, `max_locks_per_transaction`, … are lower
 than on the primary — keep them equal (first runs failed on exactly that).

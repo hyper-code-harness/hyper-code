@@ -5,7 +5,7 @@
 //   backup-push                     base backup of the cluster PGHOST/PGPORT/PGUSER point to
 //   backup-fetch <id|LATEST> <dir> [--before <time>]   into a NEW empty dir; archive_mode=off is appended
 //   verify [id|LATEST]              restore test into a throwaway cluster (PGBACKUP_VERIFY_DIR, PGBACKUP_VERIFY_PORT 54499),
-//                                   replay WAL, promote, pg_amcheck (PGBACKUP_VERIFY_PRELOAD overrides shared_preload_libraries, e.g. drop pg_cron); result → verify/last.json in the repo; exit 1 if failed
+//                                   replay WAL, promote, pg_amcheck (PGBACKUP_VERIFY_PRELOAD overrides shared_preload_libraries, e.g. drop pg_cron); result → base/<id>/verify.json + verify/last.json in the repo; exit 1 if failed
 //   standby-report <name>           warm standby lag (psql via PGHOST/PGPORT/PGUSER) → standby/<name>.json in the repo
 //   repo-stats                      one JSON line: backups, bytes under base/ and wal/, last restore test (verify/last.json)
 //   backup-list | expire [--keep-days N (PGBACKUP_KEEP_DAYS, default 2)] [--dry-run] | keygen
@@ -89,6 +89,8 @@ try {
             const cli = `${process.execPath} ${import.meta.path} --env ${resolve(envFile ?? "")}`;
             const r = await verifyRestore({ store, key: await key(), meta, bin: env("PGBACKUP_PGBIN", "")!, dir, port: num("PGBACKUP_VERIFY_PORT", 54499),
                 restoreCommand: `${cli} wal-fetch %f %p`, log: `${dir}.log`, user: env("PGUSER", "postgres")!, preload: env("PGBACKUP_VERIFY_PRELOAD") });
+            // next to the backup it tested (removed together with it by expire), and the latest one for the widget
+            await store.put(`base/${meta.id}/verify.json`, Buffer.from(JSON.stringify(r)));
             await store.put("verify/last.json", Buffer.from(JSON.stringify(r)));
             console.log(JSON.stringify(r));
             if (!r.ok) process.exit(1);

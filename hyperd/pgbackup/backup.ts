@@ -8,7 +8,8 @@ import type { Store } from "./store.ts";
 import { TarScan } from "./tarscan.ts";
 import { checkIdentity, isSegment, nextSegment, walKey } from "./wal.ts";
 
-export interface BackupMeta { id: string; systemId: string; startLsn: string; stopLsn: string; startWal: string; timeline: number; startedAt: string; finishedAt: string; bytes: number; stored: number }
+export interface BackupMeta { id: string; systemId: string; startLsn: string; stopLsn: string; startWal: string; timeline: number; startedAt: string; finishedAt: string; bytes: number; stored: number;
+    verify?: { at: string; ok: boolean; seconds: number; databases?: number; detail?: string } }   // from base/<id>/verify.json (restore test of this backup), not stored in meta.json
 
 export function lsnToWal(lsn: string, tli: number, segSize = 16 << 20): string {
     const [hi, lo] = lsn.split("/").map(x => BigInt(`0x${x}`));
@@ -78,7 +79,13 @@ export async function backupPush(o: { store: Store; key: Buffer; bin: string; le
 export async function listBackups(store: Store): Promise<BackupMeta[]> {
     const names = (await store.list("base/")).filter(n => n.endsWith("/meta.json"));
     const out: BackupMeta[] = [];
-    for (const n of names) { const b = await store.get(n); if (b) out.push(JSON.parse(Buffer.from(b).toString())); }
+    for (const n of names) {
+        const b = await store.get(n); if (!b) continue;
+        const m: BackupMeta = JSON.parse(Buffer.from(b).toString());
+        const v = await store.get(n.replace(/meta\.json$/, "verify.json"));   // restore test result of this backup, if any
+        if (v) { const r = JSON.parse(Buffer.from(v).toString()); m.verify = { at: r.at, ok: r.ok, seconds: r.seconds, databases: r.databases, detail: r.detail }; }
+        out.push(m);
+    }
     return out.sort((a, b) => a.id.localeCompare(b.id));
 }
 

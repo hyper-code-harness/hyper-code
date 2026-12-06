@@ -1,6 +1,6 @@
 // Restore test: fetch a backup into a NEW throwaway cluster, check it, replay the archived WAL, promote,
 // read every page (pg_amcheck: heap + btree, data checksums verified on read), then drop the cluster.
-// The result goes to the repo as verify/last.json (plain JSON, no secrets) — the status widget reads it.
+// The result goes to the repo as base/<id>/verify.json (next to the backup, listed by backup-list) and verify/last.json (plain JSON, no secrets) — the status widget reads it.
 // The throwaway cluster: listen_addresses='' (socket only, private dir), archive_mode=off, pg_cron not loaded
 // (no scheduled jobs run against the copy), pg_hba = local trust inside that private socket dir.
 import { mkdirSync, rmSync, appendFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";

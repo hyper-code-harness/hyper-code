@@ -111,7 +111,7 @@ test("wrong key: push refused, fetch fails hard (126) outside standby, soft (1) 
     expect(again.stderr.toString()).toMatch(/not empty/);
 }, 60_000);
 
-test("verify: restore test passes, writes verify/last.json, removes its cluster; refuses a foreign dir", async () => {
+test("verify: restore test passes, writes base/<id>/verify.json + verify/last.json, removes its cluster; refuses a foreign dir", async () => {
     const vdir = join(T, "verify");
     // leftovers of a killed run: marked dir + dead socket dir → cleaned up before the run
     await Bun.write(join(vdir, ".pgbackup-verify"), "1 old\n"); await Bun.write(join(vdir, "junk"), "x");
@@ -121,8 +121,12 @@ test("verify: restore test passes, writes verify/last.json, removes its cluster;
     expect(out.databases).toBeGreaterThan(0);
     expect(await Bun.file(vdir).exists()).toBe(false);
     expect((await sh(["ls", T])).split("\n").includes("verify")).toBe(false);
-    const last = JSON.parse(await sh([process.execPath, CLI, "--env", ENV, "repo-stats"])).verify;
-    expect(last.ok).toBe(true);
+    const stats = JSON.parse(await sh([process.execPath, CLI, "--env", ENV, "repo-stats"]));
+    expect(stats.verify.ok).toBe(true);
+    // the result is also attached to the tested backup
+    const tested = stats.backups.find((b: any) => b.id === out.backupId);
+    expect(tested.verify.ok).toBe(true);
+    expect(tested.verify.at).toBe(out.at);
     // a directory that is not ours is never deleted
     await Bun.write(join(vdir, "precious"), "keep");
     await expect(sh([process.execPath, CLI, "--env", ENV, "verify"], env)).rejects.toThrow();

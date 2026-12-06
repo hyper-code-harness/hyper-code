@@ -28,7 +28,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const removed = events.filter(e => e.kind === "assignee.remove").map(e => String(e.data.who)).filter(w => w.startsWith("agent:")).map(w => w.slice(6));
     const comment = events.find(e => e.kind === "comment");
     const closed = events.some(e => e.kind === "status" && (e.data.category === "done" || e.data.category === "canceled"));
-    const link = `/issues/${issue.key}`;
+    const link = ctx.fns.rpc.url({ fn: "issues.gridView", params: { project: issue.key.split("-")[0], open: issue.key } });
 
     const messages = new Map<string, string>();
     for (const id of added) messages.set(id, [

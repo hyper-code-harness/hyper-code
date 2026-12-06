@@ -1,12 +1,31 @@
-# Issues — issue tracker for Hyper
+# issues
 
-Plugin `plugins/issues`, functions `ctx.fns.issues.*`, pages under `/issues`. Looks and works like Linear.
-An issue can be assigned to **people and agents**. Everyone sees everything (no permissions in v1).
+A Linear-style issue tracker for Hyper. Issues are assigned to people and to agents; an assigned or @mentioned agent
+gets the issue in its chat and works on it with the same functions. How agents use it: `SKILL.md`.
 
-## Projects
+## User interface
 
-Projects are Hyper projects (`public.projects`, id `text`). Issues adds its own settings per project in
-`issues.project`. Issues without a project go to the built-in project `default` (key `HYP`).
+Open **Issues** from the ⌘K palette (`/rpc/issues.gridView`), or show a view on the canvas.
+
+- **List** (`issues.gridView`) — every project or one; Active / Backlog / All tabs; grouped by status, project or
+  nothing; ordered by priority, update, key, title or due date; search. Grouped by status, a row can be dragged into
+  another group to change its status.
+- **Board** (`issues.boardView`) — one project; columns by status (default), priority or assignee, picked in the
+  toolbar. Drag a card between columns to change that field, or within a column to reorder.
+- **Issue drawer** (`open: "HYP-42"` on either view) — title, Markdown description, properties, sub-issues, links,
+  files and one activity feed of comments and changes. In the comment box `@` suggests people and agents and `#`
+  suggests issues; they render as a face chip and a link. Drop a file onto the issue to attach it.
+- **New issue** — the `C` key or "＋ New issue"; "＋" on a column or group header starts in that status.
+
+Views refresh live on every change (`@live issues`).
+
+## Agents
+
+- Adding an agent as an assignee sends it the issue (key, title, status, description, link) and wakes it, once.
+- Removing it tells it to stop; closing the issue tells every assigned agent.
+- A person's comment reaches every assigned agent. An agent's comment reaches another agent only when it @mentions
+  it, so agents do not loop. An @mentioned agent that is not assigned gets that comment too.
+- An agent never receives its own changes. Delivery is keyed by change batch and agent, so retries do not repeat.
 
 ## Database (schema `issues`, no foreign keys)
 
@@ -67,49 +86,10 @@ issue_event    (id bigserial, issue_id, batch_id uuid, actor_type, actor_id, kin
   `body` (no old/new text, just "edited"). One call of `update` = one `batch_id`, shown as one entry in the feed.
 - **Priority** as in Linear: 0 none, 1 urgent, 2 high, 3 medium, 4 low.
 
-## Functions (v1)
+## Development
 
-- `projects({})`, `setProject({ project, key?, statuses? })` — statuses with `rename: { old: new }`;
-  removing a status that has issues is an error without a rename
-- `create({ project?, title, body?, status?, priority?, labels?, assignees?, due?, milestone?, parent? })` → `HYP-42`
-- `get({ key })`
-- `list({ project?, status?, category?, assignee?, label?, milestone?, q?, archived?, limit?, cursor? })`
-- `update({ key, title?, body?, status?, priority?, due?, milestone?, parent?,
-            addLabels?, removeLabels?, addAssignees?, removeAssignees? })` — one transaction with the issue row locked
-- `move({ key, status?, before?, after? })` — board drag: status and position together
-- `comment({ key, body })`, `activity({ key })` — comments and events in time order
-- `link({ from, to, kind })`, `unlink({ from, to, kind })`
-- `archive({ key })`, `unarchive({ key })`
-- Later: milestones, custom fields, search with BM25.
+```bash
+bun script/test.ts fast ./plugins/issues
+```
 
-Who did it is taken from the call: inside an agent → `agent:<id>`, from a page → `user:<id>`.
-An assignee is written as `user:<id>` or `agent:<id>`.
-
-## Agents
-
-- Adding an agent as an assignee sends the issue to its chat (key, title, body, link) and wakes it;
-  `notified_at` keeps it from being sent twice. Removing it or closing the issue tells the agent too.
-- An agent never gets its own events. A comment by a person reaches every assigned agent;
-  a comment by an agent reaches another agent only if it @mentions it — so agents do not loop.
-- An agent works with the same functions and finishes by moving the issue to `review`.
-
-## Relation to the `tasks` plugin
-
-`tasks` is one table (description, todo/running/done, one agent chat). Issues covers it: "assign an agent"
-is `tasks.start`. Plan: move the 2 existing tasks into Issues and retire `tasks` — after the owner agrees.
-
-## UI (Linear)
-
-- Sidebar: My issues · projects (Issues, Board). Inbox — later (needs notifications).
-- **List** — rows grouped by status: priority · key · status icon · title · labels · assignees · date.
-- **Board** — a column per status, drag a card to move it.
-- **Issue** — title, description, sub-issues, Activity, comment box; properties on the right.
-- **Assignee picker** — one search over people and agents, plus "New agent…".
-
-Pages refresh live (`ui.live`, topic `issues:<project>`).
-
-## Steps
-
-1. Schema, functions, tests.
-2. List and issue pages, agent notifications.
-3. Board, assignee picker, My issues.
+Tests run against the test Postgres; the plugin migration is applied in `beforeAll`.

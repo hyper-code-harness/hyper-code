@@ -25,7 +25,7 @@ export async function backupPush(o: { store: Store; key: Buffer; bin: string; le
     const id = startedAt.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z") + "-" + randomBytes(3).toString("hex");
     const obj = `base/${id}/data.tar.zst.enc`;
     const p = Bun.spawn([o.bin ? `${o.bin}/pg_basebackup` : "pg_basebackup", ...o.conn, "-D", "-", "-Ft", "-X", "none", "-c", "fast", "-v", "--manifest-checksums=CRC32C"],
-        { stdout: "pipe", stderr: "pipe" });
+        { stdout: "pipe", stderr: "pipe", env: { ...process.env } });   // PG* / PGPASSFILE may come from --env, set after start
     // tar → 8 MB blocks → zstd each (async, 4 in flight, order kept) → one AES-GCM chunk per block
     const BLOCK = 8 << 20, INFLIGHT = 4;
     const enc = new Encryptor(o.key, obj);

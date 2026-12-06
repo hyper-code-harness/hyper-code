@@ -67,6 +67,15 @@ test("archive → backup → warm standby → PITR", async () => {
     expect(got).toBe(final);
     expect(await psql(P2, "select pg_is_in_recovery()")).toBe("t");
 
+    // standby-report reaches the standby with PGHOST/PGPORT taken only from an --env file (as on hn-backup)
+    const senv = join(T, "standby.env");
+    await Bun.write(senv, (await Bun.file(ENV).text()) + `\nPGHOST=${SOCK}\nPGPORT=${P2}\nPGUSER=postgres\n`);
+    const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("PG"))) as Record<string, string>;
+    const sp = Bun.spawn([process.execPath, CLI, "--env", senv, "standby-report", "t"], { stdout: "pipe", stderr: "pipe", env: clean });
+    const rep = JSON.parse((await new Response(sp.stdout).text()).trim());
+    expect(rep.up).toBe(true);
+    expect(rep.inRecovery).toBe(true);
+
     // PITR into a third cluster
     await sh([process.execPath, CLI, "--env", ENV, "backup-fetch", "LATEST", `${T}/r`, "--before", target]);
     await Bun.write(`${T}/r/recovery.signal`, "");

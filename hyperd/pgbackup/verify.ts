@@ -11,7 +11,7 @@ import type { Store } from "./store.ts";
 export interface VerifyResult { at: string; ok: boolean; backupId: string; seconds: number; restoredTo?: string; replayedLsn?: string; databases?: number; detail?: string }
 
 async function run(cmd: string[], timeoutMs = 3600_000): Promise<string> {
-    const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
+    const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", timeout: timeoutMs, env: { ...process.env } });
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     if (code !== 0) throw new Error(`${cmd[0]!.split("/").pop()} exited ${code}: ${(err || out).trim().slice(-600)}`);
     return out;

@@ -13,7 +13,7 @@ export interface StandbyReport {
 }
 
 async function psql(bin: string, sql: string): Promise<string> {
-    const p = Bun.spawn([bin ? `${bin}/psql` : "psql", "-XAtq", "-d", process.env.PGDATABASE ?? "postgres", "-c", sql], { stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+    const p = Bun.spawn([bin ? `${bin}/psql` : "psql", "-XAtq", "-d", process.env.PGDATABASE ?? "postgres", "-c", sql], { stdout: "pipe", stderr: "pipe", timeout: 30_000, env: { ...process.env } });   // explicit: values loaded from --env after start are not inherited otherwise
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     if (code !== 0) throw new Error(`psql exited ${code}: ${err.trim().slice(-300)}`);
     return out.trim();

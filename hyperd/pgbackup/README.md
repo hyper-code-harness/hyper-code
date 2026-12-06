@@ -71,6 +71,12 @@ than on the primary — keep them equal (first runs failed on exactly that).
   summarize_wal on. pg_hba: `local replication hyper scram-sha-256`.
 - hyperd unit `pgbackup-hyper` runs `daily.sh`: 03:30 backup-push → verify → expire.
 
+## Production: hr (Mac Studio user hr, since 2026-12-06)
+
+Same layout under `/Users/hr/.hyper/pgbackup` (repo `pg/hs/macniquola/hr`, port 54416, verify 54498, unit
+`pgbackup-hr` at 03:45), standby `pgbackup-standby@macniquola-hr` :5461. The recipe for every further Hyper:
+hypermesh `docs/operations/hyper-db-backup.md`.
+
 ## Production: hn-backup warm standby
 
 - Bun `/opt/pgbackup/bun`, code `/opt/pgbackup/code` (root, 644), config `/etc/pgbackup/hyper.env` + `hyper.key`

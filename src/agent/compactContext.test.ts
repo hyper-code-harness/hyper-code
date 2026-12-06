@@ -39,6 +39,22 @@ describe("agent.compactContext", () => {
     expect(await ctx.fns.agent.team({ agent })).toHaveLength(0);
   });
 
+  test("a running turn compacts itself with its run token; any other token is refused", async () => {
+    const ctx = await mkTestCtx();
+    const agent = await seeded(ctx);
+    const token = crypto.randomUUID();
+    await ctx.fns.procs.db.run({ sql: "UPDATE agents SET run_state = 'running', run_token = ? WHERE id = ?", params: [token, agent.id] });
+    ctx.state.registry.llm.call = () => ({ text: "mid-run summary", finishReason: "stop", usage: {}, raw: {} });
+    await expect(ctx.fns.agent.compactContext({ agent })).rejects.toThrow("agent is running");
+    await expect(ctx.fns.agent.compactContext({ agent, runToken: crypto.randomUUID() })).rejects.toThrow("no longer current");
+    const result = await ctx.fns.agent.compactContext({ agent, runToken: token });
+    expect(result.status).toBe("compacted");
+    const row = (await ctx.fns.procs.db.select({ sql: "SELECT run_state, run_token FROM agents WHERE id = ?", params: [agent.id] }))[0];
+    expect(row).toEqual({ run_state: "running", run_token: token });
+    const request = await ctx.fns.agent.buildLlmRequest({ agent });
+    expect(request.messages.some((m: any) => String(m.content).endsWith("mid-run summary"))).toBe(true);
+  });
+
   test("tail boundary includes an assistant tool call before its result", async () => {
     const ctx = await mkTestCtx();
     const agent = await seeded(ctx);

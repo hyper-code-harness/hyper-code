@@ -170,6 +170,21 @@ export default async function (
     // "deadline reached" at the very first check and never got a single continuation.
     const planAttempts: Record<string, number> = {};
     let totalPlanInjections = 0;
+    // Context size inside one run (docs: codex turn.rs, pi-mono agent-session): a long tool loop used to grow
+    // until the provider refused the request, and the run died with "exceeds the context window". Between tool
+    // batches the run compacts itself once the last request was large; a refused request is compacted and
+    // asked again, once per overflow. The worker's token fences the compaction to this very run.
+    const runToken = typeof agent.currentJobId === 'string' ? agent.currentJobId : '';
+    const window = Number((ctx.fns as any).compaction?.contextWindow?.({ model: agent.model }) ?? 0);
+    const OVERFLOW = /context_length_exceeded|request_too_large|prompt is too long|exceeds the context|exceeded model token limit|maximum context length/i;
+    let lastPromptTokens = 0;
+    let overflowRetried = false;
+    const compactMidRun = async (force: boolean) => {
+        if (!runToken || !(ctx.fns.agent as any).autoCompactIfNeeded) return false;
+        const r = await ctx.fns.agent.autoCompactIfNeeded({ agent, runToken, force }).catch((error: any) => ({ status: 'failed', error: String(error?.message ?? error) }));
+        if (r.status === 'compacted') lastPromptTokens = 0;
+        return r.status === 'compacted';
+    };
     while (true) {
         // Stop landed while a tool ran: the call ended "stopped by the user" and returned normally, so nothing
         // threw. Without this check the loop would ask the model once more and post its reply after the press.
@@ -215,6 +230,8 @@ export default async function (
             ctx.fns.procs.log.warn({ event: "workspace-instructions.sync-failed", agentId: agent.id });
         });
         if (instructions?.reason === "workspace-changed") continue;
+        // Only a large last request is worth measuring: the check reads the whole projection.
+        if (turns > 1 && lastPromptTokens >= (window ? window * 0.5 : 350_000)) await compactMidRun(false);
 
         // Keep the current prose in live memory for native clients. Persisting
         // every token would hammer Postgres; the final assistant event remains
@@ -249,12 +266,22 @@ export default async function (
                 // every user message that arrived while sampling.
                 continue;
             }
+            const overflow = error?.failure?.kind === 'overflow' || OVERFLOW.test(String(error?.message ?? error));
+            if (overflow && !overflowRetried && !ac.signal.aborted) {
+                overflowRetried = true;
+                delete agent.scratchpad.mobileStream;
+                await ctx.fns.session.appendErrorEvent({ id: agent.id, error: 'context window exceeded — compacting and retrying' }).catch(() => undefined);
+                // Nothing of the refused request was persisted: after compaction the same step is asked again.
+                if (await compactMidRun(true)) continue;
+            }
             throw error;
         } finally {
             if (agent.samplingAbortController === sampling) agent.samplingAbortController = null;
             ac.signal.removeEventListener("abort", onRunAbort);
         }
         const { text, usage, finishReason, toolCalls = [] } = streamed;
+        overflowRetried = false;
+        lastPromptTokens = Number(usage?.prompt_tokens ?? usage?.input_tokens ?? 0) + Number(usage?.completion_tokens ?? usage?.output_tokens ?? 0);
         // How long the model took for this reply: the chat draws it as a "thinking" cell before the reply's first call.
         const thinkMs = Date.now() - sampledFrom;
         totals.thinkMs += thinkMs;

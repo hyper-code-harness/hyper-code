@@ -38,3 +38,42 @@ describe("compaction default: oversized transcripts", () => {
         expect(JSON.parse(user)).toEqual(messages);
     });
 });
+
+describe("compaction overflow trimming", () => {
+    test("default: an empty summary drops the older half and tries again", async () => {
+        const ctx: any = await mkTestCtx();
+        const seen: number[] = [];
+        ctx.state.registry.llm.call = (_c: any, _s: any, o: any) => { const n = JSON.parse(o.user).length; seen.push(n); return { text: seen.length < 3 ? "" : "summary", usage: {}, raw: {} }; };
+        const messages = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `m${i}` }));
+        const r = await ctx.state.compaction.compactors.default.compact(ctx, null, { model: "lmstudio:test", sessionId: "s", instructions: "", messages });
+        expect(r.summary).toBe("summary");
+        expect(seen[0]).toBe(40);
+        expect(seen[1]!).toBeLessThan(25);
+        expect(seen[2]!).toBeLessThan(seen[1]!);
+    });
+
+    test("default: four empty summaries in a row fail", async () => {
+        const ctx: any = await mkTestCtx();
+        ctx.state.registry.llm.call = () => ({ text: "", usage: {}, raw: {} });
+        const messages = Array.from({ length: 200 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `m${i}` }));
+        await expect(ctx.state.compaction.compactors.default.compact(ctx, null, { model: "lmstudio:test", sessionId: "s", instructions: "", messages })).rejects.toThrow("compaction summary was empty");
+    });
+
+    test("codex: a transcript over the window is cut to fit, then trimmed on overflow", async () => {
+        const ctx: any = await mkTestCtx();
+        const sent: any[][] = [];
+        ctx.state.registry.llm.compactCodex = (_c: any, _s: any, o: any) => {
+            sent.push(o.messages);
+            if (sent.length === 1) throw new Error("codex compaction 400: Your input exceeds the context window of this model.");
+            return { item: { type: "compaction", encrypted_content: "enc" }, responseId: "resp_1", usage: { prompt_tokens: 0, completion_tokens: 0 } };
+        };
+        const big = "x".repeat(100_000);
+        const messages = [{ role: "tool", tool_call_id: "orphan", content: "r" }, ...Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: big }))];
+        const r = await ctx.state.compaction.compactors.codex.compact(ctx, null, { model: "codex:gpt-test", sessionId: "s", instructions: "", messages });
+        expect(r.message.message_type).toBe("codex_compaction");
+        const firstSize = JSON.stringify(sent[0]).length;
+        expect(firstSize).toBeLessThan(272_000 * 3 * 0.8 + 200_000);
+        expect(sent[0]![0].role).not.toBe("tool");
+        expect(sent[1]!.length).toBeLessThan(sent[0]!.length);
+    });
+});

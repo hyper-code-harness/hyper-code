@@ -6,6 +6,7 @@
  * @param opts.instructions Optional focus instructions appended to the handoff summarizer prompt.
  * @param opts.job Internal maintenance job id and lease token; activation and job completion commit together.
  * @param opts.signal Cancellation signal for a leased maintenance attempt.
+ * @param opts.runToken Token of the agent's own running turn: compacts mid-turn (agent.run between tool batches) instead of requiring an idle agent.
  */
 export default async function (
     ctx: Context,
@@ -19,9 +20,17 @@ export default async function (
         job?: { id: string; token: string };
         /** Cooperative cancellation of the summarizer request. */
         signal?: AbortSignal;
+        /** Token of the agent's own running turn: compacts mid-turn instead of requiring an idle agent. */
+        runToken?: string;
     },
 ): Promise<{ status: "compacted" | "not_needed" | "stale"; revision?: number; tokensBefore: number; tokensAfter?: number; keptMessages?: number; summary?: string }> {
     const parent = opts.agent;
+    // Idle compaction owns a stopped agent; mid-turn compaction (agent.run, between tool batches or after a
+    // context overflow) is called by the running turn itself and is fenced by that turn's token instead.
+    const runToken = opts.runToken && /^[0-9a-f-]{36}$/i.test(opts.runToken) ? opts.runToken : null;
+    if (opts.runToken && !runToken) throw new Error("compactContext: invalid runToken");
+    const runGuard = runToken ? `run_state = 'running' AND run_token = '${runToken}'` : "run_state = 'idle' AND run_token IS NULL";
+    const ownsRow = (r: any) => runToken ? r?.run_state === "running" && r?.run_token === runToken : r?.run_state === "idle";
     // Enqueue, normal claims and compaction writes use the same row lock. The
     // following job read is a fresh statement, not a stale NOT EXISTS snapshot.
     const lockedWrite = async (fn: () => Promise<{ changes: number }>, existingDraft = false): Promise<{ changes: number }> =>
@@ -42,9 +51,9 @@ export default async function (
     const isImage = (p: any) => p && typeof p === "object" && (p.type === "image" || p.type === "image_url" || p.type === "input_image");
     const stripImages = (c: any) => Array.isArray(c) ? c.map((p: any) => isImage(p) ? { type: "text", text: "[image omitted]" } : p) : c;
     const compactMessage = (m: any) => ({ role: m.role, content: stripImages(m.content), ...(m.message_type ? { message_type: m.message_type } : {}), ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}), ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}) });
-    const row = ((await ctx.fns.procs.db.select({ sql: "SELECT updated_at, run_state, sleep_context FROM agents WHERE id = ? AND archived_at IS NULL", params: [parent.id] })) as any[])[0];
+    const row = ((await ctx.fns.procs.db.select({ sql: "SELECT updated_at, run_state, run_token, sleep_context FROM agents WHERE id = ? AND archived_at IS NULL", params: [parent.id] })) as any[])[0];
     if (!row) throw new Error("agent not found");
-    if (row.run_state !== "idle") throw new Error("agent is running");
+    if (!ownsRow(row)) throw new Error(runToken ? "agent run is no longer current" : "agent is running");
     const sleep = ctx.fns.agent.normalizeSleepContext({ sleepContext: row.sleep_context });
     if (sleep?.draftRevision != null) throw new Error("compaction already running");
     const oldHead = sleep?.activeRevision ?? null;
@@ -108,7 +117,7 @@ export default async function (
     // Keep an immutable CAS snapshot: generation is mutated with summary/status below.
     const draftJson = JSON.stringify(draftContext);
     const draftAt = Date.now();
-    const drafted = await lockedWrite(async () => await ctx.fns.procs.db.run({ sql: "UPDATE agents SET sleep_context = ?::jsonb, updated_at = ? WHERE id = ? AND updated_at = ? AND run_state = 'idle' AND run_token IS NULL AND archived_at IS NULL AND sleep_context->>'draftRevision' IS NULL", params: [draftJson, draftAt, parent.id, Number(row.updated_at)] }));
+    const drafted = await lockedWrite(async () => await ctx.fns.procs.db.run({ sql: `UPDATE agents SET sleep_context = ?::jsonb, updated_at = ? WHERE id = ? AND updated_at = ? AND ${runGuard} AND archived_at IS NULL AND sleep_context->>'draftRevision' IS NULL`, params: [draftJson, draftAt, parent.id, Number(row.updated_at)] }));
     if (!drafted.changes) { await ctx.fns.session.archive({ id: child.id }).catch(() => undefined); return { status: "stale", tokensBefore }; }
     parent.sleepContext = draftContext;
     await ctx.fns.session.appendEventWithHtml({ id: parent.id, type: "compaction_start", payload: { revision } });
@@ -141,10 +150,10 @@ export default async function (
       await ctx.fns.session.appendMessage({ id: child.id, message: summaryMessage });
       // All own rows, excluded ones too: the same count the activation UPDATE checks.
       const currentCount = Number(((await ctx.fns.procs.db.select({ sql: "SELECT COUNT(*) AS n FROM messages WHERE agent_id = ?", params: [parent.id] })) as any[])[0]?.n ?? 0);
-      const currentRow = ((await ctx.fns.procs.db.select({ sql: "SELECT updated_at, run_state, sleep_context FROM agents WHERE id = ?", params: [parent.id] })) as any[])[0];
+      const currentRow = ((await ctx.fns.procs.db.select({ sql: "SELECT updated_at, run_state, run_token, sleep_context FROM agents WHERE id = ?", params: [parent.id] })) as any[])[0];
       const currentSleep = ctx.fns.agent.normalizeSleepContext({ sleepContext: currentRow?.sleep_context });
       const currentHistory = await ctx.fns.agent.contextHistory({ id: parent.id });
-      const valid = JSON.stringify(currentHistory.messages) === sourceFingerprint && currentRow?.run_state === "idle" && currentCount === sourceFrontier && currentSleep?.draftRevision === revision && currentSleep?.activeRevision === oldHead;
+      const valid = JSON.stringify(currentHistory.messages) === sourceFingerprint && ownsRow(currentRow) && currentCount === sourceFrontier && currentSleep?.draftRevision === revision && currentSleep?.activeRevision === oldHead;
       if (!valid) {
         generation.status = "stale"; generation.summary = summary;
         const stale = { ...draftContext, draftRevision: null, draftOwner: null, generations: draftContext.generations.map((g: any) => g.revision === revision ? generation : g) };
@@ -158,7 +167,7 @@ export default async function (
         // Detect same-row-count edits and edits to the inherited fork prefix too.
         const latest = await ctx.fns.agent.contextHistory({ id: parent.id });
         if (JSON.stringify(latest.messages) !== sourceFingerprint) return { changes: 0 };
-        const changed = await ctx.fns.procs.db.run({ sql: "UPDATE agents SET sleep_context = ?::jsonb, updated_at = ? WHERE id = ? AND updated_at = ? AND run_state = 'idle' AND run_token IS NULL AND archived_at IS NULL AND sleep_context = ?::jsonb AND (SELECT COUNT(*) FROM messages WHERE agent_id = ?) = ?", params: [JSON.stringify(next), generation.activatedAt, parent.id, Number(currentRow.updated_at), draftJson, parent.id, sourceFrontier] });
+        const changed = await ctx.fns.procs.db.run({ sql: `UPDATE agents SET sleep_context = ?::jsonb, updated_at = ? WHERE id = ? AND updated_at = ? AND ${runGuard} AND archived_at IS NULL AND sleep_context = ?::jsonb AND (SELECT COUNT(*) FROM messages WHERE agent_id = ?) = ?`, params: [JSON.stringify(next), generation.activatedAt, parent.id, Number(currentRow.updated_at), draftJson, parent.id, sourceFrontier] });
         if (changed.changes && opts.job) await ctx.fns.procs.db.run({ sql: "UPDATE jobs SET status='succeeded',outcome_reason='compacted',result=?::jsonb,finished_at=?,updated_at=?,next_at=NULL,lease_token=NULL,lease_expires_at=NULL WHERE id=? AND lease_token=?", params: [JSON.stringify({ revision,tokensBefore,tokensAfter }),Date.now(),Date.now(),opts.job.id,opts.job.token] });
         return changed;
       }, true);

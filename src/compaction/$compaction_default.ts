@@ -43,15 +43,21 @@ export default async function (ctx: Context, _session: Session | null, opts: Par
     let start = 0;
     while (start < history.length - 1 && (size > budget || history[start]?.role === "tool")) size -= sizes[start++]!;
     history = history.slice(start);
+    // Some providers answer an oversized request with an empty reply instead of an error (kimi at 1.3M tokens
+    // failed four compactions in a row this way): treat it as overflow, a few times at most.
+    let empties = 0;
     for (;;) {
         opts.signal?.throwIfAborted();
         try {
             const call = await ctx.fns.llm.call({ model: opts.model, sessionId: opts.sessionId, system, user: JSON.stringify(history) });
             const summary = String(call.text ?? "").trim();
-            if (!summary) throw new Error("compaction summary was empty");
+            if (!summary) throw Object.assign(new Error("compaction summary was empty"), { emptySummary: true });
             return { message: { role: "user", content: SUMMARY_PREFIX + "\n" + summary, message_type: "compaction_summary" }, summary };
         } catch (error: any) {
-            if (!OVERFLOW.test(String(error?.message ?? error)) || history.length <= 1) throw error;
+            const empty = error?.emptySummary === true && ++empties <= 3;
+            if (!(empty || OVERFLOW.test(String(error?.message ?? error))) || history.length <= 1) throw error;
+            // An empty answer drops the older half: one item at a time would not change what the model sees.
+            if (empty) history = history.slice(Math.floor(history.length / 2) - 1);
             // Trim from the beginning (keeps the recent, most relevant part) and
             // never leave a tool result without the call that produced it.
             history = history.slice(1);

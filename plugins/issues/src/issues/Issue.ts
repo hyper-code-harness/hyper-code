@@ -1,0 +1,22 @@
+export type Issue = {
+    id: number;
+    key: string;
+    projectId: string;
+    number: number;
+    title: string;
+    body: string;
+    status: string;
+    category: types.issues.StatusDef["category"];
+    priority: number;
+    labels: string[];
+    parentKey: string | null;
+    milestoneId: number | null;
+    dueAt: string | null;
+    assignees: string[];
+    createdBy: string;
+    position: number | null;
+    closedAt: string | null;
+    archivedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+};

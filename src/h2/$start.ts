@@ -16,7 +16,7 @@ import { mkdir } from "node:fs/promises";
 
 /** Start the HTTPS/HTTP2 listener that proxies into the main Bun server in-process. */
 export default async function (ctx: Context, _session: Session | null, _opts?: {}) {
-    const cfg = ctx.fns.procs.config.resolve({ module: "h2" }) as { enabled: string; redirect: string; port: number; host: string; http1: string };
+    const cfg = ctx.fns.procs.config.resolve({ module: "h2" }) as { enabled: string; redirect: string; port: number; host: string; http1: string; cert: string; key: string; publicUrl: string };
     const on = (v: unknown) => !/^(0|false|off|no)$/i.test(String(v ?? "").trim());
     const port = Number(cfg.port);
     if (!on(cfg.enabled) || !port) {
@@ -36,25 +36,23 @@ export default async function (ctx: Context, _session: Session | null, _opts?: {
     }
     const [key, cert] = await Promise.all([Bun.file(keyPath).text(), Bun.file(certPath).text()]);
 
-    // Tailscale name: a real Let's Encrypt certificate from `tailscale cert`, so
-    // devices on the tailnet (iPad, phone) trust https://<mac>.<tailnet>.ts.net:3443
-    // without installing anything. Without Tailscale the self-signed one is used.
-    // `tailscale cert` renews only when needed, so running it on every start is cheap.
-    const tsName = await tailscaleName();
-    let hasTsCert = false;
-    if (tsName) {
-        const tsCert = `${dir}/ts.pem`, tsKey = `${dir}/ts-key.pem`;
-        const p = Bun.spawn(["tailscale", "cert", "--cert-file", tsCert, "--key-file", tsKey, tsName], { stdout: "ignore", stderr: "pipe" });
-        const code = await Promise.race([p.exited, Bun.sleep(30_000).then(() => { p.kill(); return -1; })]);
-        if (code !== 0) ctx.fns.procs.log.warn({ event: "h2.tailscale-cert", msg: `tailscale cert failed (${code}); using the existing file if any` });
-        if (await Bun.file(tsCert).exists()) hasTsCert = true;
+    // A certificate of the environment (hypermesh, mkcert, a corporate CA, `tailscale cert`, …) when H2_CERT and
+    // H2_KEY name its files; otherwise the self-signed localhost one. Hyper never asks a VPN for names or certificates.
+    let primary = { key, cert };
+    if (cfg.cert && cfg.key) {
+        try { primary = { cert: await Bun.file(cfg.cert).text(), key: await Bun.file(cfg.key).text() }; }
+        catch { ctx.fns.procs.log.warn({ event: "h2.cert", msg: `H2_CERT/H2_KEY could not be read; using the self-signed localhost certificate` }); }
     }
+    // The address browsers use for this listener. Redirecting there is only safe when it reaches the bind address.
+    let publicUrl: string | null = null;
+    if (cfg.publicUrl) {
+        try { publicUrl = new URL(cfg.publicUrl).origin; }
+        catch { ctx.fns.procs.log.warn({ event: "h2.public-url", msg: `H2_PUBLIC_URL is not a URL; no redirect` }); }
+    }
+    const loopbackBind = /^(127\.|::1$|localhost$)/.test(String(cfg.host));
+    if (publicUrl && loopbackBind && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(publicUrl).hostname))
+        ctx.fns.procs.log.warn({ event: "h2.public-url", msg: `H2_PUBLIC_URL ${publicUrl} is not a loopback name, but H2_HOST=${cfg.host} listens on loopback only: browsers sent there reach this listener only through a proxy in front` });
 
-    // With Tailscale the listener serves ONLY the tailnet certificate. Choosing
-    // a certificate per SNI name dropped ALPN in Bun, so the tailnet name silently
-    // fell back to HTTP/1.1. On this Mac use https://<mac>.<tailnet>.ts.net:3443
-    // too; https://localhost:3443 then shows a name mismatch (tests ignore it).
-    const primary = hasTsCert ? { key: await Bun.file(`${dir}/ts-key.pem`).text(), cert: await Bun.file(`${dir}/ts.pem`).text() } : { key, cert };
     const server = http2.createSecureServer({
         // HTTP/1.1 is always negotiable: browsers open WebSockets over a separate
         // HTTP/1.1 connection (no RFC 8441 here), so refusing it at ALPN silently
@@ -79,7 +77,7 @@ export default async function (ctx: Context, _session: Session | null, _opts?: {
         headers.set("host", authority);
         // Mark the request as proxied. Loopback-only endpoints (/procs/repl,
         // /external/*, the sidebar bridge) reject forwarded traffic, so the REPL is
-        // never reachable over the tailnet even though this listener is.
+        // never reachable through this listener, whatever network it is exposed on.
         headers.set("x-forwarded-for", req.socket?.remoteAddress ?? "unknown");
         headers.set("x-forwarded-proto", "https");
         const abort = new AbortController();
@@ -123,22 +121,12 @@ export default async function (ctx: Context, _session: Session | null, _opts?: {
     // WebSockets arrive as HTTP/1.1 upgrades (no RFC 8441 over h2); see h2/wsProxy.
     server.on("upgrade", (req: any, socket: any, head: any) => ctx.fns.h2.wsProxy({ req, socket, head }));
     await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(port, cfg.host || "127.0.0.1", () => ok()); });
-    ctx.fns.procs.log.info({ event: "h2.started", msg: `https://${tsName && hasTsCert ? tsName : "localhost"}:${port} (HTTP/2${on(cfg.http1) ? " + HTTP/1.1" : " only, HTTP/1.1 for WebSockets"}, experimental)` });
+    ctx.fns.procs.log.info({ event: "h2.started", msg: `https://${cfg.host}:${port}${publicUrl ? ` as ${publicUrl}` : ""} (HTTP/2${on(cfg.http1) ? " + HTTP/1.1" : " only, HTTP/1.1 for WebSockets"}, experimental)` });
     // Prove the WebSocket path end to end once; a failure is logged, never fatal.
-    void ctx.fns.h2.wsSelfCheck({ port, servername: hasTsCert ? tsName ?? undefined : undefined })
+    void ctx.fns.h2.wsSelfCheck({ port, servername: publicUrl ? new URL(publicUrl).hostname : undefined })
         .then((r) => r.ok
             ? ctx.fns.procs.log.info({ event: "h2.ws-ok", msg: `WebSocket upgrade through https port ${port}: ${r.detail}` })
             : ctx.fns.procs.log.warn({ event: "h2.ws-blocked", msg: `WebSocket upgrade through https port ${port} failed: ${r.detail} — live view and other $ws_ endpoints will not work on this address` }))
         .catch(() => {});
-    return { server, port, tsName: hasTsCert ? tsName : null, redirect: on(cfg.redirect) };
-}
-
-// This machine's MagicDNS name, or null without Tailscale.
-async function tailscaleName(): Promise<string | null> {
-    try {
-        const p = Bun.spawn(["tailscale", "status", "--json"], { stdout: "pipe", stderr: "ignore" });
-        const out = await Promise.race([new Response(p.stdout).text(), Bun.sleep(5_000).then(() => { p.kill(); return ""; })]);
-        const name = String(JSON.parse(out || "{}")?.Self?.DNSName ?? "").replace(/\.$/, "");
-        return name || null;
-    } catch { return null; }
+    return { server, port, publicUrl, redirect: !!publicUrl && on(cfg.redirect) };
 }

@@ -37,6 +37,25 @@ test("does not mount a user layer when USER_PLUGINS is absent", async () => {
     expect(ctx.fns.procs.modules.list({}).some((module: any) => module.source === "user")).toBe(false);
 });
 
+test("a user plugin replaces the official plugin of the same name", async () => {
+    const officialRoot = mkdtempSync(join(tmpdir(), "hyper-official-plugins-"));
+    const official = join(officialRoot, "hello-user");
+    mkdirSync(join(official, "src", "userhello"), { recursive: true });
+    writeFileSync(join(official, "package.json"), JSON.stringify({ name: "hello-user", private: true, type: "module", procs: { src: "src", description: "Official twin" } }));
+    writeFileSync(join(official, "src", "userhello", "ping.ts"),
+        "export default async function () { return { value: 'official' }; }\n");
+    const root = userRoot();
+    try {
+        const ctx = await testCtx({ env: { USER_PLUGINS: root, PROCS_PLUGINS: officialRoot } });
+        const mounted = ctx.fns.procs.modules.list({}).filter((module: any) => module.name === "hello-user");
+        expect(mounted.map((module: any) => module.source)).toEqual(["user"]);
+        expect(await (ctx.fns as any).userhello.ping({ value: "mine" })).toEqual({ value: "mine" });
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(officialRoot, { recursive: true, force: true });
+    }
+});
+
 test("rejects user plugin function collisions", async () => {
     const root = userRoot("collision");
     const plugin = join(root, "collision");

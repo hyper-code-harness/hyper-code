@@ -226,6 +226,18 @@ export default async function (ctx: Context, session: Session | null, _opts?: {}
         });
     }
 
+    // A USER_PLUGINS child named like an official/platform plugin replaces it: the
+    // person's own copy wins and the shipped one is not mounted at all, so the
+    // boot-time collision guard never sees two `issues` plugins and an update that
+    // adds a same-named official plugin cannot stop a Hyper from starting.
+    const userNames = new Set(out.filter(r => r.source === "user").map(r => r.name));
+    for (let i = out.length - 1; i >= 0; i--) {
+        const r = out[i]!;
+        if (r.source === "user" || !userNames.has(r.name) || !(r.plugin || r.source === "official" || r.source === "platform")) continue;
+        console.warn(`[modules] ${r.name}: USER_PLUGINS/${r.name} replaces the ${r.source} plugin of the same name`);
+        out.splice(i, 1);
+    }
+
     let selected = out;
     if (registry) {
         // Only metadata has been read above. No plugin module has been imported.

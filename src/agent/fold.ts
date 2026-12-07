@@ -80,8 +80,19 @@ export default async function (
     // Tool pairs: every call inside has its result inside, every result inside has its call inside.
     const callIds = new Set(piece.flatMap((m: any) => callsOf(m).map((c: any) => String(c.id))));
     const resultIds = new Set(piece.filter((m: any) => m.role === "tool").map((m: any) => String(m.tool_call_id)));
-    if (!single) for (const c of callIds) if (!resultIds.has(c)) return { ok: false, reason: `a tool call inside has its result after #${to}: extend "to" or start later` };
-    if (!single) for (const r of resultIds) if (!callIds.has(r)) return { ok: false, reason: `a tool result inside answers a call before #${from}: start earlier` };
+    // A refusal names the row on the other side and the range that would work, so the caller does not hunt for it.
+    if (!single) for (const c of callIds) if (!resultIds.has(c)) {
+        const res = rows.find((m: any) => m.role === "tool" && String(m.tool_call_id) === c && m.idx > to);
+        return { ok: false, reason: res
+            ? `a tool call inside has its result at #${res.idx}, after #${to}: try from #${from} to #${res.idx}`
+            : `a tool call inside has no result yet: end the piece before it` };
+    }
+    if (!single) for (const r of resultIds) if (!callIds.has(r)) {
+        const call = rows.find((m: any) => m.idx < from && callsOf(m).some((x: any) => String(x.id) === r));
+        return { ok: false, reason: call
+            ? `a tool result inside answers the call at #${call.idx}, before #${from}: try from #${call.idx} to #${to}`
+            : `a tool result inside answers a call before #${from}: start earlier` };
+    }
     if (lastHuman && Number(lastHuman.idx) >= from && Number(lastHuman.idx) <= to) {
         const answeredAfter = rows.some((m: any) => m.idx > Number(lastHuman.idx) && m.role === "assistant" && String(m.content ?? "").trim());
         if (!answeredAfter) return { ok: false, reason: `#${lastHuman.idx} is the person's newest message and is not answered yet` };

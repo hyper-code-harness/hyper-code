@@ -45,7 +45,7 @@ export default async function (
         `[sleep turn] The person has been silent for ${cfg.pauseSec} s. This is a private turn to tidy your context; nothing you write here reaches the chat.`,
         `Since your last cleanup the context grew +${k(view.numbers.sinceCleanup)} (total ${k(view.numbers.total)}${view.numbers.window ? ` of ${k(view.numbers.window)}` : ""}).`,
         `First write to memory (memory.write) what should outlive these pieces: decisions and why, pitfalls, how things work, agreements with the person.`,
-        `Then fold finished pieces whose raw output you no longer need (fold; a single large tool result too) — or keep everything, that is a fine answer.`,
+        `Then fold finished pieces whose raw output you no longer need — or keep everything, that is a fine answer. This turn runs in a copy: pass the real agent's id, agentId: "${id}" (not agent.id), to ctx.fns.agent.fold / recall / unfold / folds / historySql.`,
         `Do not start new work, do not message anyone, do not change files. When done, reply with one line: what you folded or kept, and why.`,
     ].join("\n");
     let status: "applied" | "nothing" | "discarded" = "nothing";

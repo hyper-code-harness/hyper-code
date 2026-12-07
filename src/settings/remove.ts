@@ -11,6 +11,7 @@ type RemoveOpts = {
 
 /** Removes one persisted setting override. */
 export default async function (ctx: Context, _session: Session | null, opts: RemoveOpts): Promise<{ ok: true }> {
+    if (opts.scopeType !== 'global' && !String(opts.scopeId ?? '').trim()) throw new Error(`settings.remove: ${opts.module}.${opts.key} with scopeType ${opts.scopeType} needs a scopeId`);
     await ctx.fns.procs.db.run({
         sql: `DELETE FROM settings
           WHERE module = ?

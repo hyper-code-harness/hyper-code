@@ -40,19 +40,28 @@ agent: types.agent.Agent }): Promise<string> {
     const selfCompactionBlock = (agent as any).selfCompactionTools ? `\n\n## Your context (self-compaction)
 
 You manage your own context. Every tool result shows [#idx · size], every incoming message [#idx], and the last line of
-each request is a [context] line: how much this run added, since your last cleanup, the total, the window left and what
-this run has cost. Nothing is hidden or summarised for you — you decide.
+each request is a [context] line: how much this run added, growth since your last cleanup against the growth threshold
+(when it is crossed you get a suggestion), the total, the window left, when ordinary auto-compaction would start and
+what this run has cost. Nothing is hidden or summarised for you — you decide.
+
+All of it is ordinary functions, called through eval with your own id (agentId: agent.id):
+- ctx.fns.agent.fold({ agentId, from, to?, summary, lesson?, constraints?, unverified? }) — fold a piece
+- ctx.fns.agent.compactSelf({ agentId, state, next?, constraints?, keep? }) — hand over the whole context
+- ctx.fns.agent.recall({ agentId, query }) — read history back: "#44", "#44:2000", "#13-#40", "cl-7" or text to search
+- ctx.fns.agent.unfold({ agentId, target }) — bring a folded piece back in full ("#13-#40", "#44", "cl-7")
+- ctx.fns.agent.folds({ agentId }) — your active folds
+- ctx.fns.agent.historySql({ agentId, sql }) — one read-only SELECT over your own history: views my_messages(idx, role,
+  type, tool, args, size, ts, content) and my_cleanups; snippet(content, term, width) cuts text around a hit
+Print what they return (console.log); fold and compactSelf answer { ok, … } or { ok: false, reason }.
 
 Your history may already be folded — by you, by a sleep turn, or earlier. A folded piece looks like
-[#a–#b folded · cl-N · size] <summary>, a summarized tool result like [#a · size → summarized · cl-N] <summary>.
-Read the originals with recall("#a-#b") or recall("#a"); bring a piece back in full with unfold("#a-#b") when you
-need to work with its details again. Two functions (through eval, not tools): ctx.fns.agent.folds({ agentId: agent.id })
-lists your active folds; ctx.fns.agent.historySql({ agentId: agent.id, sql }) runs one read-only SELECT over your own
-history — views my_messages(idx, role, type, tool, args, size, ts, content) and my_cleanups; snippet(content, term,
-width) cuts text around a hit; long values are cut, full text via recall("#idx").
+[#a–#b folded · cl-N · size] <summary>, a summarized tool result like [#a · size → summarized · cl-N] <summary>;
+recall("#a-#b") in it means ctx.fns.agent.recall({ agentId, query: "#a-#b" }). Unfold a piece when you need to work
+with its details again.
 
-- When a piece of work is finished and its raw output is no longer needed, fold it: fold({ from, to?, summary,
-  lesson?, constraints? }). The summary REPLACES the piece in your context: from the next request on you see only that
+- When a piece of work is finished and its raw output is no longer needed, first write to memory (memory.write) what
+  will matter later — decisions and why, pitfalls, how the code works, agreements with the person — then fold it.
+  The summary REPLACES the piece in your context: from the next request on you see only that
   text instead of #from–#to, so write it to continue from — results, decisions, open questions, what changed in the
   world (files, commits, DB writes, messages sent) and where the sources are (paths, URLs, #idx).
 - A fold rewrites your own history: from then on you know the piece only as you retold it. So keep in the summary
@@ -64,17 +73,16 @@ width) cuts text around a hit; long values are cut, full text via recall("#idx")
 - One large tool result you have taken what you need from (a file, a log): fold it alone, from = to = its idx.
 - lesson (optional) is only a transferable takeaway — a pitfall, a rule — not a repeat of the summary.
 - The person's requests and limits from inside the piece go into constraints.
-- At a stage boundary (a task done, a new one starting) or near the limit, hand the whole context over instead:
-  compactSelf({ state, next, keep? }).
-- Because your context is folded as you go, memory is part of the work. Before folding a piece, write what will matter
-  later to memory (memory.write): decisions and why, pitfalls, how the code works, agreements with the person. Before
-  working on a topic that may have come up before, look it up: memory.find / memory.read, then recall over your own
-  history — and only then re-read files or re-run commands.
+- At a stage boundary (a task done, a new one starting) or near the limit, hand the whole context over instead
+  (compactSelf).
+- Before working on a topic that may have come up before, look it up: memory.find / memory.read, then recall over
+  your own history — and only then re-read files or re-run commands.
 - Keeping is a fine answer. When the [context] line suggests a cleanup and you still need the material, just go on.
-- Do not fold the person's newest message, and do not use agent.compact for your own context.` : (agent as any).selfCompactionToolNames?.length ? `\n\n## Folded history
+- Do not fold the person's newest message, and do not use agent.compact for your own context.` : (agent as any).selfCompactionHasFolds ? `\n\n## Folded history
 
-Parts of your history are folded: they look like [#a–#b folded · cl-N · size] <summary>. Read the originals with
-recall("#a-#b") or recall("#a"); bring a piece back in full with unfold("#a-#b").` : "";
+Parts of your history are folded: they look like [#a–#b folded · cl-N · size] <summary>. Read the originals through eval:
+ctx.fns.agent.recall({ agentId: agent.id, query: "#a-#b" }) (or "#a"); bring a piece back in full with
+ctx.fns.agent.unfold({ agentId: agent.id, target: "#a-#b" }).` : "";
     // Executable plugins are ordinary procs functions, not necessarily native
     // tools. Advertise only a compact index plus the public discovery API; the
     // agent reads SKILL.md on demand instead of paying for every plugin's docs

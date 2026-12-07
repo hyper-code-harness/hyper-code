@@ -105,3 +105,16 @@ test("selfCompactionView: labels foldable rows, reports growth, keeps a baseline
     const third = await ctx.fns.agent.selfCompactionView({ agent, messages: [msgs[0]] });
     expect(third.numbers.sinceCleanup).toBe(0);
 });
+
+test("setSelfCompaction refuses a wrong call instead of writing a global override", async () => {
+    const ctx: any = await mkTestCtx();
+    const a = await ctx.fns.agent.start({ model: "mock:x" });
+    const id = a.id ?? a.agent?.id;
+    await expect(ctx.fns.agent.setSelfCompaction({ agentId: id, enabled: true })).rejects.toThrow(/unknown option agentId/);
+    await expect(ctx.fns.agent.setSelfCompaction({ id: "", enabled: true })).rejects.toThrow(/id is required/);
+    await expect(ctx.fns.agent.setSelfCompaction({ id: "nope-xyz", enabled: true })).rejects.toThrow(/no agent/);
+    await expect(ctx.fns.settings.set({ module: "agent", scopeType: "agent", key: "selfCompaction", value: true })).rejects.toThrow(/needs a scopeId/);
+    const rows = await ctx.fns.procs.db.select({ sql: "SELECT scope_id FROM settings WHERE key = 'selfCompaction'", params: [] });
+    expect(rows).toEqual([]);
+    expect((await ctx.fns.agent.setSelfCompaction({ id, enabled: true })).enabled).toBe(true);
+});

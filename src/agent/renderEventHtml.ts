@@ -291,9 +291,8 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
     if (ev.type === "cleanup") {
         const kt = (n: any) => n == null ? "?" : `${Math.round(Number(n) / 1000)}K`;
         const folds = (ev.folds ?? []).map((f: any) => `#${f[0]}–#${f[1]}`).join(", ");
-        // A fold the agent called itself is already a chip in its tool run; "kept everything" is noise. The line stays
-        // for what has no call in this chat: a sleep turn's folds, an undo, an unfold from the card.
-        if (ev.status === "nothing" || (ev.status === "applied" && ev.reason !== "sleep")) return "";
+        // Folds run through eval, so this line is the chip of a cleanup; "kept everything" is noise.
+        if (ev.status === "nothing") return "";
         const what = ev.status === "applied" ? `folded ${folds}` : ev.status === "undone" ? "undone" : String(ev.status ?? "");
         const open = `<button type="button" class="link text-2xs" hx-popup="chat.cleanupPopup" hx-popup-params='${esc(JSON.stringify({ agentId: String(ev.agentId ?? (ev as any).agent_id ?? ""), cleanupId: Number(ev.cleanupId) }))}'>details</button>`;
         return eventCard({ title: `🧹 cleanup cl-${esc(ev.cleanupId)} · ${esc(what)}${ev.status === "applied" && ev.saved ? ` · −${kt(ev.saved)}` : ""}`, icon: "broom", tone: "neutral", body: open });

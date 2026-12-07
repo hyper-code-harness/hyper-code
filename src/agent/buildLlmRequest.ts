@@ -27,18 +27,16 @@ export default async function (
     agent: types.agent.Agent },
 ): Promise<{ system: string; messages: any[]; /** Exclusive canonical-message boundary before transient continuation instructions. */ cacheableMessageCount: number }> {
     const { agent } = opts;
-    // Self-compaction adds its tools (fold, recall, folds) to the prompt and the wire; wireTools reads this flag.
+    // Self-compaction adds a prompt section; fold/unfold/recall/compactSelf are ordinary functions called through eval.
     (agent as any).selfCompactionTools = await Promise.resolve()
         .then(() => ctx.fns.agent.selfCompactionConfig?.({ agentId: agent.id, model: agent.model }))
         .then((c: any) => c?.enabled === true).catch(() => false);
-    // The tools that ship this request: all of them while the mode is on; with the mode off but folds still active,
-    // the ones that read and undo them — a folded piece must never be out of reach.
+    // With the mode off but folds still active, a short section says how to read and undo them.
     const hasFolds = !(agent as any).selfCompactionTools && await Promise.resolve()
         .then(() => ctx.fns.procs.db.select({ sql: "SELECT 1 FROM agent_folds WHERE agent_id = ? AND undone_at IS NULL LIMIT 1", params: [agent.id] }))
         .then((r: any) => Array.isArray(r) && r.length > 0).catch(() => false);
-    (agent as any).selfCompactionToolNames = (agent as any).selfCompactionTools
-        ? ["fold", "compactSelf", "unfold", "recall"]
-        : hasFolds ? ["unfold", "recall"] : [];
+    (agent as any).selfCompactionHasFolds = hasFolds;
+    (agent as any).selfCompactionToolNames = [];
     const fullPrompt = await ctx.fns.agent.fullSystemPrompt({ agent });
     // History and the active compaction are applied in ONE place: a fork's
     // inherited prefix plus its own rows, with the checkpoint's tail counted in

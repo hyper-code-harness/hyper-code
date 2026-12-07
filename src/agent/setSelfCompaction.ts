@@ -15,6 +15,13 @@ export default async function (
         enabled: boolean | null;
     },
 ): Promise<{ enabled: boolean; override: boolean | null }> {
+    // Fail loudly on a wrong call: an empty id once wrote the override with scope_id '' — the mode for everyone.
+    const extra = Object.keys(opts ?? {}).filter((k) => k !== "id" && k !== "enabled");
+    if (extra.length) throw new Error(`agent.setSelfCompaction: unknown option ${extra.join(", ")} — pass { id, enabled }`);
+    if (typeof opts.id !== "string" || !opts.id.trim()) throw new Error("agent.setSelfCompaction: id is required — pass { id, enabled }");
+    if (opts.enabled !== true && opts.enabled !== false && opts.enabled !== null) throw new Error("agent.setSelfCompaction: enabled must be true, false or null");
+    const exists = (await ctx.fns.procs.db.select({ sql: "SELECT 1 FROM agents WHERE id = ?", params: [opts.id] }) as any[]).length > 0;
+    if (!exists) throw new Error(`agent.setSelfCompaction: no agent ${opts.id}`);
     if (opts.enabled === null) await ctx.fns.settings.remove({ module: "agent", scopeType: "agent", scopeId: opts.id, key: "selfCompaction" });
         else await ctx.fns.settings.set({ module: "agent", scopeType: "agent", scopeId: opts.id, key: "selfCompaction", value: opts.enabled === true });
         const cfg = await ctx.fns.agent.selfCompactionConfig({ agentId: opts.id });

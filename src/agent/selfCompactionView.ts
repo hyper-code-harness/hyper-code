@@ -107,7 +107,7 @@ export default async function (
     const M = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : k(n);
     const parts = [
         `this run +${k(run)}`,
-        `since last cleanup +${k(sinceCleanup)} (threshold ${k(cfg.deltaTokens)})`,
+        `since last cleanup +${k(sinceCleanup)} (suggestion at +${k(cfg.deltaTokens)} growth)`,
         window ? `total ${k(total)} of ${k(window)} · ${Math.max(0, Math.round((1 - total / window) * 100))}% of window left` : `total ${k(total)}`,
         autoAt ? `auto-compaction at ${k(autoAt)} (${k(Math.max(0, autoAt - total))} to go)` : null,
         spent.requests ? `spent this run: ${spent.requests} request${spent.requests === 1 ? "" : "s"} · ${M(spent.input)} input${spent.input ? ` (${Math.round(spent.cached / spent.input * 100)}% cached)` : ""}` : null,
@@ -128,10 +128,10 @@ export default async function (
     let reason: string | null = null;
     if (critical && !askedCritical) {
         reason = "critical";
-        line += `\n[context] ${window ? Math.max(0, Math.round((1 - total / window) * 100)) : "?"}% of the window left — ordinary auto-compaction comes next. Fold what is finished now (fold, or compactSelf for everything so far; memory.write)${largest ? `; largest since the last cleanup: ${largest}` : ""}. Then continue the task.`;
+        line += `\n[context] ${window ? Math.max(0, Math.round((1 - total / window) * 100)) : "?"}% of the window left — ordinary auto-compaction comes next. Write what matters to memory, then fold what is finished now (ctx.fns.agent.fold, or ctx.fns.agent.compactSelf for everything so far)${largest ? `; largest since the last cleanup: ${largest}` : ""}. Then continue the task.`;
     } else if (lastUsage && firstOfRun && sinceCleanup >= cfg.deltaTokens) {
         reason = "end_of_run";
-        line += `\n[context] The context grew +${k(sinceCleanup)} since the last cleanup${largest ? `; largest: ${largest}` : ""}. You decide: if a piece is finished and its raw output is no longer needed, fold it (fold / memory.write) before you go on; if you still need it, keep it — that is a fine answer, and you will not be asked again until another +${k(cfg.deltaTokens)}. Then answer the message as usual.`;
+        line += `\n[context] The context grew +${k(sinceCleanup)} since the last cleanup${largest ? `; largest: ${largest}` : ""}. You decide: if a piece is finished and its raw output is no longer needed, first write what matters to memory, then fold it (ctx.fns.agent.fold) before you go on; if you still need it, keep it — that is a fine answer, and you will not be asked again until another +${k(cfg.deltaTokens)}. Then answer the message as usual.`;
     }
     if (reason) {
         await ctx.fns.agent.openCleanup({ agentId: agent.id, reason, beforeTokens: total }).catch(() => undefined);

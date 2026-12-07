@@ -15,6 +15,8 @@ type SetOpts = {
 
 /** Creates or updates one persisted setting override; refuses an instance (global) key fixed by a $settings_ file. */
 export default async function (ctx: Context, _session: Session | null, opts: SetOpts): Promise<{ ok: true }> {
+    // A scoped setting without its scope id would land on scope_id '' and act for every agent/user/project.
+    if (opts.scopeType !== 'global' && !String(opts.scopeId ?? '').trim()) throw new Error(`settings.set: ${opts.module}.${opts.key} with scopeType ${opts.scopeType} needs a scopeId`);
     if (opts.scopeType === 'global' && !opts.scopeId) {
         const fixed = (await ctx.fns.settings.files({})).values[`${opts.module}.${opts.key}`];
         if (fixed) throw new Error(`${opts.module}.${opts.key} is fixed by ${fixed.path} — change it in that file (one place per value)`);

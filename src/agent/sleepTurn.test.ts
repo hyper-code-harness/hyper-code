@@ -30,9 +30,11 @@ test("sleepTurn: a hidden fork folds the parent's piece, closes the cleanup, lea
     const ctx: any = await mkTestCtx();
     const { id, h, a2 } = await grown(ctx);
     await ctx.fns.session.mutateScratchpad({ id, mutate: (s: any) => { s.mockLLM = { turns: [
-        { toolCalls: [{ name: "fold", args: { from: h, to: a2, summary: "Logs read: timeout in claim." } }] },
+        { toolCalls: [{ name: "eval", args: { code: "fold" } }] },
         { text: "Folded the log reading." },
     ] }; } });
+    // The fork folds through eval (no fold tool): the stubbed repl.eval does what the model's code would.
+    ctx.state.registry.repl.eval = async () => JSON.stringify(await ctx.fns.agent.fold({ agentId: id, from: h, to: a2, summary: "Logs read: timeout in claim." }));
     const eventsBefore = (await ctx.fns.procs.db.select({ sql: "select count(*)::int n from events where agent_id = ? and type in ('assistant','user','tool_call')", params: [id] }))[0].n;
     const r = await ctx.fns.agent.sleepTurn({ agentId: id });
     expect(r.status).toBe("applied");
@@ -52,7 +54,7 @@ test("sleepTurn: a person writing during the turn discards the folds", async () 
     const ctx: any = await mkTestCtx();
     const { id, h, a2 } = await grown(ctx);
     await ctx.fns.session.mutateScratchpad({ id, mutate: (s: any) => { s.mockLLM = { turns: [
-        { toolCalls: [{ name: "fold", args: { from: h, to: a2, summary: "Logs read." } }] },
+        { toolCalls: [{ name: "eval", args: { code: "fold" } }] },
         { text: "Folded." },
     ] }; } });
     const original = ctx.fns.agent.fold;
@@ -61,6 +63,7 @@ test("sleepTurn: a person writing during the turn discards the folds", async () 
         await ctx.fns.session.appendMessage({ id, message: { role: "user", content: "are you there?" } });
         return r;
     };
+    ctx.state.registry.repl.eval = async () => JSON.stringify(await ctx.fns.agent.fold({ agentId: id, from: h, to: a2, summary: "Logs read." }));
     const r = await ctx.fns.agent.sleepTurn({ agentId: id });
     expect(r.status).toBe("discarded");
     const folds = await ctx.fns.procs.db.select({ sql: "select count(*)::int n from agent_folds where agent_id = ? and undone_at is null", params: [id] });

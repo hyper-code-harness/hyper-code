@@ -180,6 +180,28 @@ test("an agent's face carries its chat id, so a click jumps to the chat; a perso
     expect(icons.actor({ ref: "user:u1", kind: "user", name: "Nik" })).not.toContain("data-agent-chat");
 });
 
+test("GET /issues is the Issues screen: list by default, board with view=board, the drawer with open=", async () => {
+    const i = await ctx.fns.issues.create({ title: "On the screen" });
+    const get = (url: string) => ctx.fns.procs.http.dispatch({ method: "GET", url, headers: { "hx-request": "true" } });
+    const list = await (await get("/issues")).text();
+    expect(list).toContain("is-screen");
+    expect(list).toContain("On the screen");
+    expect(list).toContain("is-list");
+    const board = await (await get("/issues?view=board&group=priority")).text();
+    expect(board).toContain("is-board");
+    expect(board).toContain("Columns: Priority");
+    expect(await (await get(`/issues?open=${i.key}`)).text()).toContain("is-drawer");
+});
+
+test("the Dock popover lists open issues with links to the screen", async () => {
+    const i = await ctx.fns.issues.create({ title: "In the dock", status: "In Progress" });
+    const html = ctx.fns.issues.dockPopup({ issues: [await ctx.fns.issues.get({ key: i.key })] });
+    expect(html).toContain("In the dock");
+    expect(html).toContain(`/issues?assignee=me&amp;open=${i.key}`);
+    expect(html).toContain("1 open");
+    expect(ctx.fns.issues.dockPopup({ issues: [] })).toContain("Nothing assigned to you");
+});
+
 test("list rows drag between status groups only when grouped by status; the drop moves the issue", async () => {
     const i = await ctx.fns.issues.create({ title: "Row to drag" });
     const byStatus = await ctx.fns.issues.gridView({});

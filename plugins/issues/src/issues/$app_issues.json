@@ -1,6 +1,6 @@
 {
   "label": "Issues",
-  "href": "/rpc/issues.gridView",
+  "href": "/issues",
   "hint": "Linear-style issues across projects: list, board and the issue drawer",
   "icon": "ph-kanban",
   "group": "Pages",

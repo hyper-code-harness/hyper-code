@@ -18,6 +18,32 @@
         const face = event.target.closest?.('[data-agent-chat]');
         return face && !face.closest('.is-opt, .is-ppick-list, [data-option]') ? face : null;
     };
+    // On the Issues screen (GET /issues, not a canvas tab) the views' /rpc links stay on the screen: the address of a
+    // list, board or issue view becomes /issues?view=…&<params>.
+    const toScreen = href => {
+        let u;
+        try { u = new URL(href, location.href); } catch { return null; }
+        const m = u.origin === location.origin && /^\/rpc\/issues\.(gridView|boardView|issueView)$/.exec(u.pathname);
+        if (!m) return null;
+        let p = {};
+        try { const raw = decodeURIComponent(u.search.slice(1)); p = raw ? JSON.parse(raw) : {}; } catch { return null; }
+        if (m[1] === 'issueView') p = { open: p.key };
+        const out = new URLSearchParams();
+        if (m[1] === 'boardView') out.set('view', 'board');
+        for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== null && v !== '') out.set(k, String(v));
+        const qs = out.toString();
+        return '/issues' + (qs ? '?' + qs : '');
+    };
+    const onScreen = el => !!el?.closest?.('.is-screen') && !el.closest('[data-canvas-body]');
+    document.addEventListener('click', event => {
+        if (event.defaultPrevented || event.button !== 0 || event.shiftKey || event.altKey) return;
+        const a = event.target.closest?.('a[href]');
+        if (!a || !onScreen(a) || a.target === '_blank') return;
+        const to = toScreen(a.getAttribute('href'));
+        if (!to) return;
+        event.preventDefault();
+        if (event.metaKey || event.ctrlKey) window.open(to, '_blank', 'noopener'); else location.assign(to);
+    });
     document.addEventListener('click', event => { const f = event.button === 0 && faceOf(event); if (f) openChat(event, f); }, true);
     document.addEventListener('auxclick', event => { const f = event.button === 1 && faceOf(event); if (f) openChat(event, f); }, true);
     document.addEventListener('keydown', event => { const f = (event.key === 'Enter' || event.key === ' ') && faceOf(event); if (f) openChat(event, f); }, true);
@@ -268,6 +294,6 @@
             form.append(a);
             a.click();
             a.remove();
-        } else location.href = d.href;
+        } else location.href = (onScreen(form) && toScreen(d.href)) || d.href;
     });
 })();

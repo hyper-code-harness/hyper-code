@@ -14,6 +14,7 @@ export default function (
     api: string },
 ): any[] {
     // Self-compaction tools ship while that mode is on (flag set by agent.buildLlmRequest, which runs first).
-    const include = (opts.agent as any).selfCompactionTools ? ["fold", "recall", "folds", "historySql", "compactSelf"] : undefined;
+    const names: string[] = (opts.agent as any).selfCompactionToolNames ?? [];
+    const include = names.length ? names : undefined;
     return ctx.fns.tools.schemas({ api: opts.api, only: opts.agent.tools, ...(include ? { include } : {}) });
 }

@@ -30,6 +30,8 @@ export default async function (
     const HARNESS = new Set(["status_line", "world_state", "compaction_summary", "anthropic_compaction", "codex_compaction", "goal_sidecar_input", "skill_invocation"]);
     const label = (m: any): string | null => {
         if (typeof m?.idx !== "number") return null;
+        // A folded or summarized row already carries its own [#idx …] head.
+        if (typeof m.content === "string" && m.content.startsWith(`[#${m.idx} `)) return null;
         if (m.role === "tool") return `[#${m.idx} · ${k(ctx.fns.compaction.estimateTokens({ messages: [m] }))}]`;
         if (m.role === "user" && !HARNESS.has(String(m.message_type ?? "message"))) return `[#${m.idx}]`;
         return null;
@@ -62,7 +64,10 @@ export default async function (
     // Baseline since the last cleanup: created on first use, lowered when the context shrank.
     const state = (agent.scratchpad as any)?.selfCompaction ?? {};
     let baseline = Number(state.baselineTokens);
-    if (!Number.isFinite(baseline) || baseline > total) {
+    // The baseline is set only from the provider's own count: before the first reply our estimate misses the system
+    // prompt and tool schemas (~30K), and growth measured from it is mostly that prompt.
+    if (!lastUsage) baseline = total;
+    else if (!Number.isFinite(baseline) || baseline > total) {
         baseline = total;
         const lastIdx = Math.max(-1, ...opts.messages.map((m: any) => typeof m?.idx === "number" ? m.idx : -1));
         const next = { ...state, baselineTokens: total, baselineAt: Date.now(), baselineIdx: lastIdx };
@@ -79,11 +84,20 @@ export default async function (
     const autoAtRaw = Math.min(Number(configured ?? 700000), byWindow);
     const autoAt = Number.isFinite(autoAtRaw) ? autoAtRaw : null;
 
+    // What this run cost: every request resends the whole context.
+    const spentRows = await ctx.fns.procs.db.select({ sql: "SELECT usage FROM messages WHERE agent_id = ? AND usage IS NOT NULL AND idx > ?", params: [agent.id, humanIdx] }) as any[];
+    const spent = spentRows.reduce((acc: any, r: any) => {
+        const v = typeof r.usage === "string" ? JSON.parse(r.usage) : r.usage ?? {};
+        acc.requests++; acc.input += Number(v.prompt_tokens ?? v.input_tokens ?? 0); acc.cached += Number(v.cache_read_tokens ?? v.cache_read_input_tokens ?? 0);
+        return acc;
+    }, { requests: 0, input: 0, cached: 0 });
+    const M = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : k(n);
     const parts = [
         `this run +${k(run)}`,
         `since last cleanup +${k(sinceCleanup)} (threshold ${k(cfg.deltaTokens)})`,
         window ? `total ${k(total)} of ${k(window)} · ${Math.max(0, Math.round((1 - total / window) * 100))}% of window left` : `total ${k(total)}`,
         autoAt ? `auto-compaction at ${k(autoAt)} (${k(Math.max(0, autoAt - total))} to go)` : null,
+        spent.requests ? `spent this run: ${spent.requests} request${spent.requests === 1 ? "" : "s"} · ${M(spent.input)} input${spent.input ? ` (${Math.round(spent.cached / spent.input * 100)}% cached)` : ""}` : null,
     ].filter(Boolean);
     let line = `[context] ${parts.join(" · ")}`;
 
@@ -102,7 +116,7 @@ export default async function (
     if (critical && !askedCritical) {
         reason = "critical";
         line += `\n[context] ${window ? Math.max(0, Math.round((1 - total / window) * 100)) : "?"}% of the window left — ordinary auto-compaction comes next. Fold what is finished now (fold, or compactSelf for everything so far; memory.write)${largest ? `; largest since the last cleanup: ${largest}` : ""}. Then continue the task.`;
-    } else if (firstOfRun && sinceCleanup >= cfg.deltaTokens) {
+    } else if (lastUsage && firstOfRun && sinceCleanup >= cfg.deltaTokens) {
         reason = "end_of_run";
         line += `\n[context] The context grew +${k(sinceCleanup)} since the last cleanup${largest ? `; largest: ${largest}` : ""}. You decide: if a piece is finished and its raw output is no longer needed, fold it (fold / memory.write) before you go on; if you still need it, keep it — that is a fine answer, and you will not be asked again until another +${k(cfg.deltaTokens)}. Then answer the message as usual.`;
     }

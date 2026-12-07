@@ -31,6 +31,14 @@ export default async function (
     (agent as any).selfCompactionTools = await Promise.resolve()
         .then(() => ctx.fns.agent.selfCompactionConfig?.({ agentId: agent.id, model: agent.model }))
         .then((c: any) => c?.enabled === true).catch(() => false);
+    // The tools that ship this request: all of them while the mode is on; with the mode off but folds still active,
+    // the ones that read and undo them — a folded piece must never be out of reach.
+    const hasFolds = !(agent as any).selfCompactionTools && await Promise.resolve()
+        .then(() => ctx.fns.procs.db.select({ sql: "SELECT 1 FROM agent_folds WHERE agent_id = ? AND undone_at IS NULL LIMIT 1", params: [agent.id] }))
+        .then((r: any) => Array.isArray(r) && r.length > 0).catch(() => false);
+    (agent as any).selfCompactionToolNames = (agent as any).selfCompactionTools
+        ? ["fold", "compactSelf", "unfold", "recall", "folds", "historySql"]
+        : hasFolds ? ["unfold", "recall", "folds"] : [];
     const fullPrompt = await ctx.fns.agent.fullSystemPrompt({ agent });
     // History and the active compaction are applied in ONE place: a fork's
     // inherited prefix plus its own rows, with the checkpoint's tail counted in

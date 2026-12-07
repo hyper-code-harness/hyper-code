@@ -7,7 +7,7 @@
  * query — nothing of other agents, no other table, and it cannot switch roles. `my_messages(idx, role, type, tool, args, size,
  * ts, author, folded, content)`: `tool`/`args` joined from the assistant's tool_calls, `size` ≈ tokens (images by size),
  * `folded` the cleanup id when the row is inside an active fold. `my_cleanups(id, reason, status, before_tokens,
- * after_tokens, created_at, finished_at, undone, folds)` with `folds` as JSON (from, to, tokens, lesson, constraints).
+ * after_tokens, created_at, finished_at, undone, folds)` with `folds` as JSON (from, to, tokens, summary, constraints).
  * `snippet(content, term, width)` cuts text around a hit; the paradedb `@@@` operator works on content.
  * Long cell values are cut to `maxChars` (full text through agent.recall); at most `maxRows` rows.
  * @param opts.agentId Agent whose history is read.

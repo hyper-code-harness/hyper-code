@@ -4,5 +4,5 @@ export default async function (ctx: Context, session: Session | null, _opts: {})
     const agentId = (session?.agent?.scratchpad as any)?.sleepFor ?? session?.agent?.id ?? session?.agentId;
     if (!agentId) return "Error: folds needs a calling agent";
     const list = await ctx.fns.agent.folds({ agentId });
-    return list.length ? list.map((f) => `${f.range} · ${f.cleanup} · ${Math.round(f.tokens / 1000)}K · ${f.lesson.replace(/\s+/g, " ").slice(0, 200)}${f.constraints ? ` · constraints: ${f.constraints}` : ""}`).join("\n") : "no folds";
+    return list.length ? list.map((f) => `${f.range} · ${f.cleanup} · ${Math.round(f.tokens / 1000)}K · ${f.summary.replace(/\s+/g, " ").slice(0, 200)}${f.lesson ? ` · lesson: ${f.lesson}` : ""}${f.constraints ? ` · constraints: ${f.constraints}` : ""}`).join("\n") : "no folds";
 }

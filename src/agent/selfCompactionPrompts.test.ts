@@ -63,3 +63,15 @@ test("mode prompt is in the system prompt only while the mode is on", async () =
     const off = await ctx.fns.agent.buildLlmRequest({ agent: await ctx.fns.session.load({ id }) });
     expect(off.messages[0].content).not.toContain("self-compaction)");
 });
+
+test("no provider count yet: no baseline from our estimate, no suggestion; spent line once counted", async () => {
+    const ctx: any = await mkTestCtx();
+    const { id, agent } = await agentWith(ctx);
+    await add(ctx, id, { role: "user", content: "x".repeat(200_000) });
+    const v = await view(ctx, agent);
+    expect(v.numbers.asked).toBeUndefined();
+    expect(v.numbers.sinceCleanup).toBe(0);
+    await add(ctx, id, { role: "assistant", content: "ok", usage: { prompt_tokens: 60_000, completion_tokens: 0, cache_read_tokens: 30_000 } });
+    const w = await view(ctx, await ctx.fns.session.load({ id }));
+    expect(w.line).toContain("spent this run: 1 request · 60K input (50% cached)");
+});

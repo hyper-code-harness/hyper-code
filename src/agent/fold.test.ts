@@ -16,22 +16,22 @@ async function setup() {
 
 test("fold refuses bad requests and changes nothing", async () => {
     const { ctx, id, h1, a1, t1, h2 } = await setup();
-    expect((await ctx.fns.agent.fold({ agentId: id, from: h1, to: t1, lesson: "" })).reason).toContain("lesson is empty");
-    expect((await ctx.fns.agent.fold({ agentId: id, from: t1, to: t1, lesson: "x" })).reason).toContain("answers a call before");
-    expect((await ctx.fns.agent.fold({ agentId: id, from: h1, to: a1, lesson: "x" })).reason).toContain("result after");
-    expect((await ctx.fns.agent.fold({ agentId: id, from: h1, to: h2, lesson: "x" })).reason).toContain("not answered yet");
+    expect((await ctx.fns.agent.fold({ agentId: id, from: h1, to: t1, summary: "" })).reason).toContain("summary is empty");
+        expect((await ctx.fns.agent.fold({ agentId: id, from: h1, to: a1, summary: "x" })).reason).toContain("result after");
+    expect((await ctx.fns.agent.fold({ agentId: id, from: h1, to: h2, summary: "x" })).reason).toContain("not answered yet");
     const rows = await ctx.fns.procs.db.select({ sql: "SELECT count(*)::int n FROM agent_folds WHERE agent_id = ?", params: [id] });
     expect(rows[0].n).toBe(0);
 });
 
 test("fold replaces the piece in the projection, keeps a pointer for the human, recall and undo bring it back", async () => {
     const { ctx, id, h1, a1, t1, a2, h2 } = await setup();
-    const r = await ctx.fns.agent.fold({ agentId: id, from: h1, to: a2, lesson: "Logs: timeout in claim.", constraints: "do not change the DB schema" });
+    const r = await ctx.fns.agent.fold({ agentId: id, from: h1, to: a2, summary: "Logs: timeout in claim.", lesson: "claim needs a lock timeout", constraints: "do not change the DB schema" });
     expect(r.ok).toBe(true);
-    expect((await ctx.fns.agent.fold({ agentId: id, from: a1, to: a2, lesson: "again" })).reason).toContain("overlaps");
+    expect((await ctx.fns.agent.fold({ agentId: id, from: a1, to: a2, summary: "again" })).reason).toContain("overlaps");
     const p = await ctx.fns.agent.contextProjection({ agentId: id, model: "mock:x" });
     const texts = p.messages.map((m: any) => String(m.content));
     expect(texts.some((t: string) => t.startsWith(`[#${h1}–#${a2} folded · ${r.cleanup}`) && t.includes("constraints: do not change the DB schema"))).toBe(true);
+    expect(texts.some((t: string) => t.includes("lesson: claim needs a lock timeout"))).toBe(true);
     expect(texts.some((t: string) => t === `[#${h1} human · folded · recall("#${h1}")]`)).toBe(true);
     expect(texts.some((t: string) => t.includes("LOG LOG"))).toBe(false);
     expect(texts[texts.length - 1]).toBe("ok, fix it");
@@ -66,6 +66,34 @@ test("fold tools ship only while the mode is on", async () => {
     await ctx.fns.agent.setSelfCompaction({ id, enabled: true });
     const req = await ctx.fns.agent.buildLlmRequest({ agent });
     const names = ctx.fns.agent.wireTools({ agent, api: "anthropic" }).map((t: any) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["fold", "recall", "folds", "historySql"]));
-    expect(req.messages[0].content).toContain("fold({ from, to?, lesson, constraints? })");
+    expect(names).toEqual(expect.arrayContaining(["fold", "recall", "folds", "historySql", "compactSelf", "unfold"]));
+    expect(req.messages[0].content).toContain("fold({ from, to?, summary, constraints? })");
+});
+
+test("fold of a single tool result replaces only its text; unfold brings it back; tools stay while folds exist", async () => {
+    const { ctx, id, a1, t1 } = await setup();
+    const r = await ctx.fns.agent.fold({ agentId: id, from: t1, to: t1, summary: "log: timeout in claim at line 4000" });
+    expect(r.ok).toBe(true);
+    const p = await ctx.fns.agent.contextProjection({ agentId: id, model: "mock:x" });
+    const call = p.messages.find((m: any) => m.idx === a1);
+    const res = p.messages.find((m: any) => m.idx === t1);
+    expect(call.tool_calls[0].id).toBe("c1");
+    expect(res.role).toBe("tool");
+    expect(res.tool_call_id).toBe("c1");
+    expect(String(res.content).startsWith(`[#${t1} · `)).toBe(true);
+    expect(String(res.content)).toContain("→ summarized");
+    expect(String(res.content)).not.toContain("LOG LOG");
+
+    // mode is off: unfold/recall/folds still ship because a fold is active
+    const agent = await ctx.fns.session.load({ id });
+    const req = await ctx.fns.agent.buildLlmRequest({ agent });
+    expect(ctx.fns.agent.wireTools({ agent, api: "anthropic" }).map((t: any) => t.name)).toEqual(expect.arrayContaining(["unfold", "recall", "folds"]));
+    expect(ctx.fns.agent.wireTools({ agent, api: "anthropic" }).map((t: any) => t.name)).not.toContain("fold");
+    expect(req.messages[0].content).toContain("## Folded history");
+
+    const u = await ctx.fns.agent.unfold({ agentId: id, target: `#${t1}` });
+    expect(u.ok).toBe(true);
+    const back = await ctx.fns.agent.contextProjection({ agentId: id, model: "mock:x" });
+    expect(String(back.messages.find((m: any) => m.idx === t1).content)).toContain("LOG LOG");
+    expect((await ctx.fns.agent.unfold({ agentId: id, target: `#${t1}` })).ok).toBe(false);
 });

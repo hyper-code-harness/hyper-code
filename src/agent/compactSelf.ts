@@ -58,6 +58,6 @@ export default async function (
         const m = rows.find((r: any) => Number(r.idx) === n);
         for (const c of m?.tool_calls ?? []) for (const r of rows) if (r.role === "tool" && String(r.tool_call_id) === String(c.id)) keep.add(Number(r.idx));
     }
-    const lesson = `Stage hand-off.\nWhere things stand: ${state}${opts.next?.trim() ? `\nNext: ${opts.next.trim()}` : ""}`;
-    return await ctx.fns.agent.fold({ agentId: id, from, to, lesson, constraints: opts.constraints, keep: [...keep].sort((a, b) => a - b), kind: "stage" });
+    const summary = `Stage hand-off.\nWhere things stand: ${state}${opts.next?.trim() ? `\nNext: ${opts.next.trim()}` : ""}`;
+    return await ctx.fns.agent.fold({ agentId: id, from, to, summary, constraints: opts.constraints, keep: [...keep].sort((a, b) => a - b), kind: "stage" });
 }

@@ -30,14 +30,14 @@ test("sleepTurn: a hidden fork folds the parent's piece, closes the cleanup, lea
     const ctx: any = await mkTestCtx();
     const { id, h, a2 } = await grown(ctx);
     await ctx.fns.session.mutateScratchpad({ id, mutate: (s: any) => { s.mockLLM = { turns: [
-        { toolCalls: [{ name: "fold", args: { from: h, to: a2, lesson: "Logs read: timeout in claim." } }] },
+        { toolCalls: [{ name: "fold", args: { from: h, to: a2, summary: "Logs read: timeout in claim." } }] },
         { text: "Folded the log reading." },
     ] }; } });
     const eventsBefore = (await ctx.fns.procs.db.select({ sql: "select count(*)::int n from events where agent_id = ? and type in ('assistant','user','tool_call')", params: [id] }))[0].n;
     const r = await ctx.fns.agent.sleepTurn({ agentId: id });
     expect(r.status).toBe("applied");
-    const folds = await ctx.fns.procs.db.select({ sql: "select from_idx, to_idx, lesson from agent_folds where agent_id = ?", params: [id] });
-    expect(folds).toEqual([{ from_idx: h, to_idx: a2, lesson: "Logs read: timeout in claim." }]);
+    const folds = await ctx.fns.procs.db.select({ sql: "select from_idx, to_idx, summary from agent_folds where agent_id = ?", params: [id] });
+    expect(folds).toEqual([{ from_idx: h, to_idx: a2, summary: "Logs read: timeout in claim." }]);
     const c = await ctx.fns.procs.db.select({ sql: "select reason, status from agent_cleanups where agent_id = ?", params: [id] });
     expect(c).toEqual([{ reason: "sleep", status: "applied" }]);
     const eventsAfter = (await ctx.fns.procs.db.select({ sql: "select count(*)::int n from events where agent_id = ? and type in ('assistant','user','tool_call')", params: [id] }))[0].n;
@@ -52,7 +52,7 @@ test("sleepTurn: a person writing during the turn discards the folds", async () 
     const ctx: any = await mkTestCtx();
     const { id, h, a2 } = await grown(ctx);
     await ctx.fns.session.mutateScratchpad({ id, mutate: (s: any) => { s.mockLLM = { turns: [
-        { toolCalls: [{ name: "fold", args: { from: h, to: a2, lesson: "Logs read." } }] },
+        { toolCalls: [{ name: "fold", args: { from: h, to: a2, summary: "Logs read." } }] },
         { text: "Folded." },
     ] }; } });
     const original = ctx.fns.agent.fold;

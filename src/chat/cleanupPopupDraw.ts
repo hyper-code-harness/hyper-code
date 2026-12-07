@@ -23,7 +23,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     /** Size before, thousands of tokens. */ beforeK: number | null;
     /** Size after, thousands of tokens. */ afterK: number | null;
     /** What the model said when it kept everything. */ note: string | null;
-    /** Folds made in it. */ folds: Array<{ range: string; recall: string; k: number; lesson: string; constraints: string | null; unverified: string | null; undone: boolean }>;
+    /** Folds made in it. */ folds: Array<{ range: string; recall: string; k: number; summary: string; lesson: string | null; constraints: string | null; unverified: string | null; undone: boolean }>;
     /** Memory notes written during it. */ notes: Array<{ key: string; title: string }>;
     /** Whether the undo button is shown. */ canUndo: boolean;
 }): string {
@@ -34,7 +34,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const head = `<p class="text-xs text-ui-muted">${esc(reason[opts.reason] ?? opts.reason)} · ${esc(opts.status)}${opts.beforeK != null && opts.afterK != null ? ` · ${esc(opts.beforeK)}K → ${esc(opts.afterK)}K` : ""}</p>`;
     const folds = opts.folds.map((f) => `<li class="rounded-lg border border-ui-border p-2${f.undone ? " opacity-50" : ""}">
   <div class="text-2xs text-faint">${esc(f.range)} · ${esc(f.k)}K${f.undone ? " · undone" : ""} · originals: <code>recall("${esc(f.recall)}")</code></div>
-  <div class="mt-1 whitespace-pre-wrap text-sm">${esc(f.lesson)}</div>
+  <div class="mt-1 whitespace-pre-wrap text-sm">${esc(f.summary)}</div>
+  ${f.lesson ? `<div class="mt-1 text-xs"><b>lesson:</b> ${esc(f.lesson)}</div>` : ""}
   ${f.constraints ? `<div class="mt-1 text-xs"><b>constraints:</b> ${esc(f.constraints)}</div>` : ""}
   ${f.unverified ? `<div class="mt-1 text-xs text-warning"><b>unverified:</b> ${esc(f.unverified)}</div>` : ""}
 </li>`).join("");

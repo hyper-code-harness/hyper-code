@@ -28,7 +28,7 @@ export default async function (
         const plain = { messages: h.messages, history: h.messages, inherited: h.inherited, ownRows: h.ownRows, generation: null, checkpoint: null, tailStart: null, legacy: false };
         const sleep = ctx.fns.agent.normalizeSleepContext({ sleepContext: opts.sleepContext });
         const generation = sleep?.mode === "compact" ? ctx.fns.agent.getSleepGeneration({ sleepContext: sleep, kind: "active" }) : null;
-        // Self-compaction folds replace ranges with lessons in the effective messages only; coordinates stay on history.
+        // Self-compaction folds replace ranges with summaries in the effective messages only; coordinates stay on history.
         const fold = async <T extends { messages: any[] }>(p: T): Promise<T> => {
             const folded = await Promise.resolve().then(() => ctx.fns.agent.applyFolds?.({ agentId: opts.agentId, messages: p.messages })).catch(() => null);
             return folded?.applied ? { ...p, messages: folded.messages } : p;

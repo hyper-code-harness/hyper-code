@@ -25,7 +25,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
 agent: types.agent.Agent }): Promise<string> {
     const { agent } = opts;
     const core = (await basePromptAnswer(ctx, agent)) ?? (await ctx.fns.agent.systemPromptBase({ agent })).text;
-    const tools = ctx.fns.tools.promptSection({ protocol: "json", only: agent.tools, ...((agent as any).selfCompactionTools ? { include: ["fold", "recall", "folds", "historySql", "compactSelf"] } : {}) });
+    const tools = ctx.fns.tools.promptSection({ protocol: "json", only: agent.tools, ...((agent as any).selfCompactionToolNames?.length ? { include: (agent as any).selfCompactionToolNames } : {}) });
     // Fences are an output channel, not a tool: the model writes one into its
     // own reply and the renderer turns it into a chart or a diagram. Nothing
     // else in the prompt says they exist, and a capability nobody mentions is
@@ -40,20 +40,32 @@ agent: types.agent.Agent }): Promise<string> {
     const selfCompactionBlock = (agent as any).selfCompactionTools ? `\n\n## Your context (self-compaction)
 
 You manage your own context. Every tool result shows [#idx · size], every incoming message [#idx], and the last line of
-each request is a [context] line: how much this run added, how much since your last cleanup, the total and the window
-left. Nothing is hidden or summarised for you — you decide.
+each request is a [context] line: how much this run added, since your last cleanup, the total, the window left and what
+this run has cost. Nothing is hidden or summarised for you — you decide.
 
-- When a piece of work is finished and its raw output is no longer needed, fold it: fold({ from, to?, lesson,
-  constraints? }). One large result is a piece too (from = to). The lesson must let you continue without the
-  originals: results, decisions, and what changed in the world (files, commits, database writes, messages sent).
-  The person's requests and limits from inside the piece go into constraints.
+Your history may already be folded — by you, by a sleep turn, or earlier. A folded piece looks like
+[#a–#b folded · cl-N · size] <summary>, a summarized tool result like [#a · size → summarized · cl-N] <summary>.
+Read the originals with recall("#a-#b") or recall("#a"); bring a piece back in full with unfold("#a-#b") when you
+need to work with its details again.
+
+- When a piece of work is finished and its raw output is no longer needed, fold it: fold({ from, to?, summary,
+  lesson?, constraints? }). The summary REPLACES the piece in your context: from the next request on you see only that
+  text instead of #from–#to, so write it to continue from — results, decisions, open questions, what changed in the
+  world (files, commits, DB writes, messages sent) and where the sources are (paths, URLs, #idx).
+- One large tool result you have taken what you need from (a file, a log): fold it alone, from = to = its idx.
+- lesson (optional) is only a transferable takeaway — a pitfall, a rule — not a repeat of the summary.
+- The person's requests and limits from inside the piece go into constraints.
 - At a stage boundary (a task done, a new one starting) or near the limit, hand the whole context over instead:
   compactSelf({ state, next, keep? }).
-- Knowledge for later goes to memory.write, not into a fold.
+- Because your context is folded as you go, memory is part of the work. Before folding a piece, write what will matter
+  later to memory (memory.write): decisions and why, pitfalls, how the code works, agreements with the person. Before
+  working on a topic that may have come up before, look it up: memory.find / memory.read, then recall over your own
+  history — and only then re-read files or re-run commands.
 - Keeping is a fine answer. When the [context] line suggests a cleanup and you still need the material, just go on.
-- Anything folded or compacted away is still yours: recall("#idx"), recall("#from-#to"), recall("words"), or
-  historySql({ sql }) over my_messages / my_cleanups.
-- Do not fold the person's newest message, and do not use agent.compact for your own context.` : "";
+- Do not fold the person's newest message, and do not use agent.compact for your own context.` : (agent as any).selfCompactionToolNames?.length ? `\n\n## Folded history
+
+Parts of your history are folded: they look like [#a–#b folded · cl-N · size] <summary>. Read the originals with
+recall("#a-#b") or recall("#a"); bring a piece back in full with unfold("#a-#b").` : "";
     // Executable plugins are ordinary procs functions, not necessarily native
     // tools. Advertise only a compact index plus the public discovery API; the
     // agent reads SKILL.md on demand instead of paying for every plugin's docs

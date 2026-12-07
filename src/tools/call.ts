@@ -41,7 +41,7 @@ export default async function (
     // tools.enforceAllowlist is on. No list and no opt-in → nothing to check.
     const allowed: string[] = Array.isArray(opts.agent?.tools) ? opts.agent!.tools! : [];
     // Self-compaction tools are offered while that mode is on (agent.wireTools), whatever the tool list says.
-    const offeredByMode = (opts.agent as any)?.selfCompactionTools === true && ["fold", "recall", "folds", "historySql", "compactSelf"].includes(tool.name);
+    const offeredByMode = ((opts.agent as any)?.selfCompactionToolNames ?? []).includes(tool.name);
     const listed = offeredByMode || allowed.includes(tool.wireName) || allowed.includes(tool.name);
     if ((allowed.length && !listed) || (tool.optIn && !listed)) {
         const enforce = await ctx.fns.settings.get({ module: "tools", scopeType: "global", key: "enforceAllowlist" }).catch(() => false) === true;

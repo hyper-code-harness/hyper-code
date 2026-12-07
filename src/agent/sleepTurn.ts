@@ -44,7 +44,8 @@ export default async function (
     const prompt = [
         `[sleep turn] The person has been silent for ${cfg.pauseSec} s. This is a private turn to tidy your context; nothing you write here reaches the chat.`,
         `Since your last cleanup the context grew +${k(view.numbers.sinceCleanup)} (total ${k(view.numbers.total)}${view.numbers.window ? ` of ${k(view.numbers.window)}` : ""}).`,
-        `Look at what is finished. Fold pieces whose raw output you no longer need (fold), save knowledge for later (memory.write), or keep everything — that is a fine answer.`,
+        `First write to memory (memory.write) what should outlive these pieces: decisions and why, pitfalls, how things work, agreements with the person.`,
+        `Then fold finished pieces whose raw output you no longer need (fold; a single large tool result too) — or keep everything, that is a fine answer.`,
         `Do not start new work, do not message anyone, do not change files. When done, reply with one line: what you folded or kept, and why.`,
     ].join("\n");
     let status: "applied" | "nothing" | "discarded" = "nothing";
@@ -61,8 +62,8 @@ export default async function (
         await ctx.fns.procs.db.run({ sql: "UPDATE agent_cleanups SET status = 'discarded', note = ?, finished_at = ? WHERE id = ?", params: ["the person wrote during the sleep turn", Date.now(), cleanupId] });
         status = "discarded";
     } else {
-        const folds = await ctx.fns.procs.db.select({ sql: "SELECT tokens, lesson, constraints FROM agent_folds WHERE cleanup_id = ? AND undone_at IS NULL", params: [cleanupId] }) as any[];
-        const removed = folds.reduce((n: number, f: any) => n + Number(f.tokens ?? 0) - Math.ceil((String(f.lesson).length + String(f.constraints ?? "").length) / 4), 0);
+        const folds = await ctx.fns.procs.db.select({ sql: "SELECT tokens, summary, constraints FROM agent_folds WHERE cleanup_id = ? AND undone_at IS NULL", params: [cleanupId] }) as any[];
+        const removed = folds.reduce((n: number, f: any) => n + Number(f.tokens ?? 0) - Math.ceil((String(f.summary).length + String(f.constraints ?? "").length) / 4), 0);
         const closed = await ctx.fns.agent.closeCleanup({ agentId: id, afterTokens: Math.max(0, view.numbers.total - removed), note: folds.length ? undefined : note || "kept everything" });
         status = (closed?.status as any) ?? (folds.length ? "applied" : "nothing");
     }

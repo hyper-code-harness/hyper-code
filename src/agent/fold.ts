@@ -1,17 +1,18 @@
 /**
- * Folds a finished piece of the agent's own context (#from–#to) into a lesson written by the model
+ * Folds a finished piece of the agent's own context (#from–#to) into a summary written by the model
  *
- * The rows stay in the transcript; agent.applyFolds replaces them with the lesson in every later request, and
- * `recall("#from-#to")` brings the originals back. Refused, with the reason and no change, when: the lesson is empty;
+ * The rows stay in the transcript; agent.applyFolds replaces them with the summary in every later request, and
+ * `recall("#from-#to")` brings the originals back. Refused, with the reason and no change, when: the summary is empty;
  * the range overlaps an active fold; it would cut a tool call from its result; it contains the newest human message the
  * agent has not answered; it saves less than 1K tokens. `to` defaults to the last closed step. Recorded under the open
  * cleanup (agent.openCleanup), which the end of the run closes.
  * @param opts.agentId Agent whose context is folded.
  * @param opts.from First idx of the piece, or "turn" (since the latest human message) / "task" (since the active plan task started).
  * @param opts.to Last idx of the piece; default the last closed step.
- * @param opts.lesson What to keep from the piece: results, decisions, what changed in the world (files, commits, DB writes, messages sent).
+ * @param opts.summary What to keep from the piece: results, decisions, what changed in the world (files, commits, DB writes, messages sent).
+ * @param opts.lesson What you learned that should outlive the piece (a pitfall, a rule, a fact); optional, shown with the fold.
  * @param opts.constraints The person's requests and limits from inside the piece that must keep applying.
- * @param opts.unverified Anything the lesson claims but was not checked.
+ * @param opts.unverified Anything the summary claims but was not checked.
  * @param opts.keep Rows inside the piece kept verbatim (agent.compactSelf); the caller makes them whole tool pairs.
  * @param opts.kind "fold" (default) or "stage" for a compactSelf hand-off.
  * @param opts.reason Cleanup reason when a new cleanup is opened. @default self
@@ -27,22 +28,24 @@ export default async function (
         /** Last idx of the piece; default the last closed step. */
         to?: number;
         /** What to keep from the piece: results, decisions, what changed in the world (files, commits, DB writes, messages sent). */
-        lesson: string;
+        summary: string;
         /** The person's requests and limits from inside the piece that must keep applying. */
         constraints?: string;
-        /** Anything the lesson claims but was not checked. */
+        /** What you learned that should outlive the piece (a pitfall, a rule, a fact); optional, shown with the fold. */
+        lesson?: string;
+        /** Anything the summary claims but was not checked. */
         unverified?: string;
         /** Rows inside the piece kept verbatim (agent.compactSelf); the caller makes them whole tool pairs. */
         keep?: number[];
-        /** "fold" (default) or "stage" for a compactSelf hand-off. */
+        /** "fold" (default) or "stage" for a compactSelf hand-off; a single tool result is stored as "result". */
         kind?: "fold" | "stage";
         /** Cleanup reason when a new cleanup is opened. @default self */
         reason?: string;
     },
 ): Promise<{ ok: true; cleanup: string; from: number; to: number; tokens: number } | { ok: false; reason: string }> {
     const id = opts.agentId;
-    const lesson = String(opts.lesson ?? "").trim();
-    if (!lesson) return { ok: false, reason: "lesson is empty: write what to keep from the piece" };
+    const summary = String(opts.summary ?? "").trim();
+    if (!summary) return { ok: false, reason: "summary is empty: write what to keep from the piece" };
     // The agent's whole line (a fork — e.g. the sleep turn — sees its parent's rows with the same idx).
     const rows = (await ctx.fns.session.getFullMessages({ id, includeExcluded: true }) as any[])
         .map((m: any) => ({ ...m, content: typeof m.content === "string" || m.content == null ? m.content : JSON.stringify(m.content), excluded_from_cursor: m.excluded_from_cursor ? 1 : 0 }));
@@ -72,11 +75,13 @@ export default async function (
     if (!piece.length) return { ok: false, reason: `nothing in #${from}–#${to}` };
     const overlap = (await ctx.fns.procs.db.select({ sql: "SELECT from_idx, to_idx, cleanup_id FROM agent_folds WHERE agent_id = ? AND undone_at IS NULL AND from_idx <= ? AND to_idx >= ? LIMIT 1", params: [id, to, from] }) as any[])[0];
     if (overlap) return { ok: false, reason: `overlaps fold #${overlap.from_idx}–#${overlap.to_idx} (cl-${overlap.cleanup_id})` };
+    // One tool result alone (from = to): only its text is replaced, its call stays — the pair is not split.
+    const single = from === to && piece.length === 1 && piece[0].role === "tool";
     // Tool pairs: every call inside has its result inside, every result inside has its call inside.
     const callIds = new Set(piece.flatMap((m: any) => callsOf(m).map((c: any) => String(c.id))));
     const resultIds = new Set(piece.filter((m: any) => m.role === "tool").map((m: any) => String(m.tool_call_id)));
-    for (const c of callIds) if (!resultIds.has(c)) return { ok: false, reason: `a tool call inside has its result after #${to}: extend "to" or start later` };
-    for (const r of resultIds) if (!callIds.has(r)) return { ok: false, reason: `a tool result inside answers a call before #${from}: start earlier` };
+    if (!single) for (const c of callIds) if (!resultIds.has(c)) return { ok: false, reason: `a tool call inside has its result after #${to}: extend "to" or start later` };
+    if (!single) for (const r of resultIds) if (!callIds.has(r)) return { ok: false, reason: `a tool result inside answers a call before #${from}: start earlier` };
     if (lastHuman && Number(lastHuman.idx) >= from && Number(lastHuman.idx) <= to) {
         const answeredAfter = rows.some((m: any) => m.idx > Number(lastHuman.idx) && m.role === "assistant" && String(m.content ?? "").trim());
         if (!answeredAfter) return { ok: false, reason: `#${lastHuman.idx} is the person's newest message and is not answered yet` };
@@ -84,13 +89,13 @@ export default async function (
     const keep = [...new Set((opts.keep ?? []).map(Number).filter((n) => n >= from && n <= to))];
     const folded = piece.filter((m: any) => !keep.includes(Number(m.idx)));
     const tokens = ctx.fns.compaction.estimateTokens({ messages: folded.map((m: any) => ({ content: m.content, tool_calls: callsOf(m) })) });
-    const lessonTokens = Math.ceil((lesson.length + String(opts.constraints ?? "").length) / 4);
-    if (tokens - lessonTokens < 1000) return { ok: false, reason: `saves only ${Math.max(0, tokens - lessonTokens)} tokens: not worth breaking the prompt cache` };
+    const summaryTokens = Math.ceil((summary.length + String(opts.constraints ?? "").length + String(opts.lesson ?? "").length) / 4);
+    if (tokens - summaryTokens < 1000) return { ok: false, reason: `saves only ${Math.max(0, tokens - summaryTokens)} tokens: not worth breaking the prompt cache` };
     const cleanupId = await ctx.fns.agent.openCleanup({ agentId: id, reason: opts.reason ?? "self" });
     const humans = piece.filter(isHuman).map((m: any) => Number(m.idx));
     await ctx.fns.procs.db.run({
-        sql: "INSERT INTO agent_folds (agent_id, cleanup_id, from_idx, to_idx, lesson, constraints, unverified, tokens, humans, keep, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?)",
-        params: [id, cleanupId, from, to, lesson, String(opts.constraints ?? "").trim() || null, String(opts.unverified ?? "").trim() || null, tokens, JSON.stringify(humans), keep.length ? JSON.stringify(keep) : null, opts.kind ?? "fold", Date.now()],
+        sql: "INSERT INTO agent_folds (agent_id, cleanup_id, from_idx, to_idx, summary, lesson, constraints, unverified, tokens, humans, keep, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?)",
+        params: [id, cleanupId, from, to, summary, String(opts.lesson ?? "").trim() || null, String(opts.constraints ?? "").trim() || null, String(opts.unverified ?? "").trim() || null, tokens, JSON.stringify(humans), keep.length ? JSON.stringify(keep) : null, single ? "result" : (opts.kind ?? "fold"), Date.now()],
     });
     return { ok: true, cleanup: `cl-${cleanupId}`, from, to, tokens };
 }

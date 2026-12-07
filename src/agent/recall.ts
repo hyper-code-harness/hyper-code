@@ -4,7 +4,7 @@
  * `#44` — that step whole (up to `limit` characters); `#44:2000` — from character 2000; `#13-#40` — table of contents of
  * the range (idx · role/tool · size · first line); `cl-7` — what a cleanup did; anything else — full-text search
  * (paradedb bm25) over the agent's whole line, including rows folded or compacted away and a fork's inherited prefix,
- * plus fold lessons. Search returns short hit lines, never whole texts. Large tool results stored by reference are read
+ * plus fold summaries. Search returns short hit lines, never whole texts. Large tool results stored by reference are read
  * through agent.readResult.
  * @param opts.agentId Agent whose history is read.
  * @param opts.query `#idx`, `#idx:offset`, `#from-#to`, `cl-<id>`, or text to search.
@@ -94,17 +94,17 @@ export default async function (
     if (cl) {
         const c = (await ctx.fns.procs.db.select({ sql: "SELECT * FROM agent_cleanups WHERE id = ? AND agent_id = ?", params: [Number(cl[1]), id] }) as any[])[0];
         if (!c) return `${q}: not found`;
-        const folds = await ctx.fns.procs.db.select({ sql: "SELECT from_idx, to_idx, tokens, lesson, constraints, undone_at FROM agent_folds WHERE cleanup_id = ? ORDER BY from_idx", params: [Number(cl[1])] }) as any[];
+        const folds = await ctx.fns.procs.db.select({ sql: "SELECT from_idx, to_idx, tokens, summary, lesson, constraints, undone_at FROM agent_folds WHERE cleanup_id = ? ORDER BY from_idx", params: [Number(cl[1])] }) as any[];
         const notes = await ctx.fns.procs.db.select({ sql: "SELECT key, title FROM memory WHERE agent_id = ? AND updated_at BETWEEN ? AND ?", params: [id, Number(c.created_at), Number(c.finished_at ?? Date.now())] }).catch(() => []) as any[];
         return [
             `cl-${c.id} · ${c.reason} · ${c.status}${c.undone_at ? " · undone" : ""} · ${c.before_tokens ? k(Number(c.before_tokens)) : "?"} → ${c.after_tokens ? k(Number(c.after_tokens)) : "?"}`,
-            ...folds.map((f: any) => `fold #${f.from_idx}-#${f.to_idx} · ${k(Number(f.tokens))}${f.undone_at ? " · undone" : ""}: ${one(String(f.lesson), 300)}${f.constraints ? ` · constraints: ${one(String(f.constraints), 200)}` : ""}`),
+            ...folds.map((f: any) => `fold #${f.from_idx}-#${f.to_idx} · ${k(Number(f.tokens))}${f.undone_at ? " · undone" : ""}: ${one(String(f.summary), 300)}${f.lesson ? ` · lesson: ${one(String(f.lesson), 200)}` : ""}${f.constraints ? ` · constraints: ${one(String(f.constraints), 200)}` : ""}`),
             ...notes.map((n: any) => `memory ${n.key}${n.title ? ` — ${n.title}` : ""}`),
             c.note ? `note: ${c.note}` : "",
         ].filter(Boolean).join("\n");
     }
 
-    // Search: bm25 over the agent's whole line, plus fold lessons.
+    // Search: bm25 over the agent's whole line, plus fold summaries.
     const owners = await lineOwners();
     const hits: Array<{ idx: number; role: string; score: number; text: string }> = [];
     for (const o of owners) {
@@ -119,9 +119,9 @@ export default async function (
     }
     const word = q.split(/\s+/).find((w) => w.length > 2) ?? q;
     const snippet = (t: string) => { const at = t.toLowerCase().indexOf(word.toLowerCase()); return one(at < 0 ? t : t.slice(Math.max(0, at - 60), at + 100), 160); };
-    const lessons = await ctx.fns.procs.db.select({ sql: "SELECT from_idx, to_idx, cleanup_id, lesson FROM agent_folds WHERE agent_id = ? AND undone_at IS NULL AND (lesson ILIKE ? OR constraints ILIKE ?) LIMIT 5", params: [id, `%${word}%`, `%${word}%`] }) as any[];
+    const summaries = await ctx.fns.procs.db.select({ sql: "SELECT from_idx, to_idx, cleanup_id, summary FROM agent_folds WHERE agent_id = ? AND undone_at IS NULL AND (summary ILIKE ? OR lesson ILIKE ? OR constraints ILIKE ?) LIMIT 5", params: [id, `%${word}%`, `%${word}%`, `%${word}%`] }) as any[];
     const out = [
-        ...lessons.map((f: any) => `fold #${f.from_idx}-#${f.to_idx} (cl-${f.cleanup_id}): ${one(String(f.lesson), 200)}`),
+        ...summaries.map((f: any) => `fold #${f.from_idx}-#${f.to_idx} (cl-${f.cleanup_id}): ${one(String(f.summary), 200)}`),
         ...hits.sort((a, b) => b.score - a.score).slice(0, 15).map((h) => `#${h.idx} · ${h.role} · «${snippet(h.text)}»`),
     ];
     return out.length ? out.join("\n") + `\n(read one with recall("#idx"))` : `nothing found for "${q}"`;

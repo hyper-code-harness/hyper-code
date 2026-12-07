@@ -3,7 +3,7 @@
  *
  * Called by agent.workerLoop once the run is finalized (background, never changes the outcome). With no open cleanup it
  * schedules the sleep turn instead (agent.scheduleSleep), which itself does nothing when the mode is off or growth is small. The size after is the provider's last count minus what the cleanup's folds took
- * out, plus the lessons — an estimate until the next request reports the real number.
+ * out, plus the summaries — an estimate until the next request reports the real number.
  * @param opts.agentId Agent whose run finished.
  */
 export default async function (
@@ -23,8 +23,8 @@ export default async function (
     const last = (await ctx.fns.procs.db.select({ sql: "SELECT usage FROM messages WHERE agent_id = ? AND usage IS NOT NULL ORDER BY idx DESC LIMIT 1", params: [opts.agentId] }) as any[])[0];
     const u = last ? (typeof last.usage === "string" ? JSON.parse(last.usage) : last.usage) : {};
     const before = Number(u.prompt_tokens ?? u.input_tokens ?? 0) + Number(u.completion_tokens ?? u.output_tokens ?? 0);
-    const folds = await ctx.fns.procs.db.select({ sql: "SELECT tokens, lesson, constraints FROM agent_folds WHERE cleanup_id = ? AND undone_at IS NULL", params: [Number(open.id)] }) as any[];
-    const removed = folds.reduce((n: number, f: any) => n + Number(f.tokens ?? 0) - Math.ceil((String(f.lesson).length + String(f.constraints ?? "").length) / 4), 0);
+    const folds = await ctx.fns.procs.db.select({ sql: "SELECT tokens, summary, constraints FROM agent_folds WHERE cleanup_id = ? AND undone_at IS NULL", params: [Number(open.id)] }) as any[];
+    const removed = folds.reduce((n: number, f: any) => n + Number(f.tokens ?? 0) - Math.ceil((String(f.summary).length + String(f.constraints ?? "").length) / 4), 0);
     await ctx.fns.procs.db.run({ sql: "UPDATE agent_cleanups SET before_tokens = COALESCE(before_tokens, ?) WHERE id = ?", params: [before || null, Number(open.id)] });
     const r = await ctx.fns.agent.closeCleanup({ agentId: opts.agentId, afterTokens: Math.max(0, before - removed) });
     return { closed: r ? `cl-${r.id}` : null };

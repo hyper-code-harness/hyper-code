@@ -48,6 +48,15 @@ export default async function (
     }
     if (!agent) throw Object.assign(new Error("agent not found"), { code: "not_found" });
     const requestId = String(opts.requestId ?? "").trim();
+    // `/selfcompact on|off|default` is a switch for the harness, not a message: it never reaches the model.
+    const selfCompact = files.length === 0 ? /^\/selfcompact(?:\s+(on|off|default))?\s*$/i.exec(text) : null;
+    if (selfCompact) {
+        const mode = String(selfCompact[1] ?? "").toLowerCase();
+        const before = await ctx.fns.agent.selfCompactionConfig({ agentId: id });
+        const enabled = mode === "on" ? true : mode === "off" ? false : mode === "default" ? null : !before.enabled;
+        await ctx.fns.agent.setSelfCompaction({ id, enabled });
+        return { messageIdx: -1, duplicate: false, sendAt: null, attachments: [] };
+    }
     const context = String(opts.context ?? "").trim();
     // What the model reads: the person's text, then the context the form attached.
     const modelText = [text, context].filter(Boolean).join("\n\n");
@@ -60,6 +69,8 @@ export default async function (
     if (modelText) content.push({ type: "text", text: modelText });
     content.push(...uploads.map(item => item.ref));
     const ts = Date.now();
+    // A person wrote: a pending self-compaction sleep turn is cancelled, a running one discarded.
+    await Promise.resolve().then(() => ctx.fns.agent.cancelSleep?.({ agentId: id })).catch(() => undefined);
     const userAppend = await ctx.fns.session.appendMessage({ id, message: { role: "user", content: uploads.length ? content : modelText }, ts, ...(requestId ? { clientRequestId: requestId } : {}) });
     if (userAppend.duplicate) return { messageIdx: userAppend.idx, duplicate: true, sendAt: null, attachments: [] };
     if (uploads.length) await ctx.fns.attachments.commitUploads({ agentId: id, messageIdx: userAppend.idx, uploads });

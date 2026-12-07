@@ -17,6 +17,7 @@
  * Opt-in tools (`optIn: true`) appear only when `only` names them.
  * @param opts.protocol Tool-call protocol: `markers` adds each tool's wire-format block, `json` lists snippets only.
  * @param opts.only Tool names (wire or bare) to keep, usually agent.tools; empty keeps every tool that is not opt-in.
+ * @param opts.include Tool names added on top of the selection even when opt-in (e.g. the self-compaction tools while that mode is on).
  */
 export default function (
     ctx: Context,
@@ -26,6 +27,8 @@ export default function (
         protocol?: "markers" | "json";
         /** Tool names (wire or bare) to keep, usually agent.tools; empty keeps every tool that is not opt-in. */
         only?: string[];
+        /** Tool names added on top of the selection even when opt-in (e.g. the self-compaction tools while that mode is on). */
+        include?: string[];
     } = {},
 ): string {
     const protocol = opts.protocol ?? "markers";
@@ -33,6 +36,10 @@ export default function (
     if (opts.only?.length) tools = tools.filter((t: any) => opts.only!.includes(t.wireName) || opts.only!.includes(t.name));
     // An opt-in tool ships only when the agent named it; without a list it stays out.
     else tools = tools.filter((t: any) => !t.optIn);
+    if (opts?.include?.length) {
+        const extra = ctx.fns.tools.list({}).filter((t: any) => (opts.include!.includes(t.wireName) || opts.include!.includes(t.name)) && !tools.includes(t));
+        tools = [...tools, ...extra];
+    }
 
     const advertised = tools.filter((t: any) => t.promptSnippet);
     const index = advertised.length

@@ -40,7 +40,9 @@ export default async function (
     // opt-in tool it never named) is logged, and refused only when
     // tools.enforceAllowlist is on. No list and no opt-in → nothing to check.
     const allowed: string[] = Array.isArray(opts.agent?.tools) ? opts.agent!.tools! : [];
-    const listed = allowed.includes(tool.wireName) || allowed.includes(tool.name);
+    // Self-compaction tools are offered while that mode is on (agent.wireTools), whatever the tool list says.
+    const offeredByMode = (opts.agent as any)?.selfCompactionTools === true && ["fold", "recall", "folds", "historySql", "compactSelf"].includes(tool.name);
+    const listed = offeredByMode || allowed.includes(tool.wireName) || allowed.includes(tool.name);
     if ((allowed.length && !listed) || (tool.optIn && !listed)) {
         const enforce = await ctx.fns.settings.get({ module: "tools", scopeType: "global", key: "enforceAllowlist" }).catch(() => false) === true;
         const why = tool.optIn && !allowed.length ? "is opt-in and the agent has no tool list" : "is not in the agent's tool list";

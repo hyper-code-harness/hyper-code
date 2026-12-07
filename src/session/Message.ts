@@ -11,4 +11,6 @@ export type Message = {
     author?: string | null;
     /** Reference metadata only; contents are loaded lazily through agent.readResult. */
     result_ref?: types.agent.ResultRef | null;
+    /** Provider token usage of the request that produced this assistant row; written once, never sent to a model. */
+    usage?: Record<string, number> | null;
 };

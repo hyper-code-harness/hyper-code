@@ -68,7 +68,8 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
             const meta = ['agent', am.hop ? 'hop ' + am.hop : '', ownerName ? 'for ' + ownerName : ''].filter(Boolean).join(' · ');
             const href = '/agent/' + encodeURIComponent(fromId);
             // The sender's face: its icon and model (a sender nobody knows any more, or no database, is a robot).
-            const avatar = '<a href="' + esc(href) + '" title="' + esc(name) + '" data-author="agent:' + esc(fromId) + '">' + await ctx.fns.w.avatar({ agentId: fromId, name, size: 32 }) + '</a>';
+            const face = (ctx as any).fns.agent?.brief ? await ctx.fns.agent.brief({ id: fromId }).catch(() => null) : null;
+            const avatar = '<a href="' + esc(href) + '" title="' + esc(name) + '" data-author="agent:' + esc(fromId) + '">' + ctx.fns.w.avatar({ agent: face ? { icon: face.icon, model: face.model } : {}, name, size: 32 }) + '</a>';
             return ctx.fns.w.message({ role: 'peer', id, author: name, authorHref: href, meta, avatar, html: esc(body), ts, actions, marks: { 'agent-message': fromId } });
         }
         // Function RAG for this turn: the gate's state and one dot per injected function, the details on hover.
@@ -246,6 +247,15 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         });
     }
 
+    if (ev.type === "self_compaction_changed") {
+        return eventCard({
+            title: `Self-compaction ${ev.enabled ? "on" : "off"}`,
+            icon: "swap",
+            tone: "info",
+            body: esc(ev.override === null ? "follows the global default" : "set for this chat"),
+        });
+    }
+
     if (ev.type === "goal_activation") {
         return eventCard({ title: `Goal enabled · ${Number(ev.iterations ?? 3)} iterations`, icon: 'target', tone: 'info', body: esc(ev.text ?? '') });
     }
@@ -278,6 +288,14 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         // A quiet divider in the conversation, not a card: the work itself is shown when it completes.
         return ctx.fns.w.divider({ label: `Compacting context · v${Number(ev.revision ?? 0)}…`, icon: 'arrows-in-line-vertical' });
     }
+    if (ev.type === "cleanup") {
+        const kt = (n: any) => n == null ? "?" : `${Math.round(Number(n) / 1000)}K`;
+        const folds = (ev.folds ?? []).map((f: any) => `#${f[0]}–#${f[1]}`).join(", ");
+        const what = ev.status === "applied" ? `folded ${folds}` : ev.status === "nothing" ? "kept everything" : ev.status === "undone" ? "undone" : String(ev.status ?? "");
+        const open = `<button type="button" class="link text-2xs" hx-popup="chat.cleanupPopup" hx-popup-params='${esc(JSON.stringify({ agentId: String(ev.agentId ?? (ev as any).agent_id ?? ""), cleanupId: Number(ev.cleanupId) }))}'>details</button>`;
+        return eventCard({ title: `🧹 cleanup cl-${esc(ev.cleanupId)} · ${esc(what)}${ev.before != null && ev.after != null ? ` · ${kt(ev.before)} → ${kt(ev.after)}` : ""}`, icon: "broom", tone: "neutral", body: open });
+    }
+
     if (ev.type === "compaction_completed") {
         const before = Math.round(Number(ev.tokensBefore ?? 0) / 1000);
         const after = Math.round(Number(ev.tokensAfter ?? 0) / 1000);

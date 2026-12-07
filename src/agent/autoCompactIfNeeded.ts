@@ -25,7 +25,8 @@ export default async function (
     // The worker skips an agent while its compaction draft is open and does not learn when it closes: a message
     // sent meanwhile waited for the next poll (up to 30 s). Wake it as soon as the compaction ends either way.
     const wake = () => { try { ctx.fns.agent.wakeWorker({}); } catch {} };
-    const estimate = (messages: any[]) => Math.ceil(messages.reduce((n: number, m: any) => n + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content ?? "").length) + JSON.stringify(m.tool_calls ?? []).length, 0) / 4);
+    // Images count by size, not by base64 length (compaction.estimateTokens).
+    const estimate = (messages: any[]) => ctx.fns.compaction.estimateTokens({ messages });
     try { ctx.fns.compaction.resolve({ model: agent.model }); } catch { return { status: "no_compactor", estimatedTokens: 0 }; }
     const row = ((await ctx.fns.procs.db.select({ sql: "SELECT run_state, run_token, sleep_context FROM agents WHERE id = ? AND archived_at IS NULL", params: [agent.id] })) as any[])[0];
     const owned = opts.runToken ? row?.run_state === "running" && row?.run_token === opts.runToken : row?.run_state === "idle";

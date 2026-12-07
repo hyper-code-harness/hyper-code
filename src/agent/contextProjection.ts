@@ -28,7 +28,12 @@ export default async function (
         const plain = { messages: h.messages, history: h.messages, inherited: h.inherited, ownRows: h.ownRows, generation: null, checkpoint: null, tailStart: null, legacy: false };
         const sleep = ctx.fns.agent.normalizeSleepContext({ sleepContext: opts.sleepContext });
         const generation = sleep?.mode === "compact" ? ctx.fns.agent.getSleepGeneration({ sleepContext: sleep, kind: "active" }) : null;
-        if (!generation) return plain;
+        // Self-compaction folds replace ranges with lessons in the effective messages only; coordinates stay on history.
+        const fold = async <T extends { messages: any[] }>(p: T): Promise<T> => {
+            const folded = await Promise.resolve().then(() => ctx.fns.agent.applyFolds?.({ agentId: opts.agentId, messages: p.messages })).catch(() => null);
+            return folded?.applied ? { ...p, messages: folded.messages } : p;
+        };
+        if (!generation) return await fold(plain);
         const stored = generation.contextAgentId
             ? await ctx.fns.session.getMessages({ id: String(generation.contextAgentId) })
             : (generation.contextMessages ?? []);
@@ -36,9 +41,9 @@ export default async function (
         // when unreadable (Codex item), dropped in favour of the full history.
         const checkpoint = stored?.length ? ctx.fns.compaction.portable({ model: opts.model, producedBy: generation.model, messages: stored }) : null;
         const { start, legacy } = ctx.fns.agent.compactTail({ generation, agentId: opts.agentId, inherited: h.inherited, length: h.messages.length });
-        if (!checkpoint?.length || start == null) return { ...plain, generation, checkpoint: checkpoint ?? null, legacy };
+        if (!checkpoint?.length || start == null) return await fold({ ...plain, generation, checkpoint: checkpoint ?? null, legacy });
         const messages = legacy
             ? [...h.messages.slice(0, h.inherited), ...checkpoint, ...h.messages.slice(start)]
             : [...checkpoint, ...h.messages.slice(start)];
-        return { messages, history: h.messages, inherited: h.inherited, ownRows: h.ownRows, generation, checkpoint, tailStart: start, legacy };
+        return await fold({ messages, history: h.messages, inherited: h.inherited, ownRows: h.ownRows, generation, checkpoint, tailStart: start, legacy });
 }

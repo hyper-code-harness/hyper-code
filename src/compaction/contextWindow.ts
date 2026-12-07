@@ -15,8 +15,9 @@ export default function (
     const m = String(opts.model ?? "").toLowerCase();
     const id = m.includes(":") ? m.slice(m.indexOf(":") + 1) : m;
     const provider = /^([^:/]+)/.exec(m)?.[1] ?? "";
-    // Fable 5.2 ships a 1M default and maximum context window (platform.claude.com/docs/en/models/fable-5-2/overview).
-    if (/fable-5-2/.test(id)) return 1_000_000;
+    // The 5.2/5.5 Claude family ships a 1M context window: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5
+    // (platform.claude.com/docs/en/about-claude/models/overview).
+    if (/fable-5-2|(opus|sonnet|haiku)-5-5/.test(id)) return 1_000_000;
     if (/claude|opus|sonnet|haiku|fable/.test(id)) return 200_000;
     if (provider === "codex" || /^gpt-(5|6)|daybreak/.test(id)) return 272_000;
     if (/^gpt-4\.1|gemini/.test(id)) return 1_000_000;

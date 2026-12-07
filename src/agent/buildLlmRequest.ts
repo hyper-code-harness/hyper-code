@@ -27,6 +27,10 @@ export default async function (
     agent: types.agent.Agent },
 ): Promise<{ system: string; messages: any[]; /** Exclusive canonical-message boundary before transient continuation instructions. */ cacheableMessageCount: number }> {
     const { agent } = opts;
+    // Self-compaction adds its tools (fold, recall, folds) to the prompt and the wire; wireTools reads this flag.
+    (agent as any).selfCompactionTools = await Promise.resolve()
+        .then(() => ctx.fns.agent.selfCompactionConfig?.({ agentId: agent.id, model: agent.model }))
+        .then((c: any) => c?.enabled === true).catch(() => false);
     const fullPrompt = await ctx.fns.agent.fullSystemPrompt({ agent });
     // History and the active compaction are applied in ONE place: a fork's
     // inherited prefix plus its own rows, with the checkpoint's tail counted in
@@ -96,6 +100,12 @@ export default async function (
     // Several people may write into one chat: tell the model who said what. A copy for this
     // request only; with a single user nothing changes and the cached prefix stays identical.
     const attributed = await ctx.fns.auth.attributeMessages({ messages: base });
+    // Self-compaction mode: [#idx · size] labels on this copy, and a context line after the cacheable boundary.
+    const selfView = await Promise.resolve()
+        .then(() => ctx.fns.agent.selfCompactionView?.({ agent, messages: attributed.messages }))
+        .catch((error: any) => { ctx.fns.procs?.log?.warn?.({ event: "selfCompaction.view-failed", msg: String(error?.message ?? error), agentId: agent.id }); return null; })
+        ?? { messages: attributed.messages, line: null };
+    attributed.messages = selfView.messages;
     if (attributed.applied && bootstrap.length) {
         bootstrap[0] = { role: 'user' as const, content: bootstrap[0]!.content + '\n\nSeveral people use this chat. Each human message starts with `<Name>:` — the person who wrote it. Answer that person; your own replies have no such prefix.' };
     }
@@ -152,6 +162,9 @@ export default async function (
         });
     }
 
+
+    // Request-only, after everything else: the next request drops it and the cached prefix is untouched.
+    if (selfView.line) messages.push({ role: 'user', content: selfView.line });
 
     return {
         system,

@@ -26,6 +26,7 @@ export default async function (
     const content = typeof message.content === "string" ? message.content : (message.content == null ? null : JSON.stringify(await safeValue(message.content)));
     const toolCalls = message.tool_calls?.length ? JSON.stringify(await safeValue(message.tool_calls)) : null;
     const resultRef = message.result_ref == null ? null : JSON.stringify(await safeValue(message.result_ref));
+    const usage = message.usage == null ? null : JSON.stringify(message.usage);
     const ts = opts.ts ?? Date.now();
     // Only human turns carry an author; assistant and tool rows are the agent's own.
     if (message.role === "user" && message.author === undefined) message.author = await ctx.fns.auth.actorId({ agentId: id });
@@ -39,8 +40,8 @@ export default async function (
     for (let attempt = 0; ; attempt++) {
         try {
             const res = await ctx.fns.procs.db.run({
-        sql: `INSERT INTO messages (agent_id, idx, role, content, tool_calls, tool_call_id, message_type, ts, excluded_from_llm, excluded_from_cursor, author, client_request_id, result_ref)
-              SELECT ?, COALESCE(MAX(idx), -1) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb FROM messages WHERE agent_id = ?
+        sql: `INSERT INTO messages (agent_id, idx, role, content, tool_calls, tool_call_id, message_type, ts, excluded_from_llm, excluded_from_cursor, author, client_request_id, result_ref, usage)
+              SELECT ?, COALESCE(MAX(idx), -1) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb FROM messages WHERE agent_id = ?
               ON CONFLICT (agent_id, client_request_id) WHERE client_request_id IS NOT NULL DO NOTHING
               RETURNING idx`,
         params: [
@@ -59,6 +60,7 @@ export default async function (
             message.author ?? null,
             opts.clientRequestId?.trim() || null,
             resultRef,
+            usage,
             id,
         ],
             });

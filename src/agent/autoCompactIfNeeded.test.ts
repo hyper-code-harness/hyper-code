@@ -52,5 +52,7 @@ describe("agent.autoCompactIfNeeded window threshold", () => {
         expect(calls).toBe(1);
         expect(ctx.fns.compaction.contextWindow({ model: "codex/work:gpt-5.6-sol" })).toBe(272_000);
         expect(ctx.fns.compaction.contextWindow({ model: "lmstudio:mystery" })).toBeNull();
+        expect(ctx.fns.compaction.contextWindow({ model: "claude-code:claude-opus-5-5" })).toBe(1_000_000);
+        expect(ctx.fns.compaction.contextWindow({ model: "anthropic-oauth/work:claude-haiku-4-5" })).toBe(200_000);
     });
 });

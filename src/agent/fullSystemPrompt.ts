@@ -25,7 +25,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
 agent: types.agent.Agent }): Promise<string> {
     const { agent } = opts;
     const core = (await basePromptAnswer(ctx, agent)) ?? (await ctx.fns.agent.systemPromptBase({ agent })).text;
-    const tools = ctx.fns.tools.promptSection({ protocol: "json", only: agent.tools });
+    const tools = ctx.fns.tools.promptSection({ protocol: "json", only: agent.tools, ...((agent as any).selfCompactionTools ? { include: ["fold", "recall", "folds", "historySql", "compactSelf"] } : {}) });
     // Fences are an output channel, not a tool: the model writes one into its
     // own reply and the renderer turns it into a chart or a diagram. Nothing
     // else in the prompt says they exist, and a capability nobody mentions is
@@ -36,6 +36,24 @@ agent: types.agent.Agent }): Promise<string> {
     const inputBlock = inputSection ? `\n\n${inputSection}` : "";
     const canvasSection = (ctx.fns as any).canvas?.promptSection ? await ctx.fns.canvas.promptSection({}) : "";
     const canvasBlock = canvasSection ? `\n\n${canvasSection}` : "";
+    // Self-compaction mode: fixed text (cached), only while the mode is on (flag set by agent.buildLlmRequest).
+    const selfCompactionBlock = (agent as any).selfCompactionTools ? `\n\n## Your context (self-compaction)
+
+You manage your own context. Every tool result shows [#idx · size], every incoming message [#idx], and the last line of
+each request is a [context] line: how much this run added, how much since your last cleanup, the total and the window
+left. Nothing is hidden or summarised for you — you decide.
+
+- When a piece of work is finished and its raw output is no longer needed, fold it: fold({ from, to?, lesson,
+  constraints? }). One large result is a piece too (from = to). The lesson must let you continue without the
+  originals: results, decisions, and what changed in the world (files, commits, database writes, messages sent).
+  The person's requests and limits from inside the piece go into constraints.
+- At a stage boundary (a task done, a new one starting) or near the limit, hand the whole context over instead:
+  compactSelf({ state, next, keep? }).
+- Knowledge for later goes to memory.write, not into a fold.
+- Keeping is a fine answer. When the [context] line suggests a cleanup and you still need the material, just go on.
+- Anything folded or compacted away is still yours: recall("#idx"), recall("#from-#to"), recall("words"), or
+  historySql({ sql }) over my_messages / my_cleanups.
+- Do not fold the person's newest message, and do not use agent.compact for your own context.` : "";
     // Executable plugins are ordinary procs functions, not necessarily native
     // tools. Advertise only a compact index plus the public discovery API; the
     // agent reads SKILL.md on demand instead of paying for every plugin's docs
@@ -95,7 +113,7 @@ agent: types.agent.Agent }): Promise<string> {
     // travels as a `world_state` transcript row at the tail; see
     // agent.syncWorldState. Keep this function a pure function of things that
     // do not change within a session.
-    return core + "\n\n" + tools + fenceBlock + inputBlock + canvasBlock + pluginBlock + skillsBlock + sharedAgentBlock + perAgentBlock + runtime;
+    return core + "\n\n" + tools + fenceBlock + inputBlock + canvasBlock + selfCompactionBlock + pluginBlock + skillsBlock + sharedAgentBlock + perAgentBlock + runtime;
 }
 
 // The first non-null answer to `agent.basePrompt`, or null when nobody answers.

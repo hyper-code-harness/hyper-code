@@ -38,6 +38,13 @@ export default async function (
     // the final durable assistant row, never the triggering user frontier or a
     // later MAX(idx) that could capture a concurrently arriving user message.
     const observeCompletedTurn = (messageIdx: number) => {
+        // Self-compaction: close the open cleanup or schedule the sleep turn. Here, not in workerLoop: a long-lived
+        // loop keeps its old closure until a restart, agent.run is looked up fresh on every turn.
+        if (!ac.signal.aborted && !agent.scratchpad?.sleepFor) {
+            void Promise.resolve().then(() => ctx.fns.agent.afterRunSelfCompaction?.({ agentId: agent.id })).catch((error: any) => {
+                ctx.fns.procs.log.warn({ event: "agent.self-compaction.after-run-failed", agentId: agent.id, msg: String(error?.message ?? error) });
+            });
+        }
         if (ac.signal.aborted || agent.scratchpad?.knowledgeTrackingEnabled !== true
             || agent.scratchpad?.knowledgeSidecarFor || agent.scratchpad?.goalSidecarFor) return;
         const knowledge = (ctx.fns as any).knowledge;
@@ -339,6 +346,7 @@ export default async function (
             role: 'assistant',
             content: prose,
             tool_calls: toolCalls.length ? toolCalls : undefined,
+            ...(usage ? { usage } : {}),
         } });
         await ctx.fns.session.syncAgentState({ agent });
 

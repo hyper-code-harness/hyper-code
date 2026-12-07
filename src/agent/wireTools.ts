@@ -13,5 +13,7 @@ export default function (
         /** Api used by the operation. */
     api: string },
 ): any[] {
-    return ctx.fns.tools.schemas({ api: opts.api, only: opts.agent.tools });
+    // Self-compaction tools ship while that mode is on (flag set by agent.buildLlmRequest, which runs first).
+    const include = (opts.agent as any).selfCompactionTools ? ["fold", "recall", "folds", "historySql", "compactSelf"] : undefined;
+    return ctx.fns.tools.schemas({ api: opts.api, only: opts.agent.tools, ...(include ? { include } : {}) });
 }

@@ -50,6 +50,16 @@ export default async function (
                 await ctx.fns.jobs.tickSchedule({ row, token, now });
                 return;
             }
+            if (row.runner === "sleep") {
+                // Self-compaction sleep turn: runs in a hidden fork, reports nothing to the agent.
+                // Runs in the background (it is a whole model turn) so the worker loop is not held; the lease covers it.
+                await ctx.fns.procs.db.run({ sql: "UPDATE jobs SET lease_expires_at = ? WHERE id = ? AND lease_token = ?", params: [now + 15 * 60_000, id, token] });
+                void ctx.fns.agent.sleepTurn({ agentId: String(row.agent_id) })
+                    .catch((e: any) => ({ status: "failed", reason: String(e?.message ?? e).slice(0, 200) }))
+                    .then((r: any) => ctx.fns.jobs.finish({ id, status: r.status === "failed" ? "failed" : "succeeded", reason: String(r.status), now: Date.now(), notify: false }))
+                    .catch((e: any) => ctx.fns.procs.log.warn({ event: "jobs.sleep.failed", msg: String(e?.message ?? e), jobId: id }));
+                return;
+            }
             if (row.runner !== "bash" && row.runner !== "attached") return await done({ id, status: "failed", reason: `unknown runner ${row.runner}`, now });
             // "attached": a foreground call moved to the background; the process is a child of this
             // server, alive only while it holds the kill handle (gone after a restart).

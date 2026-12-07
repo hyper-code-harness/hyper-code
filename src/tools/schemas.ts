@@ -15,6 +15,7 @@
  * Opt-in tools (`optIn: true`) are included only when `only` names them.
  * @param opts.api Wire dialect: `openai`, `responses` or `anthropic`.
  * @param opts.only Tool names (wire or bare) to keep, usually agent.tools; empty keeps every tool that is not opt-in.
+ * @param opts.include Tool names added on top of the selection even when opt-in (e.g. the self-compaction tools while that mode is on).
  */
 export default function (
     ctx: Context,
@@ -24,12 +25,18 @@ export default function (
         api: string;
         /** Tool names (wire or bare) to keep, usually agent.tools; empty keeps every tool that is not opt-in. */
         only?: string[];
+        /** Tool names added on top of the selection even when opt-in (e.g. the self-compaction tools while that mode is on). */
+        include?: string[];
     },
 ): any[] {
     let tools = ctx.fns.tools.list({});
     if (opts?.only?.length) tools = tools.filter((t: any) => opts.only!.includes(t.wireName) || opts.only!.includes(t.name));
     // An opt-in tool ships only when the agent named it; without a list it stays out.
     else tools = tools.filter((t: any) => !t.optIn);
+    if (opts?.include?.length) {
+        const extra = ctx.fns.tools.list({}).filter((t: any) => (opts.include!.includes(t.wireName) || opts.include!.includes(t.name)) && !tools.includes(t));
+        tools = [...tools, ...extra];
+    }
     const api = String(opts?.api ?? "openai");
 
     return tools.map((t: any) => {

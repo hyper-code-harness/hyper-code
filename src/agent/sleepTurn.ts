@@ -3,7 +3,7 @@
  *
  * Called by jobs.poll when a `sleep` job (agent.scheduleSleep) fires. Skips when the mode is off, the agent is busy, or
  * a person wrote after the last run. Opens a `sleep` cleanup on the agent, forks it hidden (scratchpad.sleepFor = the
- * agent, so fold/recall/historySql act on the agent), and runs one turn with the growth report. The fork may fold,
+ * agent, so fold/recall act on the agent), and runs one turn with the growth report. The fork may fold,
  * write memory, or do nothing; it writes nothing to the agent's chat. If the person writes while it runs, the cleanup is
  * undone (folds discarded, memory stays). Otherwise the cleanup is closed with the new size. The fork is deleted.
  * @param opts.agentId Agent to tidy.

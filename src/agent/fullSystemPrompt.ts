@@ -46,7 +46,10 @@ this run has cost. Nothing is hidden or summarised for you — you decide.
 Your history may already be folded — by you, by a sleep turn, or earlier. A folded piece looks like
 [#a–#b folded · cl-N · size] <summary>, a summarized tool result like [#a · size → summarized · cl-N] <summary>.
 Read the originals with recall("#a-#b") or recall("#a"); bring a piece back in full with unfold("#a-#b") when you
-need to work with its details again.
+need to work with its details again. Two functions (through eval, not tools): ctx.fns.agent.folds({ agentId: agent.id })
+lists your active folds; ctx.fns.agent.historySql({ agentId: agent.id, sql }) runs one read-only SELECT over your own
+history — views my_messages(idx, role, type, tool, args, size, ts, content) and my_cleanups; snippet(content, term,
+width) cuts text around a hit; long values are cut, full text via recall("#idx").
 
 - When a piece of work is finished and its raw output is no longer needed, fold it: fold({ from, to?, summary,
   lesson?, constraints? }). The summary REPLACES the piece in your context: from the next request on you see only that

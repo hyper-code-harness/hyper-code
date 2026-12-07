@@ -2,8 +2,8 @@
  * Self-compaction metrics from the cleanups table: how often, why, how much saved, how much undone and recalled
  *
  * One row per reason (self, end_of_run, critical, sleep) plus a total: cleanups, applied / nothing / discarded / undone,
- * folds, tokens folded, median size before and after. `recalls` counts recall/historySql calls that read folded rows
- * (tool calls named recall or historySql after the fold was made). `autoCompactions` counts ordinary auto-compactions
+ * folds, tokens folded, median size before and after. `recalls` counts recall/unfold calls
+ * (tool calls named recall or unfold after the fold was made). `autoCompactions` counts ordinary auto-compactions
  * of the same agents over the period, for comparison with agents where the mode is off.
  * @param opts.sinceMs Period start in ms. @default 7 days ago
  * @param opts.agentId Only this agent.
@@ -42,7 +42,7 @@ export default async function (
         sql: `SELECT count(*)::int AS n FROM messages m
               WHERE m.role = 'assistant' AND m.ts >= ? ${opts.agentId ? "AND m.agent_id = ?" : ""}
                 AND m.agent_id IN (SELECT agent_id FROM agent_folds)
-                AND m.tool_calls::text ~ '"name": ?"(recall|historySql)"'`,
+                AND m.tool_calls::text ~ '"name": ?"(recall|unfold)"'`,
         params,
     })) as any[])[0]?.n ?? 0);
     const autoCompactions = Number(((await ctx.fns.procs.db.select({

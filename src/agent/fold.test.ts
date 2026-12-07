@@ -66,7 +66,7 @@ test("fold tools ship only while the mode is on", async () => {
     await ctx.fns.agent.setSelfCompaction({ id, enabled: true });
     const req = await ctx.fns.agent.buildLlmRequest({ agent });
     const names = ctx.fns.agent.wireTools({ agent, api: "anthropic" }).map((t: any) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["fold", "recall", "folds", "historySql", "compactSelf", "unfold"]));
+    expect(names).toEqual(expect.arrayContaining(["fold", "recall", "compactSelf", "unfold"]));
     expect(req.messages[0].content).toContain("fold({ from, to?, summary, constraints? })");
 });
 
@@ -87,7 +87,7 @@ test("fold of a single tool result replaces only its text; unfold brings it back
     // mode is off: unfold/recall/folds still ship because a fold is active
     const agent = await ctx.fns.session.load({ id });
     const req = await ctx.fns.agent.buildLlmRequest({ agent });
-    expect(ctx.fns.agent.wireTools({ agent, api: "anthropic" }).map((t: any) => t.name)).toEqual(expect.arrayContaining(["unfold", "recall", "folds"]));
+    expect(ctx.fns.agent.wireTools({ agent, api: "anthropic" }).map((t: any) => t.name)).toEqual(expect.arrayContaining(["unfold", "recall"]));
     expect(ctx.fns.agent.wireTools({ agent, api: "anthropic" }).map((t: any) => t.name)).not.toContain("fold");
     expect(req.messages[0].content).toContain("## Folded history");
 

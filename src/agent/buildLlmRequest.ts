@@ -37,8 +37,8 @@ export default async function (
         .then(() => ctx.fns.procs.db.select({ sql: "SELECT 1 FROM agent_folds WHERE agent_id = ? AND undone_at IS NULL LIMIT 1", params: [agent.id] }))
         .then((r: any) => Array.isArray(r) && r.length > 0).catch(() => false);
     (agent as any).selfCompactionToolNames = (agent as any).selfCompactionTools
-        ? ["fold", "compactSelf", "unfold", "recall", "folds", "historySql"]
-        : hasFolds ? ["unfold", "recall", "folds"] : [];
+        ? ["fold", "compactSelf", "unfold", "recall"]
+        : hasFolds ? ["unfold", "recall"] : [];
     const fullPrompt = await ctx.fns.agent.fullSystemPrompt({ agent });
     // History and the active compaction are applied in ONE place: a fork's
     // inherited prefix plus its own rows, with the checkpoint's tail counted in

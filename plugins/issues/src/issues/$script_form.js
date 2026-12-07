@@ -4,6 +4,23 @@
 (() => {
     if (window.__issuesForm) return;
     window.__issuesForm = true;
+    // An agent's face anywhere in an issue view jumps to its chat; Cmd/Ctrl or the middle button opens a browser tab.
+    // Capture phase: the face often sits inside a card link or a draggable row, which must not react. In a picker
+    // (assignee search, @ suggestions) the face only picks.
+    const openChat = (event, face) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const url = '/agent/' + encodeURIComponent(face.dataset.agentChat);
+        if (event.metaKey || event.ctrlKey || event.button === 1) window.open(url, '_blank', 'noopener');
+        else location.assign(url);
+    };
+    const faceOf = event => {
+        const face = event.target.closest?.('[data-agent-chat]');
+        return face && !face.closest('.is-opt, .is-ppick-list, [data-option]') ? face : null;
+    };
+    document.addEventListener('click', event => { const f = event.button === 0 && faceOf(event); if (f) openChat(event, f); }, true);
+    document.addEventListener('auxclick', event => { const f = event.button === 1 && faceOf(event); if (f) openChat(event, f); }, true);
+    document.addEventListener('keydown', event => { const f = (event.key === 'Enter' || event.key === ' ') && faceOf(event); if (f) openChat(event, f); }, true);
     const list = picker => picker.querySelector('.is-ppick-list');
     const options = picker => [...list(picker).querySelectorAll('[data-option]')].filter(o => !o.hidden);
     const show = (picker, on) => { list(picker).hidden = !on; if (!on) options(picker).forEach(o => o.classList.remove('is-active')); };

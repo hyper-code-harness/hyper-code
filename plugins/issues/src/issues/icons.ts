@@ -21,7 +21,7 @@ export default function (ctx: Context, _session: Session | null, _opts: {} = {})
         : svg([[2, 8, 4], [6, 5, 7], [10, 2, 10]].map(([x, y, h], i) => `<rect x="${x}" y="${y}" width="2.5" height="${h}" rx="1" fill="${i < 5 - p ? "#6b7280" : "#d1d5db"}"/>`).join(""));
     const actor = (a: types.issues.Person | null | undefined, size: 20 | 24 = 20) => !a
         ? `<span class="li-face" title="Unassigned">${svg(`<circle cx="7" cy="7" r="6" fill="none" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="1.5 1.5"/>`)}</span>`
-        : `<span class="li-face" title="${a.kind === "agent" ? "Agent" : "Person"} · ${esc(a.name)}">${a.kind === "agent" ? w.avatar({ agent: { model: a.model ?? null, icon: a.icon ?? null }, size, online: a.running }) : w.avatar({ name: a.name, src: a.picture ?? undefined, size })}</span>`;
+        : `<span class="li-face"${a.kind === "agent" ? ` data-agent-chat="${esc(a.ref.slice(6))}" role="link" tabindex="0"` : ""} title="${a.kind === "agent" ? `Agent · ${esc(a.name)} — open chat` : `Person · ${esc(a.name)}`}">${a.kind === "agent" ? w.avatar({ agent: { model: a.model ?? null, icon: a.icon ?? null }, size, online: a.running }) : w.avatar({ name: a.name, src: a.picture ?? undefined, size })}</span>`;
     const priorities = ["No priority", "Urgent", "High", "Medium", "Low"];
     const when = (iso: string | null | undefined) => {
         if (!iso) return "";

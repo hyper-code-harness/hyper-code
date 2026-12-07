@@ -171,6 +171,15 @@ test("board columns by priority or assignee; a drop there changes that field", a
     expect((await ctx.fns.issues.get({ key: i.key })).assignees).toEqual([`agent:${agentId}`]);
 });
 
+test("an agent's face carries its chat id, so a click jumps to the chat; a person's does not", async () => {
+    await ctx.fns.issues.create({ title: "Face link", assignees: [`agent:${agentId}`] });
+    const board = await ctx.fns.issues.boardView({});
+    expect(board).toContain(`data-agent-chat="${agentId}"`);
+    expect(board).toContain("open chat");
+    const icons = ctx.fns.issues.icons({});
+    expect(icons.actor({ ref: "user:u1", kind: "user", name: "Nik" })).not.toContain("data-agent-chat");
+});
+
 test("list rows drag between status groups only when grouped by status; the drop moves the issue", async () => {
     const i = await ctx.fns.issues.create({ title: "Row to drag" });
     const byStatus = await ctx.fns.issues.gridView({});

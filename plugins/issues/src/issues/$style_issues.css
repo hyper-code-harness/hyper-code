@@ -20,6 +20,8 @@
 .is-label { display: inline-flex; align-items: center; gap: 2px; padding: 1px 7px; border-radius: 999px; background: #f0f0f3; color: #3c3f44; font-size: 11px; }
 .li-ico { vertical-align: -2px; flex: none; }
 .li-face { display: inline-flex; }
+.li-face[data-agent-chat] { cursor: pointer; border-radius: 999px; }
+.li-face[data-agent-chat]:hover { box-shadow: 0 0 0 2px #5e6ad2; }
 .li-logo { width: 16px; height: 16px; border-radius: 4px; background: #5e6ad2; color: #fff; display: inline-grid; place-items: center; font: 600 9px system-ui; flex: none; }
 
 /* Board */

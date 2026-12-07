@@ -75,3 +75,20 @@ test("no provider count yet: no baseline from our estimate, no suggestion; spent
     const w = await view(ctx, await ctx.fns.session.load({ id }));
     expect(w.line).toContain("spent this run: 1 request · 60K input (50% cached)");
 });
+
+test("a fold made after the provider's last count shows in the total at once", async () => {
+    const ctx: any = await mkTestCtx();
+    const { id } = await agentWith(ctx);
+    await add(ctx, id, { role: "user", content: "read the log" });
+    await add(ctx, id, { role: "assistant", content: "", tool_calls: [{ id: "c1", name: "bash", args: { command: "cat log" } }] });
+    const t = await add(ctx, id, { role: "tool", tool_call_id: "c1", content: "LOG ".repeat(40_000) });
+    await add(ctx, id, { role: "assistant", content: "done", usage: { prompt_tokens: 80_000, completion_tokens: 0 } });
+    const before = (await view(ctx, await ctx.fns.session.load({ id }))).numbers.total;
+    const f = await ctx.fns.agent.fold({ agentId: id, from: t, to: t, summary: "log: nothing useful" });
+    expect(f.ok).toBe(true);
+    const after = (await view(ctx, await ctx.fns.session.load({ id }))).numbers.total;
+    expect(before - after).toBeGreaterThan(30_000);
+    await ctx.fns.agent.unfold({ agentId: id, target: `#${t}` });
+    const back = (await view(ctx, await ctx.fns.session.load({ id }))).numbers.total;
+    expect(Math.abs(back - before)).toBeLessThan(100);
+});

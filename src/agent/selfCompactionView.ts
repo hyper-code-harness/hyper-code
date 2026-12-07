@@ -48,11 +48,24 @@ export default async function (
     const messages = opts.messages.map((m: any) => { const tag = label(m); return tag ? { ...m, content: prefix(m.content, tag) } : m; });
 
     // Total: the provider's count of the last request plus what was appended since.
-    const usageRows = await ctx.fns.procs.db.select({ sql: "SELECT idx, usage FROM messages WHERE agent_id = ? AND usage IS NOT NULL ORDER BY idx DESC LIMIT 1", params: [agent.id] }) as any[];
+    const usageRows = await ctx.fns.procs.db.select({ sql: "SELECT idx, ts, usage FROM messages WHERE agent_id = ? AND usage IS NOT NULL ORDER BY idx DESC LIMIT 1", params: [agent.id] }) as any[];
     const tokensOf = (u: any) => { const v = typeof u === "string" ? JSON.parse(u) : u ?? {}; return Number(v.prompt_tokens ?? v.input_tokens ?? 0) + Number(v.completion_tokens ?? v.output_tokens ?? 0); };
     const lastUsage = usageRows[0] ? { idx: Number(usageRows[0].idx), tokens: tokensOf(usageRows[0].usage) } : null;
     const after = lastUsage ? opts.messages.filter((m: any) => typeof m?.idx === "number" && m.idx > lastUsage.idx) : opts.messages;
-    const total = (lastUsage?.tokens ?? 0) + ctx.fns.compaction.estimateTokens({ messages: after });
+    // A fold or unfold made after that count is not in it yet: subtract what a fold saves, add back what an unfold
+    // restores — otherwise the line lags one request behind every cleanup.
+    let foldShift = 0;
+    if (usageRows[0]) {
+        const usageTs = Number(usageRows[0].ts ?? 0);
+        const shifts = await Promise.resolve().then(() => ctx.fns.procs.db.select({ sql: `SELECT tokens, length(summary) + length(COALESCE(lesson, '')) + length(COALESCE(constraints, '')) AS chars, created_at, undone_at FROM agent_folds WHERE agent_id = ? AND (created_at > ? OR undone_at > ?)`, params: [agent.id, usageTs, usageTs] })).catch(() => []) as any[];
+        for (const f of shifts) {
+            const saved = Math.max(0, Number(f.tokens ?? 0) - Math.ceil(Number(f.chars ?? 0) / 4));
+            const madeAfter = Number(f.created_at) > usageTs, undoneAfter = f.undone_at != null && Number(f.undone_at) > usageTs;
+            if (madeAfter && f.undone_at == null) foldShift -= saved;
+            else if (!madeAfter && undoneAfter) foldShift += saved;
+        }
+    }
+    const total = Math.max(0, (lastUsage?.tokens ?? 0) + foldShift + ctx.fns.compaction.estimateTokens({ messages: after }));
 
     // This run starts at the latest human message; its starting size is the last provider count before it.
     const human = (await ctx.fns.procs.db.select({ sql: "SELECT MAX(idx) AS idx FROM messages WHERE agent_id = ? AND role = 'user' AND message_type = 'message' AND excluded_from_cursor = 0 AND (author IS NULL OR author NOT LIKE 'agent:%')", params: [agent.id] }) as any[])[0];

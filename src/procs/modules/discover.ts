@@ -234,7 +234,8 @@ export default async function (ctx: Context, session: Session | null, _opts?: {}
     for (let i = out.length - 1; i >= 0; i--) {
         const r = out[i]!;
         if (r.source === "user" || !userNames.has(r.name) || !(r.plugin || r.source === "official" || r.source === "platform")) continue;
-        console.warn(`[modules] ${r.name}: USER_PLUGINS/${r.name} replaces the ${r.source} plugin of the same name`);
+        const warned = ((globalThis as any).__userPluginOverrides ??= new Set<string>()) as Set<string>;
+        if (!warned.has(r.name)) { warned.add(r.name); console.warn(`[modules] ${r.name}: USER_PLUGINS/${r.name} replaces the ${r.source} plugin of the same name`); }
         out.splice(i, 1);
     }
 

@@ -63,7 +63,15 @@ export default async function (ctx: Context, _session: Session | null, _opts?: {
             // lose its edges, an edited one must gain the new ones. Best-effort
             // — an index that cannot update is not a reason to stop reloading.
             await ctx.fns.code.index({ rel }).catch(() => {});
-            if (!exists) { errors.delete(rel); needTypes = true; continue; } // deleted: types only, fn stays in memory
+            if (!exists) {
+                errors.delete(rel); needTypes = true;
+                // hyper-code2: a deleted tool declaration leaves the tool catalogue now, not at the next restart.
+                if (entry.kind === 'tool') {
+                    const reg: Map<string, any> | undefined = (ctx.state as any).tools?.registry;
+                    for (const [k, v] of reg ?? []) if (v?.rel === rel) reg!.delete(k);
+                }
+                continue;
+            } // deleted: types only, fn stays in memory
             try {
                 if (entry.kind === 'fn') {
                     await ctx.fns.procs.repl.load({ name: dottedName(entry) });

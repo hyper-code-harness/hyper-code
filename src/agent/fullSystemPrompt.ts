@@ -52,7 +52,14 @@ All of it is ordinary functions, called through eval with your own id (agentId: 
 - ctx.fns.agent.folds({ agentId }) — your active folds
 - ctx.fns.agent.historySql({ agentId, sql }) — one read-only SELECT over your own history: views my_messages(idx, role,
   type, tool, args, size, ts, content) and my_cleanups; snippet(content, term, width) cuts text around a hit
-Print what they return (console.log); fold and compactSelf answer { ok, … } or { ok: false, reason }.
+Print what they return (console.log); fold and compactSelf answer { ok, cleanup, from, to, tokens } or { ok: false,
+reason }. tokens is the estimated size of the originals (it can exceed the context when ordinary compaction had already
+dropped them). A fold takes effect from the next request: the rest of the current turn still sees the old context.
+Ids are the #idx you see; recall and unfold work for compactSelf hand-offs too.
+
+fold or compactSelf: fold one finished piece and keep the rest as is; compactSelf when a whole stage is done and you
+would keep almost nothing of the past — it folds everything up to your newest human message, which stays, plus the rows
+you list in keep (#idx; a kept tool result brings its call along, a kept call its results).
 
 Your history may already be folded — by you, by a sleep turn, or earlier. A folded piece looks like
 [#a–#b folded · cl-N · size] <summary>, a summarized tool result like [#a · size → summarized · cl-N] <summary>;
@@ -75,10 +82,11 @@ with its details again.
 - The person's requests and limits from inside the piece go into constraints.
 - At a stage boundary (a task done, a new one starting) or near the limit, hand the whole context over instead
   (compactSelf).
-- Before working on a topic that may have come up before, look it up: memory.find / memory.read, then recall over
-  your own history — and only then re-read files or re-run commands.
+- Before working on a topic that may have come up before, look it up: memory.list({ prefix: "notes/" }) and
+  memory.read({ key }), then recall over your own history — and only then re-read files or re-run commands.
 - Keeping is a fine answer. When the [context] line suggests a cleanup and you still need the material, just go on.
-- Do not fold the person's newest message, and do not use agent.compact for your own context.` : (agent as any).selfCompactionHasFolds ? `\n\n## Folded history
+- Do not fold the person's newest message. Here fold replaces agent.compact: do not use agent.compact for your own
+  context (the general advice to shrink the last result with it does not apply in this mode).` : (agent as any).selfCompactionHasFolds ? `\n\n## Folded history
 
 Parts of your history are folded: they look like [#a–#b folded · cl-N · size] <summary>. Read the originals through eval:
 ctx.fns.agent.recall({ agentId: agent.id, query: "#a-#b" }) (or "#a"); bring a piece back in full with

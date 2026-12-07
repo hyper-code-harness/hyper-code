@@ -107,7 +107,7 @@ export default async function (
     const M = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : k(n);
     const parts = [
         `this run +${k(run)}`,
-        `since last cleanup +${k(sinceCleanup)} (suggestion at +${k(cfg.deltaTokens)} growth)`,
+        `${state.lastCleanup ? "since last cleanup" : "since the mode saw this context"} +${k(sinceCleanup)} (suggestion at +${k(cfg.deltaTokens)} growth)`,
         window ? `total ${k(total)} of ${k(window)} · ${Math.max(0, Math.round((1 - total / window) * 100))}% of window left` : `total ${k(total)}`,
         autoAt ? `auto-compaction at ${k(autoAt)} (${k(Math.max(0, autoAt - total))} to go)` : null,
         spent.requests ? `spent this run: ${spent.requests} request${spent.requests === 1 ? "" : "s"} · ${M(spent.input)} input${spent.input ? ` (${Math.round(spent.cached / spent.input * 100)}% cached)` : ""}` : null,

@@ -15,6 +15,10 @@ const META: Record<string, { icon: string; label: string }> = {
     bash:  { icon: "ph-terminal-window", label: "bash" },
     eval:  { icon: "ph-brackets-curly",  label: "eval" },
     html:  { icon: "ph-browser",         label: "html" },
+    fold:        { icon: "ph-arrows-in-line-vertical",  label: "fold" },
+    unfold:      { icon: "ph-arrows-out-line-vertical", label: "unfold" },
+    compactSelf: { icon: "ph-arrows-in-line-vertical",  label: "hand over" },
+    recall:      { icon: "ph-clock-counter-clockwise",  label: "recall" },
 };
 
 /** Tool meta for the runtime.  * @param opts.name Tool or operation name.
@@ -54,6 +58,9 @@ function subject(name: string, args: any): string {
     }
     if (name === "bash") return firstLine(args.command);
     if (name === "eval") return firstLine(args.code);
+    if (name === "fold") return `#${args.from ?? "?"}${args.to != null && args.to !== args.from ? `–#${args.to}` : ""}`;
+    if (name === "unfold" || name === "recall") return firstLine(args.target ?? args.query);
+    if (name === "compactSelf") return "context";
     return firstLine(typeof args === "string" ? args : JSON.stringify(args));
 }
 

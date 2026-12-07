@@ -30,8 +30,10 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const esc = (v: unknown) => ctx.fns.w.escape({ text: v });
     const title = `Cleanup cl-${opts.cleanupId}`;
     if (!opts.found) return ctx.fns.ui.popupContent({ title, html: `<p class="text-sm text-ui-muted">Not found.</p>` });
+    // Saved = what the folds took minus what replaced them; before/after are only estimates and misled (188K → 58K for 394K → 190K).
+    const saved = opts.folds.filter((f) => !f.undone).reduce((n, f) => n + Number(f.k) - Math.ceil((String(f.summary).length + String(f.lesson ?? "").length + String(f.constraints ?? "").length) / 4000), 0);
     const reason: Record<string, string> = { self: "the agent folded on its own", end_of_run: "asked at the end of a run", critical: "critical context size", sleep: "sleep turn in a pause" };
-    const head = `<p class="text-xs text-ui-muted">${esc(reason[opts.reason] ?? opts.reason)} · ${esc(opts.status)}${opts.beforeK != null && opts.afterK != null ? ` · ${esc(opts.beforeK)}K → ${esc(opts.afterK)}K` : ""}</p>`;
+    const head = `<p class="text-xs text-ui-muted">${esc(reason[opts.reason] ?? opts.reason)} · ${esc(opts.status)}${saved ? ` · saved ${esc(saved)}K` : ""}</p>`;
     const folds = opts.folds.map((f) => `<li class="rounded-lg border border-ui-border p-2${f.undone ? " opacity-50" : ""}">
   <div class="text-2xs text-faint">${esc(f.range)} · ${esc(f.k)}K${f.undone ? " · undone" : ""} · originals: <code>recall("${esc(f.recall)}")</code></div>
   <div class="mt-1 whitespace-pre-wrap text-sm">${esc(f.summary)}</div>

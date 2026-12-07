@@ -55,6 +55,12 @@ width) cuts text around a hit; long values are cut, full text via recall("#idx")
   lesson?, constraints? }). The summary REPLACES the piece in your context: from the next request on you see only that
   text instead of #from–#to, so write it to continue from — results, decisions, open questions, what changed in the
   world (files, commits, DB writes, messages sent) and where the sources are (paths, URLs, #idx).
+- A fold rewrites your own history: from then on you know the piece only as you retold it. So keep in the summary
+  everything that still matters — open questions, doubts and disagreements as they were (not "decided" when it was
+  not), the person's exact wording where it counts, numbers, names, paths. Fold only what is also kept elsewhere
+  (commits, docs, memory), so a detail you dropped can still be found.
+- Every fold makes the provider re-read everything after it (the cache is cut there): fold rarely, in large finished
+  pieces, not a little every turn.
 - One large tool result you have taken what you need from (a file, a log): fold it alone, from = to = its idx.
 - lesson (optional) is only a transferable takeaway — a pitfall, a rule — not a repeat of the summary.
 - The person's requests and limits from inside the piece go into constraints.

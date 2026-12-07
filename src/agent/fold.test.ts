@@ -32,7 +32,7 @@ test("fold replaces the piece in the projection, keeps a pointer for the human, 
     const texts = p.messages.map((m: any) => String(m.content));
     expect(texts.some((t: string) => t.startsWith(`[#${h1}–#${a2} folded · ${r.cleanup}`) && t.includes("constraints: do not change the DB schema"))).toBe(true);
     expect(texts.some((t: string) => t.includes("lesson: claim needs a lock timeout"))).toBe(true);
-    expect(texts.some((t: string) => t === `[#${h1} human · folded · recall("#${h1}")]`)).toBe(true);
+    expect(texts.some((t: string) => t.includes(`humans inside: #${h1} — recall("#idx") reads one`))).toBe(true);
     expect(texts.some((t: string) => t.includes("LOG LOG"))).toBe(false);
     expect(texts[texts.length - 1]).toBe("ok, fix it");
     // history itself is untouched

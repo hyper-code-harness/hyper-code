@@ -3,8 +3,8 @@
  *
  * Reads the agent's active folds (agent_folds, not undone) and rewrites the projection copy: every row whose idx lies in a
  * fold disappears, and in place of the first one a single user row carries the summary
- * (`[#13–#40 folded · cl-7] summary … · constraints: …`). Human messages inside a fold leave a one-line pointer each, in
- * their own place, so the person's turns stay visible. Rows listed in a fold's `keep` stay verbatim after the summary. Rows without idx (checkpoint, bootstrap) are never touched; a fold
+ * (`[#13–#40 folded · cl-7] summary … · constraints: …`). Human messages inside a fold are listed in one line of the
+ * summary (`humans inside: #12, #19 — recall("#idx")`), so the person's turns stay findable without a row each. Rows listed in a fold's `keep` stay verbatim after the summary. Rows without idx (checkpoint, bootstrap) are never touched; a fold
  * that would split a tool call from its result is applied only when both ends are inside. Nothing is persisted.
  * @param opts.agentId Agent whose folds are applied.
  * @param opts.messages Projected messages, each with its transcript idx where it has one.
@@ -59,9 +59,9 @@ export default async function (
         if (fold.lesson) parts.push(`lesson: ${String(fold.lesson).trim()}`);
         if (fold.constraints) parts.push(`constraints: ${String(fold.constraints).trim()}`);
         if (fold.unverified) parts.push(`unverified: ${String(fold.unverified).trim()}`);
+        if (humans.length) parts.push(`humans inside: ${humans.map((h: any) => `#${h.idx}`).join(", ")} — recall("#idx") reads one`);
         parts.push(`(originals: recall("#${from}-#${to}"))`);
         out.push({ role: "user", content: parts.join("\n"), message_type: "fold", excluded_from_cursor: true });
-        for (const h of humans) out.push({ role: "user", content: `[#${h.idx} human · folded · recall("#${h.idx}")]`, message_type: "fold", excluded_from_cursor: true });
         // Rows the model asked to keep verbatim follow the summary, in their order (whole tool pairs, see agent.compactSelf).
         out.push(...kept);
         applied++;

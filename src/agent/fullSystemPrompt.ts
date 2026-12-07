@@ -50,8 +50,8 @@ All of it is ordinary functions, called through eval with your own id (agentId: 
 - ctx.fns.agent.recall({ agentId, query }) — read history back: "#44", "#44:2000", "#13-#40", "cl-7" or text to search
 - ctx.fns.agent.unfold({ agentId, target }) — bring a folded piece back in full ("#13-#40", "#44", "cl-7")
 - ctx.fns.agent.folds({ agentId }) — your active folds
-- ctx.fns.agent.historySql({ agentId, sql }) — one read-only SELECT over your own history: views my_messages(idx, role,
-  type, tool, args, size, ts, content) and my_cleanups; snippet(content, term, width) cuts text around a hit
+- ctx.fns.agent.historySql({ agentId, sql }) — one read-only SELECT over tables messages(agent_id, idx, role, content,
+  tool_calls, ts), agent_folds, agent_cleanups; filter yourself: WHERE agent_id = '<your id>'
 Print what they return (console.log); fold and compactSelf answer { ok, cleanup, from, to, tokens } or { ok: false,
 reason }. tokens is the estimated size of the originals (it can exceed the context when ordinary compaction had already
 dropped them). A fold takes effect from the next request: the rest of the current turn still sees the old context.

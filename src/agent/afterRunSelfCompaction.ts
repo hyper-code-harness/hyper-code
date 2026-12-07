@@ -20,10 +20,12 @@ export default async function (
         await ctx.fns.agent.scheduleSleep({ agentId: opts.agentId }).catch(() => undefined);
         return { closed: null };
     }
-    const last = (await ctx.fns.procs.db.select({ sql: "SELECT usage FROM messages WHERE agent_id = ? AND usage IS NOT NULL ORDER BY idx DESC LIMIT 1", params: [opts.agentId] }) as any[])[0];
+    const last = (await ctx.fns.procs.db.select({ sql: "SELECT usage, ts FROM messages WHERE agent_id = ? AND usage IS NOT NULL ORDER BY idx DESC LIMIT 1", params: [opts.agentId] }) as any[])[0];
     const u = last ? (typeof last.usage === "string" ? JSON.parse(last.usage) : last.usage) : {};
     const before = Number(u.prompt_tokens ?? u.input_tokens ?? 0) + Number(u.completion_tokens ?? u.output_tokens ?? 0);
-    const folds = await ctx.fns.procs.db.select({ sql: "SELECT tokens, summary, constraints FROM agent_folds WHERE cleanup_id = ? AND undone_at IS NULL", params: [Number(open.id)] }) as any[];
+    // Only folds made after the provider's last count: the run's later requests already went without the earlier ones,
+    // so subtracting those again would count them twice (cl-4 closed at 0 that way).
+    const folds = await ctx.fns.procs.db.select({ sql: "SELECT tokens, summary, constraints FROM agent_folds WHERE cleanup_id = ? AND undone_at IS NULL AND created_at > ?", params: [Number(open.id), Number(last?.ts ?? 0)] }) as any[];
     const removed = folds.reduce((n: number, f: any) => n + Number(f.tokens ?? 0) - Math.ceil((String(f.summary).length + String(f.constraints ?? "").length) / 4), 0);
     await ctx.fns.procs.db.run({ sql: "UPDATE agent_cleanups SET before_tokens = COALESCE(before_tokens, ?) WHERE id = ?", params: [before || null, Number(open.id)] });
     const r = await ctx.fns.agent.closeCleanup({ agentId: opts.agentId, afterTokens: Math.max(0, before - removed) });

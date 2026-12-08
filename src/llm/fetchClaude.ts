@@ -6,6 +6,7 @@
  * @param opts.account Original credential slot, used only when the pool is disabled. @default default
  * @param opts.url Provider endpoint; pooled credentials are restricted to https://api.anthropic.com/v1/messages.
  * @param opts.init HTTP request with replayable JSON string body, identity headers and optional abort signal; body and model are preserved.
+ * @param opts.connectMs Deadline for response headers of each send in milliseconds; non-streaming requests need the whole generation time here. @default 45000 @minimum 1
  */
 export default async function (
     ctx: Context,
@@ -19,6 +20,8 @@ export default async function (
         url: string;
         /** HTTP request with replayable JSON string body, identity headers and optional abort signal; body and model are preserved. */
         init: RequestInit;
+        /** Deadline for response headers of each send in milliseconds; non-streaming requests need the whole generation time here. @default 45000 @minimum 1 */
+        connectMs?: number;
     },
 ): Promise<{ response: Response; provider: string; account: string; pooled: boolean }> {
     // Observe only physical model sends, after the actual credential is selected.
@@ -31,7 +34,7 @@ export default async function (
         } catch { /* Malformed request bodies remain the provider's validation concern. */ }
     }
     const send = (provider: string, account: string, init: RequestInit): Promise<Response> => {
-        const request = () => ctx.fns.llm.connectFetch({ url: opts.url, init });
+        const request = () => ctx.fns.llm.connectFetch({ url: opts.url, init, ms: opts.connectMs });
         return typeof ctx.fns.llmUsage?.fetch === "function"
             ? ctx.fns.llmUsage.fetch({ provider, account, model, api: "anthropic", send: request })
             : request();

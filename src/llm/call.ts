@@ -32,12 +32,18 @@ export default async function (
         noFallback?: boolean;
         /** Stable request/session identifier for subscription providers. */
         sessionId?: string;
-        /** Total request deadline across retries; aborts provider HTTP requests and response reads. Credential refresh is checked after it returns. Omit for no deadline. @minimum 1 @maximum 3600000 */
+        /** Total request deadline across retries; aborts provider HTTP requests and response reads, and is also how long a non-streaming Claude send may wait for the answer. Credential refresh is checked after it returns. Omit for no overall deadline (each Claude send then waits the `llm.callTimeoutMs` setting). @minimum 1 @maximum 3600000 */
         timeoutMs?: number;
     },
 ): Promise<{ text: string; finishReason: string | null; usage: any; raw: any; model?: string; fallback?: { primary: string; attempted: string[]; attempts: Array<{ model: string; count: number }> } }> {
     if(opts.timeoutMs!==undefined&&(!Number.isInteger(opts.timeoutMs)||opts.timeoutMs<1||opts.timeoutMs>3600000))throw new Error('timeoutMs must be an integer in 1..3600000');
     const signal=opts.timeoutMs===undefined?undefined:AbortSignal.timeout(opts.timeoutMs);
+    // A non-streaming Claude request sends headers only when the whole answer is
+    // ready, so its header wait is the call's REMAINING budget, not the 45 s
+    // stream default (HYP-13). Without a caller budget there is no overall
+    // deadline, and every send waits the llm.callTimeoutMs setting.
+    const sendWaitMs=opts.timeoutMs===undefined ? await callTimeoutSetting(ctx) : undefined;
+    const deadline=opts.timeoutMs===undefined ? undefined : Date.now()+opts.timeoutMs;
     const user = String(opts.user ?? "").trim();
     if (!user) throw new Error("llm.call: user is required");
     const primary = String(opts.model ?? await ctx.fns.settings.modelDefault({})).trim();
@@ -63,7 +69,7 @@ export default async function (
                     count++;
                     try {
                         signal?.throwIfAborted();
-                        const result = await callModel(ctx, { ...opts, model, user, signal });
+                        const result = await callModel(ctx, { ...opts, model, user, signal, deadline, sendWaitMs });
                         attempts.push({ model, count });
                         return attempted.length === 1 && count === 1
                             ? { ...result, model }
@@ -85,9 +91,14 @@ export default async function (
         throw lastError;
     };
     const accounting = (ctx.fns as any).llmUsage;
-    return await (typeof accounting?.run === "function"
-        ? ctx.fns.llmUsage.run({ operation: "call", requestedModel: primary, fn: invoke }) as Promise<Awaited<ReturnType<typeof invoke>>>
-        : invoke());
+    try {
+        return await (typeof accounting?.run === "function"
+            ? ctx.fns.llmUsage.run({ operation: "call", requestedModel: primary, fn: invoke }) as Promise<Awaited<ReturnType<typeof invoke>>>
+            : invoke());
+    } catch (error) {
+        if (signal?.aborted) throw new Error(`llm.call: timeoutMs ${opts.timeoutMs} exceeded`, { cause: error });
+        throw error;
+    }
 }
 
 async function callModel(ctx: Context, opts: any): Promise<{ text: string; finishReason: string | null; usage: any; raw: any }> {
@@ -113,6 +124,13 @@ function alternateAnthropicModel(model: string): string | null {
     if (provider === "claude-code") return `anthropic-oauth:${modelId}`;
     if (account !== "default") return `anthropic-oauth:${modelId}`;
     return `claude-code:${modelId}`;
+}
+
+async function callTimeoutSetting(ctx: Context): Promise<number> {
+    try {
+        const value = Number(await (ctx.fns as any).settings?.getNumber?.({ module: "llm", scopeType: "global", key: "callTimeoutMs", fallback: 300000 }));
+        return Number.isFinite(value) && value > 0 ? value : 300000;
+    } catch { return 300000; }
 }
 
 function shouldRetrySameModel(error: unknown): boolean {
@@ -246,7 +264,7 @@ async function anthropic(ctx: Context, endpoint: any, opts: any) {
     } else if (opts.system) body.system = opts.system;
     if (opts.temperature != null) body.temperature = opts.temperature;
     const send = async () => (await ctx.fns.llm.fetchClaude({ provider: endpoint.provider, account: endpoint.account, url: endpoint.url,
-        init: { signal: opts.signal, method: "POST", headers, body: JSON.stringify(body) } })).response;
+        init: { signal: opts.signal, method: "POST", headers, body: JSON.stringify(body) }, connectMs: opts.deadline !== undefined ? Math.max(1, opts.deadline - Date.now()) : opts.sendWaitMs })).response;
     let response = await send();
     response = await retryWithoutUnsupportedTemperature(response, body, send);
     if (!response.ok) throw new Error(`${endpoint.provider} ${response.status}: ${await response.text()}`);

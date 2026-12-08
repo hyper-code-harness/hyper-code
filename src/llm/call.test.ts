@@ -253,3 +253,33 @@ for (const api of ['anthropic','openai','responses']) test(`deadline aborts ${ap
  await expect(call(ctx,null,{user:'x',model:'kimi-coding:k3',noFallback:true,timeoutMs:30})).rejects.toThrow();expect(calls).toBe(1);expect(aborted).toBe(true);
  } finally {globalThis.fetch=previous;}
 });
+
+describe("llm.call non-streaming Claude wait (HYP-13)", () => {
+    const mk = (seen: Array<number | undefined>, settingMs?: number) => ({ env: {}, fns: {
+        settings: { getNumber: async () => settingMs ?? 300000, getString: async () => "" },
+        llm: {
+            resolveEndpoint: async () => ({ api: "anthropic", provider: "anthropic", modelId: "claude-x", url: "https://example.test", apiKey: "k", account: "default" }),
+            fetchClaude: async (o: any) => { seen.push(o.connectMs); return { response: Response.json({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: {} }) }; },
+        },
+    } });
+
+    test("the caller's timeoutMs is the header wait of the send (not 45 s)", async () => {
+        const seen: Array<number | undefined> = [];
+        const r = await call(mk(seen) as any, null, { user: "x", model: "anthropic:claude-x", noFallback: true, timeoutMs: 300000 });
+        expect(r.text).toBe("ok");
+        expect(seen[0]).toBeGreaterThan(299000);
+        expect(seen[0]).toBeLessThanOrEqual(300000);
+    });
+
+    test("without timeoutMs the llm.callTimeoutMs setting is used", async () => {
+        const seen: Array<number | undefined> = [];
+        await call(mk(seen, 123456) as any, null, { user: "x", model: "anthropic:claude-x", noFallback: true });
+        expect(seen[0]).toBe(123456);
+    });
+
+    test("an exhausted overall budget says so", async () => {
+        const ctx: any = mk([]);
+        ctx.fns.llm.fetchClaude = async (o: any) => { await new Promise((_, reject) => o.init.signal.addEventListener("abort", () => reject(o.init.signal.reason))); };
+        await expect(call(ctx, null, { user: "x", model: "anthropic:claude-x", noFallback: true, timeoutMs: 50 })).rejects.toThrow("llm.call: timeoutMs 50 exceeded");
+    });
+});

@@ -33,12 +33,20 @@ export default async function (
     if (!auth.ok) return auth.response;
     const body = await opts.req.text();
     let model = "";
-    try { model = String(JSON.parse(body)?.model ?? ""); } catch { return Response.json({ error: "invalid JSON body" }, { status: 400 }); }
+    let streaming = false;
+    try { const parsed = JSON.parse(body); model = String(parsed?.model ?? ""); streaming = parsed?.stream === true; } catch { return Response.json({ error: "invalid JSON body" }, { status: 400 }); }
     if (!model) return Response.json({ error: "body.model is required" }, { status: 400 });
     const catalog = await ctx.fns.node.catalog({ providers: auth.client.providers, excludeNode: auth.client.name, hops: auth.hops });
     const entry = catalog.find((e) => e.id === model && e.api === opts.api);
     if (!entry) return Response.json({ error: `model not offered to this client: ${model} (${opts.api})` }, { status: 404 });
     const started = performance.now();
+    // A non-streaming request (llm.call) gets no byte back until the provider has
+    // written the whole answer: wait for it as long as llm.callTimeoutMs, and lift
+    // Bun's 120 s idle cut for this one request (HYP-13). The client still
+    // cancels through opts.req.signal. Streams keep the 45 s header wait.
+    const connectMs = streaming ? undefined
+        : await (async () => { try { const v = Number(await (ctx.fns as any).settings?.getNumber?.({ module: "llm", scopeType: "global", key: "callTimeoutMs", fallback: 300000 })); return Number.isFinite(v) && v > 0 ? v : 300000; } catch { return 300000; } })();
+    if (!streaming) { try { (ctx.state as any).procs?.http?.server?.server?.timeout?.(opts.req, 0); } catch { /* not a live Bun request (tests, dispatch) */ } }
     // Features the client's request needs (compact-2026-09-04 for a `compaction` parameter or a replayed
     // compaction block) travel in anthropic-beta; the host's identity betas are merged with them, not replaced.
     const clientBeta = opts.api === "anthropic" ? String(opts.req.headers.get("anthropic-beta") ?? "").split(",").map(s => s.trim()).filter(Boolean) : [];
@@ -63,7 +71,7 @@ export default async function (
             // fetchClaude observes each actual send, including quota/401 retries.
             // Observing its returned response again would double count tokens.
             if (entry.provider === "claude-code" || entry.provider === "anthropic-oauth") {
-                return (await ctx.fns.llm.fetchClaude({ provider: entry.provider, account: entry.account, url: up.url, init })).response;
+                return (await ctx.fns.llm.fetchClaude({ provider: entry.provider, account: entry.account, url: up.url, init, connectMs })).response;
             }
             const submit = () => fetch(up.url, init);
             // Tiny isolated test registries may not mount the optional ledger.

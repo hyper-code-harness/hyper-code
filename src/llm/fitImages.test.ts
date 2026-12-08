@@ -38,6 +38,18 @@ describe.skipIf(typeof Image !== "function")("llm.fitImages", () => {
         expect(r.messages[1].content[0]).toEqual(messages[1]!.content[0]);
     });
 
+    test("a repeated turn with the same old image is fitted again (from cache) and the history stays original", async () => {
+        const ctx: any = await mkTestCtx();
+        const history = [toolMsg(await png(100, 9000)), { role: "user", content: "next turn" }];
+        const snapshot = structuredClone(history);
+        const first = await ctx.fns.llm.fitImages({ messages: history });
+        const second = await ctx.fns.llm.fitImages({ messages: [...history, { role: "user", content: "and another" }] });
+        expect(second.resized).toBe(1);
+        expect(second.messages[0].content[1].data).toBe(first.messages[0].content[1].data);
+        expect((await size(second.messages[0].content[1].data))[1]).toBe(2000);
+        expect(history).toEqual(snapshot);
+    });
+
     test("wide image in a user message is downscaled", async () => {
         const ctx: any = await mkTestCtx();
         const r = await ctx.fns.llm.fitImages({ messages: [{ role: "user", content: [{ type: "text", text: "look" }, { type: "image", data: await png(9000, 40), mimeType: "image/png" }] }] });

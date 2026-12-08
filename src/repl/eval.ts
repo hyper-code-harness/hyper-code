@@ -27,7 +27,9 @@ export default async function (
         if (Array.isArray(r.return) && r.return.length > 0 && r.return.every(isContent)) {
             return { output: r.output || r.return.map(contentNote).join("\n"), content: r.return };
         }
-        return r.output ? r.output : "(no output)";
+        if (r.output) return r.output;
+        if (r.return === undefined) return "(no output: nothing printed and the last expression is undefined — console.log(JSON.stringify(x)) what you need)";
+        return "(nothing printed; last expression =) " + (typeof r.return === "string" ? JSON.stringify(r.return) : Bun.inspect(r.return, { depth: 4 })).slice(0, 4000);
     } catch (e: any) {
         if (e instanceof SyntaxError || /parse error/i.test(String(e?.message ?? ""))) {
             const d = ctx.fns.repl.diagnoseParse({ code: String(opts.code) });

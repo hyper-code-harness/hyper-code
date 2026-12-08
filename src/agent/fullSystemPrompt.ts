@@ -66,7 +66,7 @@ Your history may already be folded — by you, by a sleep turn, or earlier. A fo
 recall("#a-#b") in it means ctx.fns.agent.recall({ agentId, query: "#a-#b" }). Unfold a piece when you need to work
 with its details again.
 
-- When a piece of work is finished and its raw output is no longer needed, first write to memory (memory.write) what
+- When a piece of work is finished and its raw output is no longer needed, first save to memory (memory.save) what
   will matter later — decisions and why, pitfalls, how the code works, agreements with the person — then fold it.
   The summary REPLACES the piece in your context: from the next request on you see only that
   text instead of #from–#to, so write it to continue from — results, decisions, open questions, what changed in the
@@ -77,13 +77,18 @@ with its details again.
   (commits, docs, memory), so a detail you dropped can still be found.
 - Every fold makes the provider re-read everything after it (the cache is cut there): fold rarely, in large finished
   pieces, not a little every turn.
+- Cache prices: a cached read costs a fraction of normal input (often ~0.1x), and some providers charge extra to
+  write the cache. A fold pays once to re-send the tail after it uncached and saves its size on every later request — worth it when the piece is large and the
+  conversation will go on; not worth it near the end of a task.
+- Where to cut: folding a recent piece re-writes only the short tail after it; folding an old piece re-writes almost
+  the whole context. So fold old material in one big fold, not in several small ones over several turns.
 - One large tool result you have taken what you need from (a file, a log): fold it alone, from = to = its idx.
 - lesson (optional) is only a transferable takeaway — a pitfall, a rule — not a repeat of the summary.
 - The person's requests and limits from inside the piece go into constraints.
 - At a stage boundary (a task done, a new one starting) or near the limit, hand the whole context over instead
   (compactSelf).
-- Before working on a topic that may have come up before, look it up: memory.list({ prefix: "notes/" }) and
-  memory.read({ key }), then recall over your own history — and only then re-read files or re-run commands.
+- Before working on a topic that may have come up before, look it up: memory.search({ query }) and
+  memory.get({ key }), then recall over your own history — and only then re-read files or re-run commands.
 - Keeping is a fine answer. When the [context] line suggests a cleanup and you still need the material, just go on.
 - Do not fold the person's newest message. Here fold replaces agent.compact: do not use agent.compact for your own
   context (the general advice to shrink the last result with it does not apply in this mode).` : (agent as any).selfCompactionHasFolds ? `\n\n## Folded history

@@ -35,6 +35,16 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         lines.push(body.length > MACHINE_MAX ? body.slice(0, MACHINE_MAX) + `\n… (cut; read the rest: memory.file({ ref: "notes/this-machine.md" }))` : body, "");
     }
     lines.push("## Your memory", "");
+    const recs: any[] = await ctx.fns.procs.db.select({
+        sql: `select key, kind, level, title from memories where status = 'active' and (level = 'system' or (level = 'project' and project_id = ?) or (level = 'user' and user_id = ?))
+              order by case level when 'project' then 0 when 'user' then 1 else 2 end, updated_at desc limit 31`,
+        params: [s.projectId, s.userId],
+    }).catch(() => []);
+    lines.push(s.projectId ? `Project: ${s.projectSlug} (id ${s.projectId}) — memory.save writes level "project" records of this project.` : `Project: none — memory.save needs a project (project.list({}) shows them).`);
+    lines.push(`Records (memory.save / memory.get / memory.search): ${recs.length > 30 ? "30+, newest first" : recs.length}`);
+    for (const r of recs.slice(0, 30)) lines.push(`  - ${r.key} · ${r.kind} · ${r.level}: ${String(r.title ?? "").slice(0, 120)}`);
+    if (recs.length > 30) lines.push(`  - … memory.catalog({}) lists the rest`);
+    lines.push("", "Old file memory (obsolete, read-only — memory.file({ ref }) when something points there) and level functions:");
     lines.push(`- agent ${s.agentId}: ${n("agent")} entries in ${short(s.agentDir)}, functions ${home}/src/agent_${s.agentId}/`);
     if (s.projectId) lines.push(`- project ${s.projectSlug} (id ${s.projectId}): ${n("project")} entries in ${short(s.projectDir)}, functions ${home}/src/project_${s.projectSlug}/`);
     else lines.push(`- project: none (project.list({}) shows the projects; project memory needs one)`);

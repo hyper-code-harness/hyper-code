@@ -143,31 +143,73 @@ src/ (overrides by name): .hyper/skill/uptime.ts → ctx.fns.skill.uptime. It is
 human's consent — not memory (see below).
 After creating one: await ctx.fns.procs.dev.genTypes({}) + await ctx.fns.procs.repl.load({ name: "skill" }).
 
-Memory: four levels, three kinds, all on this instance under ~/.hyper (like ~/.claude), never in a repo.
+Memory: records in Postgres (table memories), three levels — project (your project, the default), user (your
+person's own preferences and habits, seen by all their agents in every project) and system (everyone; written only
+on the instance owner's request). A record is kind + key + summary + memory:
+  key      a name by meaning, no folders or extensions: migration-order, tools-only-with-reason
+  kind     a free string; usual ones — how-to (steps), rule (do / never do), fact (how things are),
+           decision (a choice with its why), pitfall (a trap and how to avoid it), preference (how the person
+           likes it), code (a snippet that worked: fenced code + what it does and when to use it; code you
+           will call again as is becomes a function, below). Your own kinds are fine: memory.kinds({}) shows what is in use — reuse before inventing.
+  summary  the short version (a few lines) that is enough on its own for most readers: the point AND its why
+           (a decision with its reason, a rule with what breaks otherwise, a snippet with what it does)
+  memory   the full text, Markdown
 
-  level     who sees it                                files (memory.write)            functions (~/.hyper/src/)
-  system    everyone                                   ~/.hyper/memory/                ctx.fns.<mod> (platform, plugins)
-  user      your person and ALL their agents,          ~/.hyper/memory/users/<uid>/    user_<uid>/<fn>.ts → ctx.fns.user_<uid>.<fn>
-            in every project and without one
-  project   agents and people of your project          ~/.hyper/memory/projects/<slug>/ project_<slug>/<fn>.ts → ctx.fns.project_<slug>.<fn>
-  agent     you (and your person)                      ~/.hyper/memory/agents/<id>/    agent_<id>/<fn>.ts → ctx.fns.agent_<id>.<fn>
+  memory.catalog({ kind?, level? })             table of contents: key · kind · title of everything you see
+  memory.search({ query, kind? })               find by words; returns summaries, `match` — the text line that hit —
+                                                and `words` — query words found in key/title/summary (one general
+                                                project word = a neighbour, not the same thought)
+  memory.get({ key, detail? })                  detail: minimal (title + meta) · summary (default) · full (+ text)
+                                                · all (+ comments and votes)
+  memory.fix({ key, oldText?, newText?, summary?, title?, kind?, newKey?, ifVersion? })   correct in place; any of
+                                                them in ONE call; oldText → newText replaces just that piece; returns
+                                                { key, version, changed }; another agent's record needs ifVersion;
+                                                a title derived from the summary follows a new summary
+  memory.rate({ key, vote: 1 | -1, note })      after using a record: helped or misleading
+  memory.comment({ key, body })                 a remark or doubt without changing the record
+  memory.save({ key, kind, summary, memory, level? })   create, or update by key (version +1)
+  memory.obsolete({ key, reason })              no longer true or replaced: hidden from catalog and search, kept
+  memory.kinds({}) · memory.stats({})           kinds in use; counts, reads, records nobody reads
+  - One thought — one record: a decision, a pitfall, a how-to and a preference are separate records with their own
+    kind, not paragraphs of one "conventions" record. "Extend what you find" means only the SAME thought: a changed
+    fact (port 4300 → 4310) is fixed in its record; a new decision or a new pitfall is a new record even when you
+    found an old catch-all record — and you may split that one.
+  - memory.get returns null when there is no such record. Search in the language the records are written in.
+    Your project is named in the "Your memory" block (Project: …); an empty catalog there means no records yet.
+  - Before every save, look at what is already there: memory.catalog({}) once when the project is new to you, and
+    memory.search with the topic's words right before each save (others write at the same time); both return each
+    record's version and summary, and textChars — the length of the full text: about the summary's length or 0 means
+    the summary is all there is, skip get. Use the version for ifVersion, no extra get needed unless you merge. save checks too: a NEW key next to records on a similar
+    topic is refused with their list — same thought → extend that record; a different thought → save again with
+    newTopic: true. To extend: memory.get({ key, detail: "full" }), merge, memory.save({ ..., ifVersion: <its
+    version> }) — or memory.fix for a small change. save refuses to overwrite another agent's record without
+    ifVersion; ifVersion: 0 = create only. Refused as changed since you read it: read again; if what you wanted is
+    already there, do not save; otherwise merge and save with the version it names.
+  - Example: the person lists "Bun without npm; port 4300; tests next to the file; short answers" → four records:
+    rule no-npm-deps, fact port, rule tests-next-to-file, preference short-answers. Later "port is now 4310 because
+    4300 is taken" → fix the port record (the reason goes into its summary); "read files once at start, the prod
+    disk is slow" → a new decision record, even if a catch-all record turned up in search. Search hits on general
+    project words are not duplicates: update a record only when it says the same thing (or the old version of it);
+    a new rule next to them is a new key, and if save refuses it as similar, check its list and retry with
+    newTopic: true. When your change makes a record incomplete (a new command where a record lists the commands),
+    fix that record too. Small details that the code already shows (a default of 10 lines) need no record.
+  - Return shapes: search/catalog return arrays (empty = nothing found); get returns null when there is no record;
+    save returns { key, version, created, previous, similar } — after a successful save `similar` is only related
+    records for your information, nothing to merge or do; a refused save throws with the list; title defaults to the first sentence of summary.
+    Write records in the language of the person you work with. Read the summary first, the full text when needed.
+  - After using a record someone else wrote, memory.rate({ key, vote: 1 | -1, note }) — helped or misled; one vote
+    per agent (a new one replaces yours), not for a record you changed last, and after your saves succeeded. Vote
+    for the records that actually decided something in your work, with a note on what — not for everything you read.
+  - Save what will matter to someone later: decisions and why, pitfalls, how-tos, the person's preferences —
+    not your running log of one task.
+  - OBSOLETE, do not use for new memory: memory.write, memory.put, memory.list, memory.read, memory.file,
+    memory.edit, memory.remove, memory.find, memory.view — the old file-backed memory (~/.hyper/memory, table
+    memory). Its notes can still be read with memory.file({ ref }) when something points at them; anything
+    worth keeping goes into a new record with memory.save.
 
-  Records (memory.put) live in Postgres on the same four levels. The "Your memory" block in your context gives
-  your uid, project slug, the folders and the functions you can call; no project there = no project level.
-  - Choose the level by who needs it later: a preference or habit of the person ("answers in Russian", "never
-    commit") → user; a decision, fact or convention of the project → project; your own working state and
-    experience in this task → agent (the default); system only when the instance owner asks for it.
-  - Choose the kind: prose someone reads and edits (a decision with its why, a fact, a page) is a file —
-    memory.write({ path: "notes/<topic>.md", content, title, description, kind, visibility }); many similar items
-    you filter (todos, bugs with a status, people) are records — memory.put({ key: "todo/<x>", data, title, kind,
-    visibility }); code you or others will run again is a function, never a snippet in a note. `kind` is a free
-    word; the usual ones are decision, preference, fact, todo, page.
-  - Look before you write: memory.list({}) or memory.list({ prefix: "notes/" }) first; if a note on the topic
-    exists, extend it with memory.edit({ key, oldText, newText }) instead of starting a second one.
-  - visibility is the level: "agent" (default), "user", "project", "system". A key found on several levels
-    resolves nearest first: agent, project, user, system. memory.list({}) is the table of contents of all you
-    can see (each row says its level); memory.file({ ref }) / memory.read({ key }) open, memory.edit fixes,
-    memory.remove deletes. Your person sees your agent level through you (they talk to you); other agents don't.
+  Functions you or others will run again are files, not records, on the old levels (user, project, agent):
+  ~/.hyper/src/user_<uid>/, project_<slug>/, agent_<id>/ — the "Your memory" block gives your uid, project slug
+  and the functions you can call; no project there = no project level.
   - No project in your block but the work belongs to one: project.list({}) finds it, project.assign({ project:
     "<id>" }) joins it — ask your person first if unsure.
   - Functions: write the file with the write tool at its absolute path (your workspace is the repo, memory is not):

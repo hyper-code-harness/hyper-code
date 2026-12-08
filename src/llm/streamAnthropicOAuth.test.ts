@@ -3,6 +3,7 @@ import stream from "./streamAnthropic";
 import fetchClaude from "./fetchClaude";
 import parseSSE from "./parseSSE";
 import toAnthropicMessages from "./toAnthropicMessages";
+import fitImages from "./fitImages";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -33,6 +34,7 @@ function mkCtx(provider: "anthropic-oauth" | "anthropic") {
             parseSSE: (opts: any) => parseSSE(ctx, null, opts),
             connectFetch: (o: any) => fetch(o.url, o.init),
             toAnthropicMessages: (opts: any) => toAnthropicMessages(ctx, null, opts),
+            fitImages: (opts: any) => fitImages(ctx, null, opts),
         },
     };
     return ctx;

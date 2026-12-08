@@ -161,6 +161,7 @@ test("stream caches history before the actual Continue nudge across sequential r
             resolveEndpoint: async () => ({ provider: "anthropic", modelId: "test", url: "https://unused.invalid" }),
             resolveReasoningEffort: async () => ({ mode: "none" }),
             toAnthropicMessages: (opts: any) => convert(context as any, null, opts),
+            fitImages: async ({ messages }: any) => ({ messages, resized: 0, omitted: 0 }),
             fetchClaudeCode: (o: any) => fetchClaudeCode(context as any, null, o),
             connectFetch: async ({ init }: any) => {
                 bodies.push(JSON.parse(init.body));

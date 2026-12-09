@@ -29,8 +29,9 @@ async function cleanupStale(dir: string, pgCtl: string) {
     for (const f of readdirSync("/tmp")) {
         const pid = Number(f.match(/^pgbv-(\d+)$/)?.[1]);
         if (!pid || pid === process.pid) continue;
-        let alive = true; try { process.kill(pid, 0); } catch { alive = false; }
-        if (!alive) rmSync(join("/tmp", f), { recursive: true, force: true });
+        // EPERM = alive process of another OS user (several Hypers share /tmp on one Mac): not ours, leave it
+        let alive = true; try { process.kill(pid, 0); } catch (e) { alive = (e as NodeJS.ErrnoException).code === "EPERM"; }
+        if (!alive) try { rmSync(join("/tmp", f), { recursive: true, force: true }); } catch { /* another user's leftover: not ours to remove */ }
     }
 }
 

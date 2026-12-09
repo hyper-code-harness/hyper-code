@@ -90,6 +90,7 @@
             const next = tpl.content.querySelector('#dock');
             if (!next) return;
             next.querySelectorAll('script').forEach(s => s.remove());
+            hideTip(); // the hovered entry is about to be replaced: its tooltip would stay on screen
             current.replaceWith(next);
             window.htmx?.process?.(next);
             setup();
@@ -180,8 +181,11 @@
         if (i > 0) tip.appendChild(document.createTextNode(' — ' + text.slice(i + 3)));
         tip.hidden = false;
         const r = el.getBoundingClientRect();
+        // Never past the right edge: the text wraps inside what is left of the window.
+        tip.style.maxWidth = Math.max(120, Math.floor(window.innerWidth - r.right - 16)) + 'px';
         tip.style.left = Math.round(r.right + 8) + 'px';
-        tip.style.top = Math.round(r.top + r.height / 2 - tip.offsetHeight / 2) + 'px';
+        const top = Math.round(r.top + r.height / 2 - tip.offsetHeight / 2);
+        tip.style.top = Math.max(4, Math.min(top, window.innerHeight - tip.offsetHeight - 4)) + 'px';
     }
     document.addEventListener('mouseover', e => {
         const el = e.target.closest?.('#dock .w-rail-item');
@@ -189,6 +193,8 @@
         hideTip();
         if (el && !el.closest('[popover]')) showTip(el);
     });
+    // The pointer left the window (no element it moved to): mouseover will not come, so hide here.
+    document.addEventListener('mouseout', e => { if (!e.relatedTarget) hideTip(); });
     document.addEventListener('mousedown', hideTip, true);
     window.addEventListener('blur', hideTip);
 

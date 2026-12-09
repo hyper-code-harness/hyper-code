@@ -220,8 +220,11 @@ body { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
   border: 1px solid var(--ui-border); border-radius: 0.5rem;
   background: var(--w-surface-document); color: var(--theme-base-content);
   padding: 0.75rem; box-shadow: 0 12px 36px rgb(0 0 0 / 0.24);
-  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --inplace-pin;
 }
+/* Last resort when no flip fits (a narrow panel in ?layout=desktop, where the phone rule below is off):
+   keep the panel under its trigger but pin it to the window edges instead of running off the left side. */
+@position-try --inplace-pin { left: .5rem; right: .5rem; width: auto; }
 .inplace-popup-panel::backdrop { background: transparent; }
 /* Side placement (e.g. the account menu in the narrow quick bar): open to the right of the
    trigger, bottom-aligned, instead of below it. */

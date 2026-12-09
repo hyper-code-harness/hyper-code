@@ -42,7 +42,7 @@ const stripTags = (value: string): string =>
  * @param opts.query Search query sent to the selected engine.
  * @param opts.limit Maximum number of ranked results to return. @default 10 @minimum 1 @maximum 20
  * @param opts.engine Search backend; when omitted, uses the `websearch.defaultEngine` setting. @default google-browser
- * @param opts.source Who asked; passed to brave.search for its spend journal (`brave.calls`). Ignored by google-browser.
+ * @param opts.source Who asked; passed to brave.search for the Brave journal. Ignored by google-browser.
  */
 export default async function (
     ctx: Context,
@@ -54,7 +54,7 @@ export default async function (
         limit?: number;
         /** Search backend; when omitted, uses the `websearch.defaultEngine` setting. @default google-browser */
         engine?: SearchEngine;
-        /** Who asked; passed to brave.search for its spend journal (`brave.calls`). Ignored by google-browser. */
+        /** Who asked; passed to brave.search for the Brave journal. Ignored by google-browser. */
         source?: string;
     },
 ): Promise<{ query: string; engine: SearchEngine; results: SearchResult[]; durationMs: number }> {

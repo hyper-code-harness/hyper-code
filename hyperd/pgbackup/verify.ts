@@ -19,40 +19,50 @@ async function run(cmd: string[], timeoutMs = 3600_000): Promise<string> {
 
 const MARK = ".pgbackup-verify";   // marks a directory as ours: only such a directory is ever removed
 
-/** Remove what an earlier, killed run left behind: its cluster (stopped first), socket dirs of dead processes. */
-async function cleanupStale(dir: string, pgCtl: string) {
+/** Socket dir of one run: /tmp/pgbv-<uid>-<pid>. The uid keeps several Hypers (OS users) on one Mac apart in the
+ *  shared /tmp; short, because a Unix socket path is limited to ~103 bytes on macOS. */
+export const sockDir = (pid = process.pid, uid = process.getuid?.() ?? 0) => `/tmp/pgbv-${uid}-${pid}`;
+
+/** Remove what an earlier, killed run left behind: its cluster (stopped first), socket dirs of OUR dead runs.
+ *  Never throws for /tmp: a leftover it cannot remove is logged and skipped — housekeeping must not fail the test. */
+export async function cleanupStale(dir: string, pgCtl: string, tmp = "/tmp", warn: (m: string) => void = m => console.error(m)) {
     if (existsSync(dir)) {
         if (!existsSync(join(dir, MARK))) throw new Error(`${dir} exists and is not a pgbackup verify directory — not touching it`);
         if (existsSync(join(dir, "postmaster.pid"))) await run([pgCtl, "-D", dir, "-m", "immediate", "-w", "stop"]).catch(() => "");
         rmSync(dir, { recursive: true, force: true });
     }
-    for (const f of readdirSync("/tmp")) {
-        const pid = Number(f.match(/^pgbv-(\d+)$/)?.[1]);
-        if (!pid || pid === process.pid) continue;
-        // EPERM = alive process of another OS user (several Hypers share /tmp on one Mac): not ours, leave it
+    const uid = process.getuid?.() ?? 0;
+    let names: string[] = [];
+    try { names = readdirSync(tmp); } catch (e) { warn(`verify: cannot list ${tmp}: ${(e as Error).message}`); }
+    for (const f of names) {
+        const m = f.match(/^pgbv-(\d+)-(\d+)$/);
+        if (!m || Number(m[1]) !== uid) continue;                 // only our own user's dirs (old pgbv-<pid> names: left alone)
+        const pid = Number(m[2]);
+        if (pid === process.pid) continue;
         let alive = true; try { process.kill(pid, 0); } catch (e) { alive = (e as NodeJS.ErrnoException).code === "EPERM"; }
-        if (!alive) try { rmSync(join("/tmp", f), { recursive: true, force: true }); } catch { /* another user's leftover: not ours to remove */ }
+        if (alive) continue;
+        try { rmSync(join(tmp, f), { recursive: true, force: true }); } catch (e) { warn(`verify: cannot remove ${join(tmp, f)}: ${(e as Error).message}`); }
     }
 }
 
 export async function verifyRestore(o: { store: Store; key: Buffer; meta: BackupMeta; bin: string; dir: string; port: number; restoreCommand: string; log: string; user: string; preload?: string }): Promise<VerifyResult> {
     const t0 = Date.now(), at = new Date().toISOString();
     const b = (x: string) => (o.bin ? join(o.bin, x) : x);
-    const sock = `/tmp/pgbv-${process.pid}`;
+    const sock = sockDir();
     const psql = (db: string, sql: string) => run([b("psql"), "-h", sock, "-p", String(o.port), "-U", o.user, "-d", db, "-XAtqc", sql]).then(s => s.trim());
     let started = false;
     const cleanup = async () => {
         if (started || existsSync(join(o.dir, "postmaster.pid"))) await run([b("pg_ctl"), "-D", o.dir, "-m", "fast", "-w", "stop"]).catch(() => run([b("pg_ctl"), "-D", o.dir, "-m", "immediate", "-w", "stop"]).catch(() => ""));
         started = false;
         if (existsSync(join(o.dir, MARK))) rmSync(o.dir, { recursive: true, force: true });
-        rmSync(sock, { recursive: true, force: true });
+        try { rmSync(sock, { recursive: true, force: true }); } catch { /* best effort */ }
     };
     // killed by the unit / Ctrl-C: still stop the throwaway server and delete its files
     const onSignal = (sig: string) => { void cleanup().finally(() => process.exit(sig === "SIGINT" ? 130 : 143)); };
     process.once("SIGTERM", () => onSignal("SIGTERM")); process.once("SIGINT", () => onSignal("SIGINT"));
     try {
-        await cleanupStale(o.dir, b("pg_ctl"));
         rmSync(o.log, { force: true });
+        await cleanupStale(o.dir, b("pg_ctl"), "/tmp", m => appendFileSync(o.log, m + "\n"));
         mkdirSync(o.dir, { recursive: true, mode: 0o700 });
         writeFileSync(join(o.dir, MARK), `${process.pid} ${new Date().toISOString()}\n`);
         await backupFetch({ store: o.store, key: o.key, meta: o.meta, dest: o.dir, allowMarker: MARK });

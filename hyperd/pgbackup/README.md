@@ -49,7 +49,7 @@ Env: `PGBACKUP_REPO`, `PGBACKUP_KEY_FILE` (0600), `PGBACKUP_S3_ENDPOINT`, `PGBAC
 
 ## Restore test (`verify`)
 
-1. Removes leftovers of a killed run: only a directory marked `.pgbackup-verify` (stopped first) and `/tmp/pgbv-<pid>`
+1. Removes leftovers of a killed run: only a directory marked `.pgbackup-verify` (stopped first) and `/tmp/pgbv-<uid>-<pid>` of the same OS user (other users' dirs and dirs it cannot remove are skipped, never fail the test)
    of dead processes. A directory without the mark is never touched — the run fails instead.
 2. `backup-fetch` into the marked dir, `pg_verifybackup -n` (file checksums against the manifest).
 3. Throwaway server: socket only, archive off, own port, `recovery.signal`, restore_command = wal-fetch,

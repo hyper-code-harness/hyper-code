@@ -5,6 +5,10 @@
  * and takes precedence over sidebar presentation; ordinary pages are unchanged.
  * The synchronous /ui/theme.js controller resolves the stored or system theme
  * before styles load; it owns later system and cross-tab changes too.
+ * Add `?layout=desktop` (sets `<html data-layout="desktop">`) to keep the wide-screen chat at any width — for an
+ * iframe panel of 360–700px: no phone rules (16px composer, dotted 1rem/.5rem padding, mobile header), the
+ * wide-screen rules apply, and the chat gets the column look it has beside an open canvas (13px/1.55, deeper
+ * --chat-bg, no dots). Combine with `presentation=sidebar`; without the parameter nothing changes.
  * @param opts Shell content and optional active-agent and document metadata.
  * @param opts.currentId Active agent ID; defaults to the x-hyper-agent request header.
  * @param opts.title Page title prefix; omitted titles use hyper-code2.
@@ -24,11 +28,16 @@ export default async function (ctx: Context, session: Session | null, opts: {
     const embedded = session?.url?.searchParams.get("embed") === "1";
     const sidebar = !embedded && session?.url?.searchParams.get("presentation") === "sidebar";
     const hideNavigation = embedded || sidebar;
+    // ?layout=desktop: the wide-screen chat at any width (an iframe panel is narrow, not a phone). The
+    // breakpoints are request-time strings, so the phone rules and the wide rules can never drift apart.
+    const desktopLayout = session?.url?.searchParams.get("layout") === "desktop";
+    const phoneMedia = desktopLayout ? "not all" : "(max-width: 700px)";
+    const wideMedia = desktopLayout ? "all" : "(min-width: 701px)";
     // The instance can carry its own icon (ui.setFavicon); the built-in one otherwise.
     const favicon = await ctx.fns.ui.faviconUrl({});
     const csrfToken = session?.req ? await ctx.fns.auth.csrfToken({ req: session.req }) : "";
     return `<!doctype html>
-<html>
+<html${desktopLayout ? ' data-layout="desktop"' : ""}>
 <head>
 <meta charset="utf-8">
 <meta name="csrf-token" content="${esc(csrfToken)}">
@@ -73,7 +82,7 @@ html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 .dock-panel { display: none; }
 .inplace-popup-panel[data-dock-settings-panel] { width: 15rem; }
 /* No side panel on a phone or in the browser-sidebar presentation: there is no room for it. */
-@media (max-width: 700px) { html[data-dock-mode] .dock-panel { display: none !important; } }
+@media ${phoneMedia} { html[data-dock-mode] .dock-panel { display: none !important; } }
 body[data-presentation="sidebar"] .dock-panel { display: none !important; }
 html[data-dock-mode="menu"] .dock-panel { display: flex; flex-direction: column; width: 16.5rem; flex: none; min-height: 0; height: calc(100% - 1rem); margin: .5rem .25rem .5rem 0; border: 1px solid var(--color-ui-border); border-left: 0; border-radius: 0 1rem 1rem 0; overflow: hidden; background: rgb(from var(--color-base-100) r g b / .68); box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
 /* Bar and panel are one card: the bar gives up its right corners and gap, its right border is the divider. */
@@ -104,24 +113,24 @@ html[data-dock-mode="dot"] #main:not(:has(> [data-page="agent"])) { padding-left
 :root { --chat-bg: color-mix(in oklab, var(--color-base-200) 30%, var(--color-base-100)); }
 /* Beside an open canvas the chat reads as a side conversation, not a second document: a slightly deeper grey,
    a shade of depth along the canvas edge, and a smaller type (13px) than the canvas page. */
-[data-page="agent"][data-canvas-open]:not([data-chat-collapsed]) > #chat-panel { --chat-bg: color-mix(in oklab, var(--color-base-200) 50%, var(--color-base-100)); }
-[data-page="agent"][data-canvas-open]:not([data-chat-collapsed]) > #chat-panel #messages :is(.w-msg, .w-msg .w-markdown) { font-size: 13px; line-height: 1.55; }
-[data-page="agent"][data-canvas-open]:not([data-chat-collapsed]) > #chat-panel #messages .w-markdown :is(h1, h2, h3) { font-size: 14px; }
+:is([data-page="agent"][data-canvas-open], html[data-layout="desktop"] [data-page="agent"]):not([data-chat-collapsed]) > #chat-panel { --chat-bg: color-mix(in oklab, var(--color-base-200) 50%, var(--color-base-100)); }
+:is([data-page="agent"][data-canvas-open], html[data-layout="desktop"] [data-page="agent"]):not([data-chat-collapsed]) > #chat-panel #messages :is(.w-msg, .w-msg .w-markdown) { font-size: 13px; line-height: 1.55; }
+:is([data-page="agent"][data-canvas-open], html[data-layout="desktop"] [data-page="agent"]):not([data-chat-collapsed]) > #chat-panel #messages .w-markdown :is(h1, h2, h3) { font-size: 14px; }
 /* The chat column is a card like the Dock panel and the canvas: rounded border, and on top the same grey 32px
    header row with a hairline under it (instead of the floating pill). Wide screens only; the folded strip and
    the browser-sidebar presentation keep their own looks. */
-@media (min-width: 701px) {
-  body:not([data-presentation="sidebar"]) [data-page="agent"]:not([data-chat-collapsed]) > #chat-panel { margin: .5rem .5rem .5rem 0; border: 1px solid var(--color-ui-border); border-radius: 1rem; overflow: hidden; background: var(--chat-bg); }
-  body:not([data-presentation="sidebar"]) [data-page="agent"]:not([data-canvas-open]) > #chat-panel { margin-left: .25rem; }
-  body:not([data-presentation="sidebar"]) [data-page="agent"]:not([data-chat-collapsed]) .chat-dot-grid { padding-top: 1rem !important; padding-bottom: 1rem !important; background-image: none; background-color: var(--chat-bg); }
+@media ${wideMedia} {
+  :is(html[data-layout="desktop"] body, body:not([data-presentation="sidebar"])) [data-page="agent"]:not([data-chat-collapsed]) > #chat-panel { margin: .5rem .5rem .5rem 0; border: 1px solid var(--color-ui-border); border-radius: 1rem; overflow: hidden; background: var(--chat-bg); }
+  :is(html[data-layout="desktop"] body, body:not([data-presentation="sidebar"])) [data-page="agent"]:not([data-canvas-open]) > #chat-panel { margin-left: .25rem; }
+  :is(html[data-layout="desktop"] body, body:not([data-presentation="sidebar"])) [data-page="agent"]:not([data-chat-collapsed]) .chat-dot-grid { padding-top: 1rem !important; padding-bottom: 1rem !important; background-image: none; background-color: var(--chat-bg); }
   /* The composer is the card's footer, a mirror of its header: full width, a hairline above, the text field and
      its toolbar flat inside it; focus shows as a thin accent line on top instead of a floating ring. */
   /* Comfortable reading width in a wide column, centred like ChatGPT. */
   /* One reading column, centred, whatever the window: every row — answers, tool pills, the person's messages,
      dividers — is exactly the same width and starts at the same left edge; the composer's text lines up with it. */
-  body:not([data-presentation="sidebar"]) [data-page="agent"]:not([data-chat-collapsed]) #messages > * { width: 100%; max-width: 46rem; margin-left: auto !important; margin-right: auto !important; box-sizing: border-box; }
+  :is(html[data-layout="desktop"] body, body:not([data-presentation="sidebar"])) [data-page="agent"]:not([data-chat-collapsed]) #messages > * { width: 100%; max-width: 46rem; margin-left: auto !important; margin-right: auto !important; box-sizing: border-box; }
   /* The chat header follows the same column: the icon and name start where the messages start, ⋯ ends where they end. */
-  html[data-chrome="flat"] body:not([data-presentation="sidebar"]) [data-page="agent"]:not([data-chat-collapsed]) > section#chat-panel > header.w-pane-header { padding-left: max(.75rem, calc((100% - 46rem - var(--chat-scrollbar, 0px)) / 2)) !important; padding-right: max(.375rem, calc((100% - 46rem - var(--chat-scrollbar, 0px)) / 2)) !important; }
+  html[data-chrome="flat"] :is(html[data-layout="desktop"] body, body:not([data-presentation="sidebar"])) [data-page="agent"]:not([data-chat-collapsed]) > section#chat-panel > header.w-pane-header { padding-left: max(.75rem, calc((100% - 46rem - var(--chat-scrollbar, 0px)) / 2)) !important; padding-right: max(.375rem, calc((100% - 46rem - var(--chat-scrollbar, 0px)) / 2)) !important; }
 }
 /* Canvas (src/canvas): hidden until the agent page carries data-canvas-open. Then the canvas takes the
  * free space on the left and the chat becomes a --chat-w column on the right. */
@@ -130,7 +139,7 @@ html[data-dock-mode="dot"] #main:not(:has(> [data-page="agent"])) { padding-left
    cell (opens the canvas) and one icon per tab (opens it on that tab). Always there, so the canvas can always be
    opened from the same place; empty canvas = just the header cell. */
 [data-page="agent"]:not([data-canvas-open]) > .canvas-panel { display: flex !important; flex: 0 0 2.5rem !important; width: 2.5rem !important; margin: 0 !important; border: 0 !important; border-right: 1px solid var(--color-ui-border) !important; border-radius: 0 !important; box-shadow: none !important; background: var(--color-base-200) !important; overflow: hidden; }
-@media (max-width: 700px) { [data-page="agent"]:not([data-canvas-open]) > .canvas-panel { display: none !important; } }
+@media ${phoneMedia} { [data-page="agent"]:not([data-canvas-open]) > .canvas-panel { display: none !important; } }
 [data-page="agent"][data-canvas-open] > .canvas-panel { display: flex; }
 [data-page="agent"][data-canvas-open] > .canvas-resizer { display: block; flex: 0 0 8px; cursor: col-resize; position: relative; touch-action: none; }
 [data-page="agent"][data-canvas-open] > .canvas-resizer::after { content: ""; position: absolute; inset: 30% 3px; border-radius: 2px; background: var(--color-base-300); transition: background .15s; }
@@ -179,7 +188,7 @@ html[data-dock-mode="dot"] #main:not(:has(> [data-page="agent"])) { padding-left
 
 
 
-@media (max-width: 700px) {
+@media ${phoneMedia} {
   html, body, #frame { width: 100%; height: 100dvh; min-height: 0; overflow: hidden; }
   body { -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
   #dock { display: none !important; }
@@ -232,17 +241,19 @@ body[data-presentation="sidebar"] #dock,
 body[data-presentation="sidebar"] #mobile-nav-button,
 body[data-presentation="sidebar"] #nav-overlay { display: none !important; }
 body[data-presentation="sidebar"] #chat-panel > header { padding-left: .55rem !important; }
+/* A desktop-layout sidebar panel has no room for the folded canvas bar either (the phone rule no longer hides it). */
+html[data-layout="desktop"] body[data-presentation="sidebar"] [data-page="agent"]:not([data-canvas-open]) > .canvas-panel { display: none !important; }
 
 /* Flat chrome (html[data-chrome="flat"], the default; localStorage hyper-chrome = "cards" brings the rounded
    cards back): the page is ruled into panes by 1px lines — no gaps, no radii, no shadows — like an editor.
    Bar | side panel | canvas | chat sit edge to edge; every pane's first row is the same 32px grey header, so
    the headers read as one strip across the window. Floating things (popovers, the folded chat strip, the
    Dock unfolded from its circle) keep their own rounded look. */
-@media (min-width: 701px) {
+@media ${wideMedia} {
   html[data-chrome="flat"] #frame { background: var(--color-base-100); }
   html[data-chrome="flat"] .dock-panel,
   html[data-chrome="flat"] [data-page="agent"] > .canvas-panel,
-  html[data-chrome="flat"] body:not([data-presentation="sidebar"]) [data-page="agent"]:not([data-chat-collapsed]) > #chat-panel {
+  html[data-chrome="flat"] :is(html[data-layout="desktop"] body, body:not([data-presentation="sidebar"])) [data-page="agent"]:not([data-chat-collapsed]) > #chat-panel {
     margin: 0 !important; height: 100% !important; border-radius: 0 !important; box-shadow: none !important;
     border: 0 !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
   }

@@ -48,10 +48,13 @@ type SearchResult = {
  * @param opts.safeSearch Adult-content filtering level. @default moderate
  * @param opts.offset Zero-based result-page offset supported by Brave. @default 0 @minimum 0 @maximum 9
  * @param opts.extraSnippets Ask Brave to include additional matching snippets. @default false
+ * @param opts.source Who asked, recorded in the spend journal; defaults to the calling agent or `direct`.
+ *
+ * Every HTTP request to Brave is journaled in `brave.calls` (query, status, billed, error code, duration, source, agent); `brave.usage` sums it.
  */
 export default async function (
     ctx: Context,
-    _session: Session | null,
+    session: Session | null,
     opts: {
         /** Search query sent to Brave Web Search. */
         query: string;
@@ -71,6 +74,8 @@ export default async function (
         offset?: number;
         /** Ask Brave to include additional matching snippets. @default false */
         extraSnippets?: boolean;
+        /** Who asked, recorded in the brave.calls spend journal (e.g. `dealInsights.leadResearch`); defaults to the calling agent or `direct`. */
+        source?: string;
     },
 ): Promise<{ query: string; results: SearchResult[]; raw: BraveResponse }> {
     const query = String(opts.query ?? '').trim();
@@ -99,7 +104,24 @@ export default async function (
     if (opts.freshness) params.set('freshness', String(opts.freshness));
     if (opts.extraSnippets) params.set('extra_snippets', 'true');
 
-    const raw = await ctx.fns.braveUsage.observe({ send: async onResponse => {
+    // crm: journal every HTTP request in brave.calls (spend by source; brave.usage). Kept beside upstream's braveUsage.observe.
+    const agentId = String(session?.agent?.id ?? session?.agentId ?? '') || null;
+    const source = String(opts.source ?? '').trim() || (agentId ? 'agent' : 'direct');
+    const t0 = performance.now();
+    const journal = async (row: { status: number | null; billed: boolean; code?: string | null; error?: string | null; results?: number | null; rate?: string | null }) => {
+        try {
+            await ctx.fns.procs.db.run({
+                sql: `INSERT INTO brave.calls (query, count, "offset", http_status, billed, error_code, error, results, ms, source, agent_id, rate_remaining) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                params: [query.slice(0, 1000), count, offset, row.status, row.billed, row.code ?? null, row.error?.slice(0, 500) ?? null, row.results ?? null, Math.round(performance.now() - t0), source, agentId, row.rate ?? null],
+            });
+        } catch (e) {
+            ctx.fns.procs.log.warn({ event: 'brave.search.journal', msg: String((e as Error)?.message ?? e).slice(0, 200) });
+        }
+    };
+    let status: number | null = null, rate: string | null = null, errCode: string | null = null;
+    let raw: BraveResponse;
+    try {
+    raw = await ctx.fns.braveUsage.observe({ send: async onResponse => {
         let response: Response;
         const signal = AbortSignal.timeout(15_000);
         try {
@@ -119,8 +141,10 @@ export default async function (
             throw new Error('brave.search: Brave API request failed before a response');
         }
         onResponse(response);
+        status = response.status; rate = response.headers.get('x-ratelimit-remaining');
         if (!response.ok) {
-            await response.body?.cancel().catch(() => {});
+            // keep Brave's error code (e.g. CREDIT_EXHAUSTED) for the journal; the body is not returned or logged
+            errCode = /"code"\s*:\s*"([A-Z_]+)"/.exec((await response.text().catch(() => '')).slice(0, 2000))?.[1] ?? null;
             throw new Error(`brave.search: Brave API returned HTTP ${response.status}`);
         }
         try {
@@ -133,6 +157,12 @@ export default async function (
             throw new Error('brave.search: Brave API returned an unreadable or invalid JSON response');
         }
     } }) as BraveResponse;
+    } catch (e) {
+        const msg = String((e as Error)?.message ?? e);
+        await journal({ status, billed: status !== null && status >= 200 && status < 300, code: status === null ? 'NETWORK' : status >= 300 ? (errCode ?? `HTTP_${status}`) : 'INVALID_JSON', error: msg, rate });
+        throw e;
+    }
+    await journal({ status, billed: true, results: raw.web?.results?.length ?? 0, rate });
 
     const seen = new Set<string>();
     const results: SearchResult[] = [];

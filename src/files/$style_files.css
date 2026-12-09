@@ -4,6 +4,8 @@
 [data-file-page][data-wide] { padding: var(--w-s3); }
 [data-file-column] { display: flex; flex-direction: column; gap: var(--w-s3); min-height: 100%; max-width: 64rem; margin: 0 auto; }
 [data-file-page][data-wide] [data-file-column] { max-width: none; }
+[data-file-page][data-wide] .w-markdown { max-width: none; }
+[data-file-page][data-wide] .w-markdown :is(th, td) { overflow-wrap: break-word; }
 [data-file-card] { display: flex; flex-direction: column; flex: 1; min-height: 32rem; border: var(--w-rule); border-radius: var(--w-radius-item); overflow: hidden; background: var(--w-surface-document); }
 [data-file-card] { container-type: inline-size; }
 [data-file-card] > .w-pane-header .w-pane-actions { gap: var(--w-s2); }

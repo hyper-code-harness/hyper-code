@@ -359,6 +359,17 @@
     // its view fragment already drawn on the server. While it is in flight the canvas.changed event of the
     // same change is not followed (it would fetch the panel a second time).
     let acting = 0;
+    // An event skipped that way may also be somebody else's change (the agent opened a tab while the click was
+    // on its way): its rev is kept, and when the last action is drawn a rev that is still not the shown one
+    // brings the panel — otherwise the tab would stay on the old picture until the next change.
+    let skippedRev = '';
+    const settled = root => {
+        if (--acting) return;
+        busy(root, false);
+        const rev = skippedRev;
+        skippedRev = '';
+        if (rev && page() === root && rev !== shownRev(root)) refreshPanel(root);
+    };
     // The body shows it is loading (canvas.css: faded content, a running bar) until the answer is drawn.
     const busy = (root, on) => root.querySelector('[data-canvas-body]')?.toggleAttribute('aria-busy', on);
     const tabAction = (root, body) => {
@@ -373,7 +384,7 @@
             // server) fetches it first, so the old body never shows again between the click and the new one.
             if (typeof state.panel === 'string') return refreshPanel(root, false, state.panel);
             if (state.rev && state.rev !== shownRev(root)) return refreshPanel(root);
-        }).catch(() => {}).finally(() => { if (!--acting) busy(root, false); });
+        }).catch(() => {}).finally(() => settled(root));
     };
 
     // Drag a tab to another place in the strip (w.tabs draggable). The drop posts { move: { itemId, before } }:
@@ -561,7 +572,7 @@
             if (!root || agentOf(root) !== ev.agentId) return;
             apply(root, ev);
             // The event follows every committed change; our own tab actions bring their panel themselves.
-            if (acting) return;
+            if (acting) { skippedRev = ev.rev || skippedRev; return; }
             if (ev.rev && ev.rev !== shownRev(root)) refreshPanel(root);
         },
         resync: catchUp,
@@ -615,7 +626,7 @@
                 if (state.rev && state.rev !== shownRev(root)) return refreshPanel(root);
             })
             .catch(() => openBrowser(href))
-            .finally(() => { if (!--acting) busy(root, false); });
+            .finally(() => settled(root));
     };
     const plainHref = a => {
         const href = a.getAttribute('href') || '';

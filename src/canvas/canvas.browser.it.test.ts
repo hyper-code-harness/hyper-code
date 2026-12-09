@@ -316,6 +316,40 @@ test.skipIf(!CDP)("a GET search form in a view tab moves the tab and keeps the c
     }
 }, 60_000);
 
+// While the page's own tab action is on its way it does not follow canvas.changed (the answer brings the panel).
+// A change somebody else made in that window — the agent opening a tab — must still be shown once the action is
+// drawn. The answer of the page's request is held here, so the order is fixed: navigate, show, event, answer.
+test.skipIf(!CDP)("a tab the agent opens while the person's own tab action is still on its way is shown once that action is drawn", async () => {
+    const agent = await ctx.fns.agent.start({ model: "mock:test" });
+    const skills = await ctx.fns.canvas.show({ agentId: agent.id, kind: "view", args: { fn: "skills.page", params: { pack: "local" } } });
+    const tab = await viewTab(agent.id);
+    const shown = () => tab.evaluate(`document.querySelector('[data-canvas-body]')?.getAttribute('data-canvas-item')`);
+    try {
+        expect(await tab.formReady("skills.page")).toBe(true);
+        await tab.evaluate(`(() => {
+            const real = window.fetch;
+            window.__release = null;
+            window.fetch = (...a) => { const p = real(...a); return a[1]?.method === 'POST' && String(a[0]).startsWith('/canvas/') ? p.then(r => new Promise(done => { window.__release = () => done(r); })) : p; };
+            window.__events = 0;
+            window.hyperLive.subscribe({ name: 'test-probe', types: ['canvas.changed'], onEvent: () => { window.__events++; }, resync: () => {} });
+            return true;
+        })()`);
+        await tab.type('[data-canvas-view] form[action="/rpc/skills.page"] input[name="q"]', "no-such-skill");
+        await tab.click('[data-canvas-view] form[action="/rpc/skills.page"] button');
+        await tab.moved(skills.id, { pack: "local", q: "no-such-skill" });
+        expect(await tab.until(() => tab.evaluate("typeof window.__release === 'function'"), Boolean)).toBe(true);   // answered, not yet drawn
+        const before = await tab.evaluate("window.__events");
+        const memory = await ctx.fns.canvas.show({ agentId: agent.id, kind: "view", args: { fn: "memory.viewer", params: {} } });
+        expect(await tab.until(() => tab.evaluate("window.__events"), n => n > before)).toBeGreaterThan(before);       // the event came and was skipped
+        expect(await shown()).toBe(String(skills.id));
+        await tab.evaluate("(window.__release(), true)");
+        expect(await tab.until(shown, id => id === String(memory.id))).toBe(String(memory.id));
+        expect(await tab.formReady("memory.viewer")).toBe(true);
+    } finally {
+        await tab.close();
+    }
+}, 60_000);
+
 test.skipIf(!CDP)("a view form's fields go over its action's params as strings; data-canvas-open works as on a link; POST, htmx, other windows and other addresses stay the browser's", async () => {
     const agent = await ctx.fns.agent.start({ model: "mock:test" });
     const here = { path: `/agent/${agent.id}`, chat: true, canvas: true };

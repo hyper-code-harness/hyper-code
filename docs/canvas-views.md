@@ -45,6 +45,7 @@ the status); it is shared by the route and the canvas:
   in flight the body is marked `aria-busy`: canvas.css hides the old content and shows a spinner and a top bar.
 - A fragment that needs isolated scripts carries its own `<iframe>`.
 - Where a link click opens (this tab with a history step, a new canvas tab, a new browser tab): [canvas-links.md](canvas-links.md).
+  A plain GET form with `action="/rpc/<fn>"` moves the tab the same way (same file, "Forms inside a tab").
 
 ## Plugin kinds are views
 
@@ -161,6 +162,11 @@ address names a function and its arguments, not source; escape everything that c
 that agents or people wrote through `rpc.cleanHtml`. Who may call it
 is decided like `POST /rpc`. A view called by a person sees the person (`session.user`); called by an agent, the
 agent.
+
+Params are JSON when the address was built by `rpc.url` (numbers and booleans keep their type), and **strings**
+when they come from a form or a hand-typed `?a=1&b=2` query: `limit: "5"`, `obsolete: "1"`. A view with a search
+or filter form accepts both — `Number(opts.limit)`, and a flag that is simply absent when off
+([canvas-links.md](canvas-links.md), "Forms inside a tab").
 
 ## Not in iteration 1
 

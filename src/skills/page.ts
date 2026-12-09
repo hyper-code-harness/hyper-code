@@ -86,7 +86,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     })).join("");
 
     const section = (title: string, body: string) => w.box({ body: w.heading({ title }) + body, mix: { layout: "stack", gap: "s2" } });
-    // A plain GET form: /rpc reads `?pack=…&q=…` as the view's params, and a canvas tab follows it like a link.
+    // A plain GET form: /rpc reads `?pack=…&q=…` as the view's params, and a canvas tab follows it like a link
+    // (canvas.js takes the submit — docs/canvas-links.md, "Forms inside a tab").
     const search = `<form method="GET" action="/rpc/skills.page" style="display:flex;flex-wrap:wrap;gap:var(--w-s2);max-width:32rem">`
         + (opts.pack ? `<input type="hidden" name="pack" value="${esc(opts.pack)}">` : "")
         + `<div style="flex:1 1 12rem;min-width:0">${w.input({ name: "q", type: "search", value: opts.q ?? "", placeholder: "filter by name or description", label: "Filter skills" })}</div>`

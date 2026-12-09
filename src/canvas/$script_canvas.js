@@ -694,6 +694,58 @@
     document.addEventListener('focusin', event => {
         if (event.target.matches?.('[data-canvas-navigate] input[name="url"]')) event.target.select();
     });
+    // ── Forms: a search box or a filter bar inside a tab (docs/canvas-links.md, "Forms inside a tab") ──────
+    // A plain GET form whose action is a view address (/rpc/<fn>) would take the whole page there, and the chat
+    // and the canvas with it. It moves the tab instead, as a link to that address does. The address is the
+    // action's own params (JSON or a=1&b=2, read as GET /rpc reads them) with the form's fields over them: a
+    // filled field sets its param, a blank one removes it, the pressed button's name=value is a field, a name
+    // used twice keeps its last value. Every value is a string. data-canvas-open on the form works as on a link.
+    // Not ours: a submit somebody already took (htmx, hx-popup), POST and dialog forms, a form sent to another
+    // window (target / formtarget other than _self), an action that is not a view address, the tab's address bar.
+    const HTMX_FORM = ['get', 'post', 'put', 'patch', 'delete', 'action', 'boost'].flatMap(name => [`hx-${name}`, `data-hx-${name}`]).concat('hx-popup');
+    const viewFormAddress = (form, submitter) => {
+        // The pressed button may override the form (formaction, formmethod, formtarget), as for the browser.
+        // Attributes, not form.method / form.action: a field named "method" or "action" shadows the property.
+        const attr = name => ((submitter?.hasAttribute(`form${name}`) ? submitter.getAttribute(`form${name}`) : form.getAttribute(name)) || '').trim();
+        const method = attr('method').toLowerCase();
+        if (method === 'post' || method === 'dialog') return null;
+        const target = attr('target').toLowerCase();
+        if (target && target !== '_self') return null;
+        let action;
+        try { action = new URL(attr('action'), location.href); } catch { return null; }
+        if (action.origin !== location.origin || !/^\/rpc\/[^/]+$/.test(action.pathname)) return null;
+        let params = {};
+        const raw = action.search.slice(1);
+        if (raw) {
+            const text = (() => { try { return decodeURIComponent(raw); } catch { return raw; } })();
+            try { params = text.trimStart().startsWith('{') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(raw)); } catch { params = {}; }
+            if (!params || typeof params !== 'object' || Array.isArray(params)) params = {};
+        }
+        for (const [name, value] of new FormData(form, submitter || undefined)) {
+            if (typeof value !== 'string') continue;
+            if (value.trim() === '') delete params[name]; else params[name] = value;
+        }
+        return action.pathname + (Object.keys(params).length ? '?' + encodeURIComponent(JSON.stringify(params)) : '');
+    };
+    document.addEventListener('submit', event => {
+        if (event.defaultPrevented) return;
+        const form = event.target.closest?.('form');
+        const body = form?.closest('[data-canvas-body]');
+        const root = page();
+        if (!form || !body || !root || !root.contains(form) || form.hasAttribute('data-canvas-navigate')) return;
+        if (HTMX_FORM.some(name => form.hasAttribute(name))) return;
+        const url = viewFormAddress(form, event.submitter);
+        if (!url) return;
+        event.preventDefault();
+        const how = form.getAttribute('data-canvas-open');
+        if (how === 'browser') { openBrowser(url); return; }
+        const itemId = Number(body.getAttribute('data-canvas-item'));
+        if (how !== 'tab' && itemId && body.getAttribute('data-canvas-kind') === 'view') {
+            tabAction(root, { navigate: { itemId, url, ...(how === 'replace' ? { replace: true } : {}) } });
+            return;
+        }
+        showTab(root, { kind: 'view', args: { url } }, url);
+    });
     // A url tab's address bar: Enter opens the typed address in the same tab (canvas.navigate).
     document.addEventListener('submit', event => {
         const form = event.target.closest?.('[data-canvas-navigate]');

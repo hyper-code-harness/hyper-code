@@ -249,3 +249,185 @@ test.skipIf(!CDP)("switching to a chat whose chat is folded puts the caret in it
         await tab.close();
     }
 }, 30_000);
+
+// HYPE-2: a plain GET form in a view tab (a search box, a filter bar) with action="/rpc/<fn>" used to submit the
+// whole page: the browser left for the /rpc address and the chat and the canvas were gone. canvas.js now moves
+// the tab instead, like a link (docs/canvas-links.md, "Forms inside a tab"). Real views, the real script, a real
+// submit — typed text, then the button or Enter.
+async function viewTab(agentId: string) {
+    const tab = await openTab(`http://127.0.0.1:${server.port}/agent/${agentId}`);
+    await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await tab.send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+    const until = async <T>(read: () => Promise<T>, ok: (now: T) => boolean) => { let now = await read(); for (let i = 0; i < 100 && !ok(now); i++) { await Bun.sleep(50); now = await read(); } return now; };
+    // The tab's form is in the page (the body of the tab now shown), and the scripts that own it are loaded.
+    const formReady = (fn: string) => until(() => tab.evaluate(`!!(window.__hyperCanvasInstalled && window.htmx && document.querySelector('[data-canvas-body][data-canvas-kind="view"] [data-rpc-view="${fn}"] form'))`), Boolean);
+    const item = async (id: number) => (await ctx.fns.canvas.list({ agentId })).find((i: any) => i.id === id);
+    // Polls the server's tab until its params are these, then returns it.
+    const moved = (id: number, params: Record<string, unknown>) => until(() => item(id), now => JSON.stringify(now?.args?.params) === JSON.stringify(params));
+    // Where the person is: still on the chat page, with the chat and the open canvas around the tab.
+    const shell = () => tab.evaluate(`({ path: location.pathname, chat: !!document.getElementById('chat-panel'), canvas: !!document.querySelector('[data-canvas-agent][data-canvas-open] [data-canvas-body]') })`);
+    const type = async (selector: string, text: string) => {
+        expect(await tab.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.scrollIntoView({ block: 'center' }); el.focus(); el.select?.(); return document.activeElement === el; })()`)).toBe(true);
+        await tab.send("Input.insertText", { text });
+    };
+    const click = async (selector: string) => {
+        const at = await tab.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);
+        expect(at).toBeTruthy();
+        for (const kind of ["mousePressed", "mouseReleased"]) await tab.send("Input.dispatchMouseEvent", { type: kind, x: at[0], y: at[1], button: "left", clickCount: 1 });
+    };
+    const enter = async () => { await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" }); await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }); };
+    return { ...tab, until, formReady, item, moved, shell, type, click, enter };
+}
+
+test.skipIf(!CDP)("a GET search form in a view tab moves the tab and keeps the chat: skills.page by its button, memory.viewer by Enter", async () => {
+    const agent = await ctx.fns.agent.start({ model: "mock:test" });
+    const here = { path: `/agent/${agent.id}`, chat: true, canvas: true };
+    const skills = await ctx.fns.canvas.show({ agentId: agent.id, kind: "view", args: { fn: "skills.page", params: { pack: "local" } } });
+    const tab = await viewTab(agent.id);
+    try {
+        expect(await tab.formReady("skills.page")).toBe(true);
+        await tab.type('[data-canvas-view] form[action="/rpc/skills.page"] input[name="q"]', "no-such-skill");
+        await tab.click('[data-canvas-view] form[action="/rpc/skills.page"] button');
+        // The hidden pack field and the typed text are the view's new params; one history step, as for a link.
+        const filtered = await tab.moved(skills.id, { pack: "local", q: "no-such-skill" });
+        expect(filtered.args).toMatchObject({ fn: "skills.page", params: { pack: "local", q: "no-such-skill" } });
+        expect(filtered.state.back).toEqual(["/rpc/skills.page?" + encodeURIComponent('{"pack":"local"}')]);
+        expect(await tab.shell()).toEqual(here);
+        // The new body is in the tab: the field shows what was searched, the address bar the new address.
+        expect(await tab.until(() => tab.evaluate(`document.querySelector('[data-canvas-view] form[action="/rpc/skills.page"] input[name="q"]')?.value`), v => v === "no-such-skill")).toBe("no-such-skill");
+        expect(await tab.evaluate(`document.querySelector('[data-canvas-navigate-kind="view"] input[name="url"]').value`)).toBe('/rpc/skills.page?{"pack":"local","q":"no-such-skill"}');
+        // ◀ returns to the page the form was sent from.
+        await tab.click('[data-canvas-step="back"]');
+        expect((await tab.moved(skills.id, { pack: "local" })).state.forward).toHaveLength(1);
+        expect(await tab.shell()).toEqual(here);
+
+        // memory.viewer: a form without a button, sent by Enter in its only text field; the kind filter rides along.
+        const memory = await ctx.fns.canvas.show({ agentId: agent.id, kind: "view", args: { fn: "memory.viewer", params: { kind: "fact" } } });
+        expect(await tab.formReady("memory.viewer")).toBe(true);
+        await tab.type('[data-canvas-view] form[action="/rpc/memory.viewer"] input[name="q"]', "alpha beta");
+        await tab.enter();
+        const found = await tab.moved(memory.id, { kind: "fact", q: "alpha beta" });
+        expect(found.args).toMatchObject({ fn: "memory.viewer", params: { kind: "fact", q: "alpha beta" } });
+        expect(found.state.back).toHaveLength(1);
+        expect(await tab.shell()).toEqual(here);
+        expect(await tab.until(() => tab.evaluate(`document.querySelector('[data-canvas-view] form[action="/rpc/memory.viewer"] input[name="q"]')?.value`), v => v === "alpha beta")).toBe("alpha beta");
+    } finally {
+        await tab.close();
+    }
+}, 60_000);
+
+test.skipIf(!CDP)("a view form's fields go over its action's params as strings; data-canvas-open works as on a link; POST, htmx, other windows and other addresses stay the browser's", async () => {
+    const agent = await ctx.fns.agent.start({ model: "mock:test" });
+    const here = { path: `/agent/${agent.id}`, chat: true, canvas: true };
+    const first = await ctx.fns.canvas.show({ agentId: agent.id, kind: "view", args: { fn: "memory.viewer", params: {} } });
+    const tab = await viewTab(agent.id);
+    try {
+        expect(await tab.formReady("memory.viewer")).toBe(true);
+        // What the page did with each submit: the canvas requests it sent, the browser tabs it asked for, and — from
+        // a listener added after canvas.js, so it runs after it — whether the submit was still the browser's. That
+        // listener also stops the submit, so a form the canvas left alone does not take this page away mid-test.
+        await tab.evaluate(`(() => {
+            window.__canvasPosts = []; window.__opened = []; window.__submits = [];
+            const send = window.fetch;
+            window.fetch = (url, init) => {
+                if (String(url).startsWith('/canvas/') && init?.method === 'POST') { const body = JSON.parse(init.body); if (body.navigate || body.show) window.__canvasPosts.push(body); }
+                return send(url, init);
+            };
+            window.open = url => { window.__opened.push(String(url)); return null; };
+            document.addEventListener('submit', event => { window.__submits.push({ form: event.target.id, taken: event.defaultPrevented }); event.preventDefault(); });
+            // Adds a form to the tab's view and sends it: by its [data-go] button when it has one, else like Enter.
+            window.__send = html => {
+                const view = document.querySelector('[data-canvas-body][data-canvas-kind="view"] [data-canvas-view]');
+                view.insertAdjacentHTML('beforeend', html);
+                const form = view.lastElementChild;
+                window.htmx.process(form);
+                const go = form.querySelector('[data-go]');
+                if (go) go.click(); else form.requestSubmit();
+                return true;
+            };
+        })()`);
+        const send = async (html: string) => { expect(await tab.evaluate(`window.__send(${JSON.stringify(html)})`)).toBe(true); };
+        const posts = (): Promise<any[]> => tab.evaluate("window.__canvasPosts");
+        const json = (params: Record<string, unknown>) => encodeURIComponent(JSON.stringify(params));
+        const tabs = async () => (await ctx.fns.canvas.list({ agentId: agent.id })).length;
+
+        // The action's own params (the canonical JSON address) with the fields over them: a filled field sets its
+        // param, a blank one removes it, a name used twice keeps its last value (as GET /rpc reads ?tag=a&tag=b), the
+        // pressed button's name=value is a field. Every value is a string — the form's "5" is not the number 5.
+        await send(`<form id="merge" method="get" action="/rpc/memory.viewer?${json({ kind: "fact", sort: "key" })}">
+            <input name="q" value="alpha"><input name="kind" value="  "><input name="limit" type="number" value="5">
+            <select name="sort"><option value="key">key</option><option value="reads" selected>reads</option></select>
+            <input type="checkbox" name="tag" value="a" checked><input type="checkbox" name="tag" value="b" checked><input type="checkbox" name="tag" value="c">
+            <button name="skipped" value="1">other</button><button data-go name="obsolete" value="1">go</button></form>`);
+        const merged = { limit: "5", obsolete: "1", q: "alpha", sort: "reads", tag: "b" };
+        let now = await tab.moved(first.id, merged);
+        expect(now.args.params).toEqual(merged);
+        expect(now.state.back).toEqual(["/rpc/memory.viewer"]);
+        expect(await posts()).toEqual([{ navigate: { itemId: first.id, url: "/rpc/memory.viewer?" + json({ sort: "reads", q: "alpha", limit: "5", tag: "b", obsolete: "1" }) } }]);
+
+        // An action written as ?a=1&b=2 is read the way GET /rpc reads it. No method is GET.
+        expect(await tab.formReady("memory.viewer")).toBe(true);
+        await send(`<form id="pairs" action="/rpc/memory.viewer?kind=fact&amp;sort=key"><input name="q" value="beta"></form>`);
+        now = await tab.moved(first.id, { kind: "fact", q: "beta", sort: "key" });
+        expect(now.state.back).toHaveLength(2);
+
+        // data-canvas-open="replace": the same tab, no history step (a filter of one page).
+        expect(await tab.formReady("memory.viewer")).toBe(true);
+        await send(`<form id="replace" method="GET" data-canvas-open="replace" action="/rpc/memory.viewer"><input name="q" value="gamma"></form>`);
+        now = await tab.moved(first.id, { q: "gamma" });
+        expect(now.state.back).toHaveLength(2);
+
+        // The pressed button may name another view (formaction), as it may for the browser.
+        expect(await tab.formReady("memory.viewer")).toBe(true);
+        await send(`<form id="formaction" method="get" action="/rpc/memory.viewer"><input name="q" value="delta"><button data-go formaction="/rpc/skills.page">go</button></form>`);
+        now = await tab.moved(first.id, { q: "delta" });
+        expect(now.args.fn).toBe("skills.page");
+        expect(now.state.back).toHaveLength(3);
+
+        // data-canvas-open="tab": a new canvas tab; this one stays where it is.
+        expect(await tab.formReady("skills.page")).toBe(true);
+        expect(await tabs()).toBe(1);
+        await send(`<form id="beside" method="get" data-canvas-open="tab" action="/rpc/memory.viewer"><input name="q" value="epsilon"></form>`);
+        expect(await tab.until(tabs, n => n === 2)).toBe(2);
+        const beside = (await ctx.fns.canvas.list({ agentId: agent.id })).find((i: any) => i.id !== first.id);
+        expect(beside.args).toMatchObject({ fn: "memory.viewer", params: { q: "epsilon" } });
+        expect((await tab.item(first.id)).args).toMatchObject({ fn: "skills.page", params: { q: "delta" } });
+        expect((await posts()).at(-1)).toEqual({ show: { kind: "view", args: { url: "/rpc/memory.viewer?" + json({ q: "epsilon" }) } } });
+        expect(await tab.until(() => tab.evaluate(`document.querySelector('[data-canvas-body]')?.getAttribute('data-canvas-item')`), id => id === String(beside.id))).toBe(String(beside.id));
+        expect(await tab.formReady("memory.viewer")).toBe(true);
+
+        // data-canvas-open="browser": the address in a new browser tab; no canvas tab moves.
+        const sent = (await posts()).length;
+        await send(`<form id="browser" method="get" data-canvas-open="browser" action="/rpc/memory.viewer"><input name="q" value="zeta"></form>`);
+        expect(await tab.evaluate("window.__opened")).toEqual([`http://127.0.0.1:${server.port}/rpc/memory.viewer?${json({ q: "zeta" })}`]);
+        // Every one of these was taken from the browser by the canvas.
+        expect(await tab.evaluate("window.__submits")).toEqual(["merge", "pairs", "replace", "formaction", "beside", "browser"].map(form => ({ form, taken: true })));
+
+        // Left to the browser: POST (the form's or the pressed button's), another window (target, formtarget),
+        // an address that is no view, another origin, the tab's own address bar.
+        await tab.evaluate("window.__submits = []; true");
+        const field = `<input name="q" value="eta">`;
+        await send(`<form id="post" method="post" action="/rpc/memory.viewer">${field}</form>`);
+        await send(`<form id="formmethod" method="get" action="/rpc/memory.viewer">${field}<button data-go formmethod="post">go</button></form>`);
+        await send(`<form id="dialog" method="dialog" action="/rpc/memory.viewer">${field}</form>`);
+        await send(`<form id="blank" method="get" target="_blank" action="/rpc/memory.viewer">${field}</form>`);
+        await send(`<form id="formtarget" method="get" action="/rpc/memory.viewer">${field}<button data-go formtarget="results">go</button></form>`);
+        await send(`<form id="page" method="get" action="/search">${field}</form>`);
+        await send(`<form id="nested" method="get" action="/rpc/memory.viewer/more">${field}</form>`);
+        await send(`<form id="elsewhere" method="get" action="https://example.com/rpc/memory.viewer">${field}</form>`);
+        expect(await tab.evaluate("window.__submits")).toEqual(["post", "formmethod", "dialog", "blank", "formtarget", "page", "nested", "elsewhere"].map(form => ({ form, taken: false })));
+        // Forms htmx owns — hx-get, the shell's hx-popup — make their own request; the canvas adds none.
+        await send(`<form id="htmx" method="get" action="/rpc/memory.viewer" hx-get="/rpc/memory.viewer" hx-swap="none">${field}</form>`);
+        await send(`<form id="htmx-data" method="get" action="/rpc/memory.viewer" data-hx-get="/rpc/memory.viewer" data-hx-swap="none">${field}</form>`);
+        await send(`<form id="popup" method="get" action="/rpc/memory.viewer" hx-popup="memory.viewer">${field}</form>`);
+        await Bun.sleep(200);
+        expect(await posts()).toHaveLength(sent);
+        expect(await tab.evaluate("window.__opened")).toHaveLength(1);
+        expect(await tabs()).toBe(2);
+        expect((await tab.item(beside.id)).args.params).toEqual({ q: "epsilon" });
+        expect((await tab.item(first.id)).args).toMatchObject({ fn: "skills.page", params: { q: "delta" } });
+        expect(await tab.shell()).toEqual(here);
+    } finally {
+        await tab.close();
+    }
+}, 60_000);

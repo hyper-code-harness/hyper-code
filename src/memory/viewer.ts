@@ -34,13 +34,16 @@ export default async function (ctx: Context, session: Session | null, opts: {
     const esc = (text: string) => w.escape({ text });
     const db = ctx.fns.procs.db;
     const agentId: string | undefined = (session as any)?.agentId;
+    // No such project, or an agent without one: an id no project has, so only system records match. It must be
+    // text Postgres accepts — a NUL byte here failed the whole page with "invalid byte sequence".
+    const NO_PROJECT = "(none)";
     let projectId: string | null = null;
     if (opts.project) {
         const p: any[] = await db.select({ sql: "select id from projects where id = ? or slug = ?", params: [opts.project, opts.project] });
-        projectId = p[0]?.id ?? "\0none";
+        projectId = p[0]?.id ?? NO_PROJECT;
     } else if (agentId) {
         const a: any[] = await db.select({ sql: "select project_id from agents where id = ?", params: [agentId] });
-        projectId = a[0]?.project_id ?? "\0none";
+        projectId = a[0]?.project_id ?? NO_PROJECT;
     }
     const where: string[] = [], params: any[] = [];
     if (projectId) { where.push("(m.level = 'system' or m.project_id = ?)"); params.push(projectId); }
@@ -82,7 +85,8 @@ export default async function (ctx: Context, session: Session | null, opts: {
         meta: `${rows.length} record${rows.length === 1 ? "" : "s"} · new memory (table memories)`,
     });
     const nav = w.box({ body: [kindNav, levelNav, "sort: " + sortNav + " · " + extra].map(x => `<div>${x}</div>`).join(""), mix: { text: "small", ink: "faint" } });
-    if (!rows.length) return w.box({ body: head + nav + w.empty({ title: "No records", icon: "tray" }), mix: { layout: "stack", gap: "s4" } });
+    // The search box stays on an empty page: a search that found nothing is changed right there.
+    if (!rows.length) return w.box({ body: head + search + nav + w.empty({ title: "No records", icon: "tray" }), mix: { layout: "stack", gap: "s4" } });
     const table = w.table({
         columns: [{ key: "key" }, { key: "kind" }, { key: "title" }, { key: "level" }, { key: "rating", label: "★" }, { key: "reads" }, { key: "comments", label: "💬" }, { key: "changed" }],
         rows: rows.map(r => ({

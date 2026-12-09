@@ -2,7 +2,7 @@
 
 The canvas behaves like a browser beside the chat: a tab has an address and its own ◀ ▶ history, and
 a link click either moves the tab, opens a new canvas tab, or opens a new browser tab. One table decides it,
-in `src/canvas/$script_canvas.js` (`canvasTarget` + `howOpen`); the server checks every target again
+in `src/canvas/$script_canvas.js` (`canvasTarget` + `howOpen`, and `viewFormAddress` for forms); the server checks every target again
 (`POST /canvas/:id`, `canvas.show` / `canvas.navigate` and the kinds' `prepare`).
 
 ## What an address opens as
@@ -35,6 +35,52 @@ of a canvas tab with a notice, unless this browser has the Hyper canvas frames e
 answers `{ browser: url }` without opening a tab. To work in such a site together with the agent, the agent
 opens `browser.live` (the shared Chrome).
 
+## Forms inside a tab
+
+A search box or a filter bar in a view is a plain GET form whose `action` is a view address:
+
+```html
+<form method="get" action="/rpc/skills.page">
+  <input type="hidden" name="pack" value="local">
+  <input type="search" name="q">
+  <button>Filter</button>
+</form>
+```
+
+Submitting it moves **this tab** to `/rpc/<fn>?<json>` with one history step, exactly like a plain click on a link
+to that address (`canvas.js`, the `submit` listener next to the link handlers). Without it the browser would load
+the `/rpc` page over the chat and the canvas.
+
+How the address is built:
+
+- It starts from the action's own params — `/rpc/fn?{"kind":"fact"}` or `/rpc/fn?kind=fact`, read the way
+  `GET /rpc` reads them — and the form's fields go over them.
+- A filled field sets its param; a **blank field removes it** (an emptied search box drops `q` instead of
+  sending `q: ""`). The pressed button's `name=value` is a field; unchecked boxes and disabled or unnamed fields
+  are not, as in any form.
+- **Every value is a string.** `<input type="number" name="limit" value="5">` arrives as `limit: "5"`, a checked
+  box as `"on"` (or its `value`), and a hidden `value="false"` as the string `"false"`, which is truthy. A view
+  that takes a form reads such params as `number | string` and converts them (`Number(opts.limit)`); for a flag,
+  leave the field out rather than sending `false`.
+- A name used twice keeps its **last** value, as `GET /rpc?tag=a&tag=b` does: a form cannot send a list. A view
+  that needs one takes a single field (`tags=a,b`) or builds links with `rpc.url`.
+
+`data-canvas-open` on the form works as on a link: `replace` (no history step — a filter of one page), `tab`
+(a new canvas tab, this one stays), `browser` (a new browser tab). A form in a tab that is not a view tab opens
+the address as a new canvas tab.
+
+Left to the browser or to their owner, never taken by the canvas:
+
+| form | why |
+|---|---|
+| `method="post"` or `"dialog"`, or a button with `formmethod="post"` | it changes something; a view address only reads |
+| `target="_blank"` (any target but `_self`), or a button's `formtarget` | it was sent to another window on purpose |
+| `hx-get`, `hx-post`, `hx-put`, `hx-patch`, `hx-delete`, `hx-action`, `hx-boost` (and `data-hx-…`), `hx-popup` | htmx or the shell popup makes the request |
+| a submit already cancelled (`event.preventDefault()`) by the view's own script | somebody handled it |
+| an action that is not `/rpc/<fn>` on this origin (`/search`, another site) | not a view address; use a link or `target="_blank"` |
+
+A button's `formaction` is honoured: it may send the same fields to another view.
+
 ## No history step
 
 - A page changing only its own filter, sort or selection: a link with `data-canvas-open="replace"`, or a framed
@@ -52,4 +98,5 @@ back/forward in its toolbar.
 
 Write plain `<a href="/rpc/…">` links (`rpc.url` builds them) — no htmx attributes. Add
 `data-canvas-open="replace"` for filters and tabs inside one page, `data-canvas-open="tab"` for "open beside",
-`target="_blank"` for things that should leave Hyper.
+`target="_blank"` for things that should leave Hyper. A search box is a plain `<form method="get"
+action="/rpc/<fn>">` — see "Forms inside a tab": its values reach the view as strings.

@@ -81,10 +81,12 @@ export default async function (ctx: Context, session: Session | null, opts: {
         ctx.fns.procs.log.info({ event: "rpc.view", method: name, durationMs: Math.round(performance.now() - started), ok: true });
         const page = out(200, { value });
         // A `@live <topic>` view re-fetches itself (its own address, as htmx) when the server refreshes the topic:
-        // client.js dispatches `hyper-live` to regions of that topic; the answer (this same wrapper) replaces it.
+        // client.js dispatches `hyper-live` to regions of that topic; the answer (this same wrapper) is MORPHED into it,
+        // not swapped: unchanged nodes stay put, so the page keeps its scroll, open hover cards and loaded stylesheets
+        // and does not flash on every refresh — only the text that really changed is rewritten.
         if (typeof meta.live === "string" && meta.live) {
             const esc = (text: string) => ctx.fns.w.escape({ text });
-            page.html = `<div class="rpc-live" hx-get="${esc(ctx.fns.rpc.url({ fn: name, params }))}" hx-trigger="hyper-live" hx-swap="outerHTML" hx-target="this" data-live-topic="${esc(meta.live)}">${page.html}</div>`;
+            page.html = `<div class="rpc-live" hx-get="${esc(ctx.fns.rpc.url({ fn: name, params }))}" hx-trigger="hyper-live" hx-swap="outerMorph" hx-target="this" data-live-topic="${esc(meta.live)}">${page.html}</div>`;
         }
         return page;
     } catch (error: any) {

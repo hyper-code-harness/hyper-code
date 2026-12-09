@@ -1,135 +1,214 @@
-import { expect, test } from 'bun:test';
+// The Brave journal on the real test Postgres: nothing of ours is replaced. Only the network call to Brave is
+// answered locally (globalThis.fetch), because the suite never touches the real network.
+import { afterEach, expect, test } from 'bun:test';
 import { mkTestCtx } from '../_testCtx.entry';
 import braveSearch from '../../plugins/brave/src/brave/search';
 import webSearch from '../../plugins/websearch/src/websearch/search';
-import migration from './$migration_20331122100000_brave_usage';
+import journalMigration from './$migration_20331210120000_brave_journal';
 
-const privateQuery = 'private-query-marker';
 const privateKey = 'private-key-marker';
 const privateBody = 'private-body-marker';
 const privateHeader = 'private-header-marker';
-const address = '/rpc/braveUsage.page';
+const realFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = realFetch; });
 
 async function fixture() {
     const ctx = await mkTestCtx({ env: { BRAVE_SEARCH_API_KEY: privateKey } });
-    await migration.up(ctx); // Test DB reset truncates seed rows after each test.
-    const owner = { id: 'test-owner', role: 'owner', email: 'private-email-marker@example.test' };
-    const member = { id: 'test-member', role: 'member' };
-    ctx.state.registry.auth.currentUser = async (_c: Context, _s: Session, { req }: { req: Request }) => {
-        const role = req.headers.get('x-test-auth');
-        return { required: true, user: role === 'owner' ? owner : role === 'member' ? member : role === 'disabled' ? { ...owner, disabledAt: 1 } : null };
-    };
-    ctx.state.registry.auth.verifyCsrf = async (_c: Context, _s: Session, { token }: { token: string }) => token === 'fixture-csrf';
     ctx.state.registry.brave = { search: braveSearch };
     ctx.state.registry.websearch = { search: webSearch };
-    const as = (role: string, method = 'GET', csrf = '') => {
-        const c = Object.create(ctx);
-        c.session = { req: new Request('http://localhost/rpc', { method, headers: { 'x-test-auth': role, 'x-csrf-token': csrf } }) };
-        return c;
-    };
-    const configure = (enabled: boolean, role = 'owner', csrf = 'fixture-csrf') => ctx.fns.procs.http.dispatch({
-        method: 'POST', url: '/rpc', headers: { 'x-test-auth': role, 'x-csrf-token': csrf, 'content-type': 'application/json' },
-        body: JSON.stringify({ method: 'braveUsage.configure', params: { enabled } }),
-    });
-    return { ctx, as, configure, owner };
-}
-
-test('one row per outbound request across both search layers, no sensitive payload, errors and quotas', async () => {
-    const { ctx, as, configure } = await fixture();
     const fromAgent = Object.create(ctx);
     fromAgent.session = { agentId: 'testagent', kind: 'agent' };
-    const oldFetch = globalThis.fetch;
+    const rows = (sql: string, params: unknown[] = []) => ctx.fns.procs.db.select({ sql, params });
+    return { ctx, fromAgent, rows };
+}
+const found = (n = 2) => Response.json({ web: { results: Array.from({ length: n }, (_, i) => ({ title: 'T' + i, url: 'https://example.test/' + i })) } }, { headers: {
+    'X-RateLimit-Policy': '1;w=1, 15000;w=2592000', 'X-RateLimit-Limit': '1, 15000',
+    'X-RateLimit-Remaining': '0, 14523', 'X-RateLimit-Reset': '1, 1234567', 'Set-Cookie': privateHeader,
+} });
+const journal = `SELECT query, params, source, agent_id, http_status, error_kind, error_code, results,
+    (finished_at - started_at)::int AS ms, (responded_at - started_at)::int AS first_byte_ms, quota
+    FROM brave_usage_requests ORDER BY started_at, finished_at`;
+
+test('every request is one journal row: text, parameters, who asked, timing, outcome — and no secrets', async () => {
+    const { ctx, fromAgent, rows } = await fixture();
     let sends = 0;
-    let next: () => Response = () => Response.json({ query: { original: privateQuery }, web: { results: [{
-        title: privateBody, url: `https://example.test/?token=${privateQuery}`,
-    }] } }, { headers: {
-        'X-RateLimit-Policy': '1;w=1, 15000;w=2592000', 'X-RateLimit-Limit': '1, 15000',
-        'X-RateLimit-Remaining': '0, 14523', 'X-RateLimit-Reset': '1, 1234567', 'Set-Cookie': privateHeader,
-    } });
-    const success = next;
+    let pulled = 0;
+    let next: () => Response | Promise<Response> = async () => { await Bun.sleep(40); return found(2); };
     globalThis.fetch = (async (url: string, init: RequestInit) => {
-        if (!url.startsWith('https://api.search.brave.com/res/v1/web/search?')) throw new Error('Unexpected mock destination');
+        if (!url.startsWith('https://api.search.brave.com/res/v1/web/search?')) throw new Error('Unexpected destination');
         expect(new Headers(init.headers).get('x-subscription-token')).toBe(privateKey);
-        expect(new URL(url).searchParams.get('q')).toBe(privateQuery);
-        expect(init.redirect).toBe('error');
         sends++;
         return next();
     }) as typeof fetch;
-    try {
-        const pre = await ctx.fns.procs.db.select({ sql: "SELECT to_regclass('brave_usage_requests') AS name" });
-        expect(pre[0].name).toBe('brave_usage_requests');
-        const q = { query: privateQuery };
-        await expect(fromAgent.fns.brave.search({ query: ' ' })).rejects.toThrow('query is required');
-        expect((await fromAgent.fns.websearch.search({ ...q, engine: 'brave' })).results[0].title).toBe(privateBody);
-        next = () => new Response(privateBody, { status: 429, headers: {
-            'x-ratelimit-policy': '1;w=1, 15000;w=2592000', 'x-ratelimit-remaining': `0, ${privateHeader}`,
-            'x-ratelimit-reset': '1',
-        } });
-        await expect(as('owner').fns.brave.search(q)).rejects.toThrow(/^brave.search: Brave API returned HTTP 429$/);
-        next = () => { throw new Error(privateKey + privateQuery); };
-        await expect(ctx.fns.brave.search(q)).rejects.toThrow(/^brave.search: Brave API request failed before a response$/);
-        next = () => { throw new DOMException(privateQuery, 'TimeoutError'); };
-        await expect(ctx.fns.brave.search(q)).rejects.toThrow(/^brave.search: Brave API request timed out$/);
-        next = () => new Response(privateBody);
-        await expect(ctx.fns.brave.search(q)).rejects.toThrow(/^brave.search: Brave API returned an unreadable or invalid JSON response$/);
-        expect((await configure(false)).status).toBe(200);
-        next = success;
-        await fromAgent.fns.brave.search(q);
-        expect(sends).toBe(6);
-        const rows = await ctx.fns.procs.db.select({ sql: 'SELECT * FROM brave_usage_requests ORDER BY started_at' });
-        expect(rows).toHaveLength(5);
-        expect(rows.map((r: any) => [r.http_status, r.error_kind])).toEqual([[200, null], [429, 'http'], [null, 'transport'], [null, 'timeout'], [200, 'response']]);
-        expect(rows[0].agent_id).toBe('testagent');
-        expect(rows[1].client_id).toBe('test-owner');
-        expect(rows[2].agent_id).toBeNull();
-        expect(rows[2].client_id).toBeNull();
-        expect(rows[0].quota[1]).toEqual({ limit: 15000, windowSeconds: 2592000, remaining: 14523, resetSeconds: 1234567 });
-        expect(rows[1].quota[1]).toEqual({ limit: 15000, windowSeconds: 2592000, remaining: null, resetSeconds: null });
-        expect(rows.every((r: any) => Number(r.finished_at) >= Number(r.started_at))).toBe(true);
-        expect(rows[2].responded_at).toBeNull();
-        for (const value of [privateQuery, privateKey, privateBody, privateHeader, 'private-email-marker', 'api.search.brave.com']) {
-            expect(JSON.stringify(rows)).not.toContain(value);
-        }
-        const model = await as('owner').fns.braveUsage.page({ onlyModel: true, days: 1 });
-        expect(model.note).toContain('на паузе');
-        expect(model.sections[0].rows[0]).toEqual(['5', '4', '1', '2']);
-        expect(model.sections.find((s: any) => s.title === 'Квота Brave').rows).toEqual([]);
-    } finally { globalThis.fetch = oldFetch; }
+
+    await expect(fromAgent.fns.brave.search({ query: ' ' })).rejects.toThrow('query is required');
+    // 1. through the generic search layer, from an agent, with a named source
+    await fromAgent.fns.websearch.search({ query: 'Jane Doe Acme Health CTO', engine: 'brave', limit: 5, source: 'dealInsights.leadResearch' });
+    // 2. Brave refuses: its own code is at the start of a 256 MB body, of which only the start is read
+    next = () => new Response(new ReadableStream({ pull(c) {
+        pulled++;
+        c.enqueue(new TextEncoder().encode(pulled === 1 ? `{"error":{"code":"CREDIT_EXHAUSTED","detail":"${privateBody}"}}`.padEnd(65536) : ' '.repeat(65536)));
+        if (pulled >= 4096) c.close();
+    } }), { status: 402, headers: { 'x-ratelimit-remaining': `0, ${privateHeader}` } });
+    await expect(ctx.fns.brave.search({ query: 'second', country: 'PT', offset: 2, source: 'bad source; DROP TABLE x' })).rejects.toThrow(/^brave.search: Brave API returned HTTP 402$/);
+    // 3. the network fails, 4. the request times out
+    next = () => { throw new Error(privateKey); };
+    await expect(ctx.fns.brave.search({ query: 'third' })).rejects.toThrow(/^brave.search: Brave API request failed before a response$/);
+    next = () => { throw new DOMException('slow', 'TimeoutError'); };
+    await expect(ctx.fns.brave.search({ query: 'fourth' })).rejects.toThrow(/^brave.search: Brave API request timed out$/);
+    // 5. HTTP 200 whose body is not the JSON we asked for (a gateway page): the caller gets an error, so it is one
+    next = () => new Response('<html>gateway ' + privateBody + '</html>');
+    await expect(ctx.fns.brave.search({ query: 'fifth' })).rejects.toThrow(/invalid JSON response$/);
+    // 6. an owner's pause from the older version no longer stops the journal
+    await ctx.fns.procs.db.run({ sql: `INSERT INTO brave_usage_control (singleton, enabled, first_enabled_at) VALUES (TRUE, FALSE, 1)
+        ON CONFLICT (singleton) DO UPDATE SET enabled = FALSE` });
+    next = () => found(0);
+    await ctx.fns.brave.search({ query: 'x'.repeat(3000) });
+
+    expect(sends).toBe(6);
+    expect(pulled).toBeLessThan(8);
+    const all = await rows(journal);
+    expect(all.map((r: any) => [r.query.slice(0, 24), r.source, r.agent_id, r.http_status, r.error_kind, r.error_code, r.results])).toEqual([
+        ['Jane Doe Acme Health CTO', 'dealInsights.leadResearch', 'testagent', 200, null, null, 2],
+        ['second', null, null, 402, 'http', 'CREDIT_EXHAUSTED', null],
+        ['third', null, null, null, 'transport', null, null],
+        ['fourth', null, null, null, 'timeout', null, null],
+        ['fifth', null, null, 200, 'response', null, null],
+        ['x'.repeat(24), null, null, 200, null, null, 0],
+    ]);
+    expect(all[0].params).toEqual({ count: '5', offset: '0', safesearch: 'moderate' });
+    expect(all[1].params).toEqual({ count: '10', offset: '2', safesearch: 'moderate', country: 'pt' });
+    expect(all[5].query).toHaveLength(2000);
+    expect(all[0].ms).toBeGreaterThanOrEqual(35);
+    expect(all[0].first_byte_ms).toBeGreaterThanOrEqual(35);
+    expect(all[2].first_byte_ms).toBeNull();
+    expect(all[0].quota[1]).toEqual({ limit: 15000, windowSeconds: 2592000, remaining: 14523, resetSeconds: 1234567 });
+    const everything = JSON.stringify(await rows('SELECT * FROM brave_usage_requests'));
+    for (const secret of [privateKey, privateBody, privateHeader, 'DROP TABLE', 'api.search.brave.com']) expect(everything).not.toContain(secret);
 });
 
-test('only an authenticated owner may configure or see counts through the view and Canvas', async () => {
-    const { ctx, as, configure, owner } = await fixture();
-    expect((await configure(true, 'member')).status).toBe(400);
-    expect((await configure(true, 'disabled')).status).toBe(400);
-    expect((await configure(true, 'owner', 'bad')).status).toBe(403);
-    expect((await configure(true, 'anonymous')).status).toBe(401);
-    await expect(as('owner').fns.braveUsage.configure({ enabled: true })).rejects.toThrow('POST');
-    await expect(as('member').fns.braveUsage.page({ onlyModel: true })).rejects.toThrow('instance owner');
-    const sql = 'SELECT enabled, first_enabled_at FROM brave_usage_control WHERE singleton';
-    const original = (await ctx.fns.procs.db.select({ sql }))[0];
-    expect(original.enabled).toBe(true);
-    expect((await configure(false, 'member')).status).toBe(400);
-    expect((await ctx.fns.procs.db.select({ sql }))[0]).toEqual(original);
-    expect((await configure(false)).status).toBe(200);
-    await migration.up(ctx);
-    expect((await ctx.fns.procs.db.select({ sql }))[0]).toEqual({ ...original, enabled: false });
-    const get = (role: string) => ctx.fns.procs.http.dispatch({ method: 'GET', url: address, headers: { 'x-test-auth': role, 'hx-request': 'true' } });
-    expect(await (await get('owner')).text()).toContain('За этот период пока нет записей');
-    expect(await (await get('member')).text()).not.toContain('За этот период пока нет записей');
-    expect((await get('anonymous')).status).toBe(401);
-    const spoof = await as('member').fns.rpc.render({ url: address, user: owner });
-    expect(spoof.status).not.toBe(200);
-    expect(spoof.html).not.toContain('За этот период пока нет записей');
-    const agent = await as('owner').fns.agent.start({ model: 'mock:echo' });
-    await as('owner').fns.session.save({ agent });
-    const tab = await as('owner').fns.canvas.show({ agentId: agent.id, args: { fn: 'braveUsage.page' } });
-    expect(tab.address).toBe(address);
-    const panel = async (role: string) => (await ctx.fns.procs.http.dispatch({
-        method: 'GET', url: `/canvas/${agent.id}/panel`, headers: { 'x-test-auth': role },
-    })).text();
-    expect(await panel('owner')).toContain('За этот период пока нет записей');
-    expect(await panel('member')).not.toContain('За этот период пока нет записей');
-    expect(await ctx.fns.canvas.panelHtml({ agentId: agent.id })).not.toContain('За этот период пока нет записей');
+test('totals: counts, spend and the last failure of the same period; days must be a whole number', async () => {
+    const { ctx, fromAgent, rows } = await fixture();
+    let next: () => Response = () => found(1);
+    globalThis.fetch = (async () => next()) as unknown as typeof fetch;
+    await fromAgent.fns.brave.search({ query: 'a', source: 'dealInsights.leadResearch' });
+    await fromAgent.fns.brave.search({ query: 'b' });
+    await ctx.fns.brave.search({ query: 'c' });
+    next = () => new Response('<html>gateway</html>');
+    await expect(ctx.fns.brave.search({ query: 'broken' })).rejects.toThrow('invalid JSON');
+    // a refusal long before the period must not show up as "the last error" of this week
+    const old = Date.now() - 100 * 86_400_000;
+    await ctx.fns.procs.db.run({ sql: `INSERT INTO brave_usage_requests (id, started_at, finished_at, http_status, error_kind, error_code, query)
+        VALUES (gen_random_uuid(), ?, ?, 402, 'http', 'CREDIT_EXHAUSTED', 'old')`, params: [old, old + 5] });
+
+    const week = await ctx.fns.braveUsage.totals({ days: 7 });
+    expect(week.total).toEqual({ requests: 4, billed: 4, failed: 1, costUsd: 0.02 });
+    expect(week.rows).toHaveLength(1);
+    expect(week.lastError).toMatchObject({ status: 200, kind: 'response', code: null });
+    const bySource = await ctx.fns.braveUsage.totals({ days: 7, groupBy: 'source' });
+    expect(bySource.rows.map((r: any) => [r.key, r.requests, r.billed, r.failed, r.costUsd])).toEqual([
+        ['direct', 2, 2, 1, 0.01], ['agent', 1, 1, 0, 0.005], ['dealInsights.leadResearch', 1, 1, 0, 0.005],
+    ]);
+    const byAgent = await ctx.fns.braveUsage.totals({ days: 7, groupBy: 'agent' });
+    expect(byAgent.rows.map((r: any) => [r.key, r.requests]).sort()).toEqual([['testagent', 2], ['—', 2]]);
+    const year = await ctx.fns.braveUsage.totals({ days: 366 });
+    expect(year.total).toEqual({ requests: 5, billed: 4, failed: 2, costUsd: 0.02 });
+    await ctx.fns.procs.db.run({ sql: `DELETE FROM brave_usage_requests WHERE error_kind = 'response'` });
+    expect((await ctx.fns.braveUsage.totals({ days: 7 })).lastError).toBeNull();
+    expect((await ctx.fns.braveUsage.totals({ days: 366 })).lastError).toMatchObject({ status: 402, kind: 'http', code: 'CREDIT_EXHAUSTED' });
+    expect((await ctx.fns.braveUsage.totals({})).days).toBe(30);
+    for (const days of ['abc', '7', NaN, 0, 1.5, 367, Infinity] as any[]) {
+        await expect(ctx.fns.braveUsage.totals({ days })).rejects.toThrow('days must be a whole number from 1 to 366');
+    }
+    await expect(ctx.fns.braveUsage.totals({ groupBy: `x'; DROP TABLE brave_usage_requests; --` as any })).rejects.toThrow('groupBy must be');
+    expect(JSON.stringify(year)).not.toContain('broken');
+    // the failure lookup has its own small index, so it does not walk every request of the period
+    expect((await rows(`SELECT indexdef FROM pg_indexes WHERE indexname = 'brave_usage_errors'`))[0].indexdef).toContain('WHERE (error_kind IS NOT NULL)');
+});
+
+test('the page shows the requests with their text to whoever opens it', async () => {
+    const { ctx, fromAgent } = await fixture();
+    globalThis.fetch = (async () => found(3)) as unknown as typeof fetch;
+    await fromAgent.fns.brave.search({ query: 'aidbox <b>pricing</b>', source: 'dealInsights.leadResearch', country: 'US' });
+    const model: any = await ctx.fns.braveUsage.page({ onlyModel: true, days: 1 });
+    expect(model.note).toContain('Пишется каждый запрос');
+    expect(model.sections[0].rows[0].slice(0, 4)).toEqual(['1', '1', '$0.005', '0']);
+    expect(model.sections.find((s: any) => s.title === 'По источникам').rows[0][0]).toBe('dealInsights.leadResearch');
+    const recent = model.sections.find((s: any) => s.title === 'Последние запросы').rows[0];
+    expect(recent.slice(2)).toEqual(['dealInsights.leadResearch', 'testagent', '200', '', '3', 'count=10 offset=0 country=us safesearch=moderate', 'aidbox <b>pricing</b>']);
+    const page = await ctx.fns.procs.http.dispatch({ method: 'GET', url: '/rpc/braveUsage.page', headers: { 'hx-request': 'true' } });
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('aidbox &lt;b&gt;pricing&lt;/b&gt;');
+    expect(html).not.toContain('Приостановить');
+    await expect(ctx.fns.braveUsage.page({ days: 'abc' as any })).rejects.toThrow('1 to 90 days');
+});
+
+test('the migration moves brave.calls into the one journal before dropping it, without doubling requests', async () => {
+    const { ctx, rows } = await fixture();
+    // the second journal exactly as plugins/brave created it on the crm server
+    await ctx.fns.procs.db.exec({ sql: `CREATE SCHEMA IF NOT EXISTS brave;
+        CREATE TABLE brave.calls(
+          id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), query text NOT NULL,
+          count integer, "offset" integer, http_status integer, billed boolean NOT NULL DEFAULT false, error_code text,
+          error text, results integer, ms integer, source text, agent_id text, rate_remaining text);
+        CREATE INDEX brave_calls_at_idx ON brave.calls(at);
+        CREATE INDEX brave_calls_source_idx ON brave.calls(source, at);` });
+    const t = Date.UTC(2026, 10, 20, 12, 0, 0);
+    const at = (ms: number) => new Date(ms).toISOString();
+    // a request both journals saw: the old one has timing and quota, brave.calls has the text
+    await ctx.fns.procs.db.run({ sql: `INSERT INTO brave_usage_requests (id, started_at, finished_at, responded_at, agent_id, http_status, quota)
+        VALUES (gen_random_uuid(), ?, ?, ?, 'ab', 200, '[{"limit":15000,"remaining":14000,"windowSeconds":2592000,"resetSeconds":5}]'::jsonb)`, params: [t, t + 400, t + 350] });
+    // a request only the old journal saw stays as it is
+    await ctx.fns.procs.db.run({ sql: `INSERT INTO brave_usage_requests (id, started_at, finished_at, responded_at, agent_id, http_status)
+        VALUES (gen_random_uuid(), ?, ?, ?, 'ab', 200)`, params: [t + 3_600_000, t + 3_600_300, t + 3_600_200] });
+    await ctx.fns.procs.db.run({ sql: `INSERT INTO brave.calls (at, query, count, "offset", http_status, billed, error_code, error, results, ms, source, agent_id, rate_remaining) VALUES
+        (?::timestamptz, 'seen by both', 10, 0, 200, true, NULL, NULL, 7, 401, 'dealInsights.leadResearch', 'ab', '1, 14000'),
+        (?::timestamptz, 'credit ran out', 20, 1, 402, false, 'CREDIT_EXHAUSTED', 'brave.search: Brave API returned HTTP 402', NULL, 120, 'agent', 'cd', '0, 0'),
+        (?::timestamptz, 'no network', 10, 0, NULL, false, 'NETWORK', 'brave.search: Brave API request failed before a response', NULL, 15000, 'direct', NULL, NULL),
+        (?::timestamptz, 'too slow', 10, 0, NULL, false, 'NETWORK', 'brave.search: Brave API request timed out', NULL, 15001, 'direct', NULL, NULL),
+        (?::timestamptz, 'gateway page', 10, 0, 200, true, 'INVALID_JSON', 'brave.search: Brave API returned an unreadable or invalid JSON response', NULL, 90, 'bad source!', NULL, 'n/a'),
+        (?::timestamptz, 'server error', 10, 0, 503, false, 'HTTP_503', 'brave.search: Brave API returned HTTP 503', NULL, 30, 'direct', NULL, NULL)`,
+        params: [at(t + 405), at(t + 60_000), at(t + 120_000), at(t + 180_000), at(t + 240_000), at(t + 300_000)] });
+
+    await journalMigration.up(ctx);
+
+    expect((await rows(`SELECT to_regclass('brave.calls') AS calls, (SELECT count(*)::int FROM pg_namespace WHERE nspname = 'brave') AS schemas`))[0]).toEqual({ calls: null, schemas: 0 });
+    const all = await rows(journal);
+    expect(all.map((r: any) => [r.query, r.source, r.agent_id, r.http_status, r.error_kind, r.error_code, r.results, r.ms])).toEqual([
+        ['seen by both', 'dealInsights.leadResearch', 'ab', 200, null, null, 7, 400],
+        ['credit ran out', 'agent', 'cd', 402, 'http', 'CREDIT_EXHAUSTED', null, 120],
+        ['no network', 'direct', null, null, 'transport', null, null, 15000],
+        ['too slow', 'direct', null, null, 'timeout', null, null, 15001],
+        ['gateway page', null, null, 200, 'response', null, null, 90],
+        ['server error', 'direct', null, 503, 'http', null, null, 30],
+        [null, null, 'ab', 200, null, null, null, 300],
+    ]);
+    expect(all[0].params).toEqual({ count: '10', offset: '0' });
+    expect(all[0].first_byte_ms).toBe(350);
+    expect(all[0].quota[0].remaining).toBe(14000);
+    expect(all[1].params).toEqual({ count: '20', offset: '1' });
+    expect(all[1].quota).toEqual([
+        { windowSeconds: null, limit: null, remaining: 0, resetSeconds: null }, { windowSeconds: null, limit: null, remaining: 0, resetSeconds: null },
+    ]);
+    expect(all[4].quota).toBeNull();
+    const totals = await ctx.fns.braveUsage.totals({ days: 366 });
+    expect(totals.total).toMatchObject({ requests: 7, billed: 3, failed: 5 });
+    // a second run finds nothing to move and changes nothing
+    await journalMigration.up(ctx);
+    expect(await rows('SELECT count(*)::int AS n FROM brave_usage_requests')).toEqual([{ n: 7 }]);
+});
+
+test('code saved before the migration ran still counts the request', async () => {
+    const { ctx, rows } = await fixture();
+    globalThis.fetch = (async () => found(1)) as unknown as typeof fetch;
+    await ctx.fns.procs.db.exec({ sql: 'ALTER TABLE brave_usage_requests DROP COLUMN query, DROP COLUMN params, DROP COLUMN source, DROP COLUMN results, DROP COLUMN error_code' });
+    try {
+        await ctx.fns.brave.search({ query: 'before the migration' });
+        expect(await rows('SELECT http_status, error_kind FROM brave_usage_requests')).toEqual([{ http_status: 200, error_kind: null }]);
+    } finally { await journalMigration.up(ctx); } // the columns back for the tests that follow in this process
+    await ctx.fns.brave.search({ query: 'after the migration' });
+    expect((await rows('SELECT query FROM brave_usage_requests ORDER BY started_at, finished_at')).map((r: any) => r.query)).toEqual([null, 'after the migration']);
 });
 
 test('quota parsing preserves zero but never invents missing values', async () => {

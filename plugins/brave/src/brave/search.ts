@@ -48,6 +48,7 @@ type SearchResult = {
  * @param opts.safeSearch Adult-content filtering level. @default moderate
  * @param opts.offset Zero-based result-page offset supported by Brave. @default 0 @minimum 0 @maximum 9
  * @param opts.extraSnippets Ask Brave to include additional matching snippets. @default false
+ * @param opts.source Who asked, written to the Brave journal, e.g. `dealInsights.leadResearch`: letters, digits and `_.:-`, up to 64 characters.
  */
 export default async function (
     ctx: Context,
@@ -71,6 +72,8 @@ export default async function (
         offset?: number;
         /** Ask Brave to include additional matching snippets. @default false */
         extraSnippets?: boolean;
+        /** Who asked, written to the Brave journal, e.g. `dealInsights.leadResearch`: letters, digits and `_.:-`, up to 64 characters. */
+        source?: string;
     },
 ): Promise<{ query: string; results: SearchResult[]; raw: BraveResponse }> {
     const query = String(opts.query ?? '').trim();
@@ -99,7 +102,9 @@ export default async function (
     if (opts.freshness) params.set('freshness', String(opts.freshness));
     if (opts.extraSnippets) params.set('extra_snippets', 'true');
 
-    const raw = await ctx.fns.braveUsage.observe({ send: async onResponse => {
+    // One journal row per HTTP request (braveUsage.observe): the text, everything else sent to Brave, who asked.
+    const sent = Object.fromEntries([...params].filter(([key]) => key !== 'q'));
+    const raw = await ctx.fns.braveUsage.observe({ query, params: sent, source: opts.source, send: async (onResponse, note) => {
         let response: Response;
         const signal = AbortSignal.timeout(15_000);
         try {
@@ -120,7 +125,18 @@ export default async function (
         }
         onResponse(response);
         if (!response.ok) {
-            await response.body?.cancel().catch(() => {});
+            // Brave's own code (CREDIT_EXHAUSTED, RATE_LIMITED) sits at the start of the error body: read 2000 bytes, cancel the rest.
+            const reader = response.body?.getReader();
+            const parts: Uint8Array[] = [];
+            let size = 0;
+            try {
+                while (reader && size < 2000) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    parts.push(value); size += value.byteLength;
+                }
+            } catch { /* the status alone is enough */ } finally { await reader?.cancel().catch(() => {}); }
+            note({ errorCode: /"code"\s*:\s*"([A-Z_]+)"/.exec(new TextDecoder().decode(Buffer.concat(parts).subarray(0, 2000)))?.[1] ?? null });
             throw new Error(`brave.search: Brave API returned HTTP ${response.status}`);
         }
         try {
@@ -128,6 +144,7 @@ export default async function (
             if (!body || typeof body !== 'object' || Array.isArray(body) ||
                 (body.web?.results !== undefined && (!Array.isArray(body.web.results) ||
                     body.web.results.some(item => !item || typeof item !== 'object')))) throw new Error('Invalid response');
+            note({ results: body.web?.results?.length ?? 0 });
             return body;
         } catch {
             throw new Error('brave.search: Brave API returned an unreadable or invalid JSON response');

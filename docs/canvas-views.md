@@ -72,6 +72,15 @@ does this for ‹ ›, so ◀ ▶ step through days).
 refresh `memory`. The canvas panel announces new regions with the `hyper:regions` event so the stream subscribes
 to their topics.
 
+A live view is **morphed, not replaced** (`hx-swap="outerMorph"`): nodes that did not change stay where they are,
+so scroll position, focus, typed text and open hover cards survive a refresh and the page does not flash.
+The price: an inline `<script>` inside the view runs once, on first load, and not again on a refresh. Code that
+must run on every refresh goes into `hx-on:hyper-load` on the element it draws into — that fires after a morph too:
+
+```html
+<div hx-on:hyper-load="drawChart(this)" data-points="…"></div>
+```
+
 `@view`, `@canvas` and `@live` are function tags declared by `$tag_` files; every view can be found with
 `runtime.docs.search({ tag: "view", query })` — see [function-tags.md](function-tags.md).
 

@@ -160,6 +160,8 @@ describe("canvas = url", () => {
         const page = await ag.fns.rpc.render({ fn: "memory.view", params: { key: "notes/a.md" } });
         expect(page.html).toStartWith('<div class="rpc-live" hx-get="/rpc/memory.view?');
         expect(page.html).toContain('data-live-topic="memory"');
+        // Morphed, not replaced: scroll, focus and typed text survive a refresh (docs/canvas-views.md, Live views).
+        expect(page.html).toContain('hx-swap="outerMorph"');
         const heard: any[] = [];
         const off = ctx.fns.procs.events.subscribe({ handler: (e: any) => heard.push(e), topics: ["memory"] });
         await ag.fns.memory.put({ key: "todo/live", data: { n: 1 }, title: "live" });

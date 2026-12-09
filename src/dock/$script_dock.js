@@ -90,6 +90,7 @@
             const next = tpl.content.querySelector('#dock');
             if (!next) return;
             next.querySelectorAll('script').forEach(s => s.remove());
+            hideTip(); // the hovered entry is about to be replaced: its tooltip would stay on screen
             current.replaceWith(next);
             window.htmx?.process?.(next);
             setup();
@@ -160,6 +161,42 @@
     }
     document.addEventListener('htmx:after:swap', paintUpdate);
     document.addEventListener('htmx:afterSwap', paintUpdate);
+
+    // ── hover tooltip: one line beside the entry, shown at once (the native title waits and is clipped by nothing) ──
+    // "Name — what it is" draws the name bold. The title moves to data-dock-tip while hovered so the browser
+    // does not show its own tooltip too; it is put back on leave (scripts that rewrite title keep working).
+    let tip = null, tipFor = null;
+    function hideTip() {
+        if (tipFor && tipFor.dataset.dockTip !== undefined) { if (!tipFor.hasAttribute('title')) tipFor.title = tipFor.dataset.dockTip; delete tipFor.dataset.dockTip; }
+        tipFor = null; if (tip) tip.hidden = true;
+    }
+    function showTip(el) {
+        const text = el.getAttribute('title') || '';
+        if (!text) return;
+        tipFor = el; el.dataset.dockTip = text; el.removeAttribute('title');
+        if (!tip) { tip = document.createElement('div'); tip.className = 'dock-tip'; tip.setAttribute('role', 'tooltip'); document.body.appendChild(tip); }
+        const i = text.indexOf(' — ');
+        tip.replaceChildren();
+        const b = document.createElement('b'); b.textContent = i > 0 ? text.slice(0, i) : text; tip.appendChild(b);
+        if (i > 0) tip.appendChild(document.createTextNode(' — ' + text.slice(i + 3)));
+        tip.hidden = false;
+        const r = el.getBoundingClientRect();
+        // Never past the right edge: the text wraps inside what is left of the window.
+        tip.style.maxWidth = Math.max(120, Math.floor(window.innerWidth - r.right - 16)) + 'px';
+        tip.style.left = Math.round(r.right + 8) + 'px';
+        const top = Math.round(r.top + r.height / 2 - tip.offsetHeight / 2);
+        tip.style.top = Math.max(4, Math.min(top, window.innerHeight - tip.offsetHeight - 4)) + 'px';
+    }
+    document.addEventListener('mouseover', e => {
+        const el = e.target.closest?.('#dock .w-rail-item');
+        if (el === tipFor) return;
+        hideTip();
+        if (el && !el.closest('[popover]')) showTip(el);
+    });
+    // The pointer left the window (no element it moved to): mouseover will not come, so hide here.
+    document.addEventListener('mouseout', e => { if (!e.relatedTarget) hideTip(); });
+    document.addEventListener('mousedown', hideTip, true);
+    window.addEventListener('blur', hideTip);
 
     const setup = () => { paintMode(); window.hyperTheme?.paint(); paintUpdate(); if (mode() === 'menu') loadPanel(); };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup); else setup();

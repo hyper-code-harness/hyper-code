@@ -111,6 +111,32 @@ describe("ui.layout", () => {
         }
     });
 
+    test("layout=desktop marks <html> and swaps the phone breakpoints for the wide-screen ones", async () => {
+        const ctx: any = await mkTestCtx();
+        const url = new URL("http://localhost/agent/ab?presentation=sidebar&layout=desktop");
+        const html = await ctx.state.registry.ui.layout(ctx, { url, req: new Request(url.toString()) }, { main: "page" });
+        expect(html).toMatch(/<html data-layout="desktop">/);
+        expect(html).toMatch(/<body[^>]*data-presentation="sidebar"/);
+        expect(html).not.toContain("@media (max-width: 700px)");
+        expect(html).not.toContain("@media (min-width: 701px)");
+        expect(html).toContain("@media not all {");
+        expect(html).toContain("@media all {");
+        expect(html).toContain(':is(html[data-layout="desktop"] body, body:not([data-presentation="sidebar"])) [data-page="agent"]');
+    });
+
+    test("without layout=desktop the page keeps its viewport breakpoints", async () => {
+        const ctx: any = await mkTestCtx();
+        for (const query of ["", "?presentation=sidebar", "?layout=other"]) {
+            const url = new URL(`http://localhost/agent/ab${query}`);
+            const html = await ctx.state.registry.ui.layout(ctx, { url, req: new Request(url.toString()) }, { main: "page" });
+            expect(html).toContain("<html>");
+            expect(html).not.toContain('<html data-layout');
+            expect(html).toContain("@media (max-width: 700px) {");
+            expect(html).toContain("@media (min-width: 701px) {");
+            expect(html).not.toContain("@media not all");
+        }
+    });
+
     test("host layout closes its popup when an embedded Files frame sends Escape", async () => {
         const ctx: any = await mkTestCtx();
         const html = await ctx.fns.ui.layout({ main: "", title: "t" });

@@ -19,9 +19,21 @@ export default function (ctx: Context, _session: Session | null, _opts: {} = {})
         ? svg(`<rect x="1" y="1" width="12" height="12" rx="3" fill="#f2994a"/><path d="M7 3.5v4.2M7 9.6v.6" stroke="#fff" stroke-width="1.6"/>`)
         : p === 0 ? svg(`<path d="M2 7h2M6 7h2M10 7h2" stroke="#9ca3af" stroke-width="1.5"/>`)
         : svg([[2, 8, 4], [6, 5, 7], [10, 2, 10]].map(([x, y, h], i) => `<rect x="${x}" y="${y}" width="2.5" height="${h}" rx="1" fill="${i < 5 - p ? "#6b7280" : "#d1d5db"}"/>`).join(""));
+    // w.avatar is async (it may read the agent row); this module is pure and synchronous, so the face is drawn here
+    // with the same w-avatar markup: an agent's chat icon, a person's photo, or initials on a hue from the name.
+    const face = (a: types.issues.Person, size: 20 | 24) => {
+        const on = a.kind === "agent" && a.running ? " data-online" : "";
+        if (a.kind === "agent") return `<span class="w-avatar" data-size="${size}"${on} data-kind="agent">${w.chatIcon({ icon: a.icon ?? "", model: String(a.model ?? ""), size: "sm" })}</span>`;
+        const src = a.picture ? w.safeUrl({ url: a.picture, image: true }) : null;
+        if (src) return `<span class="w-avatar" data-size="${size}"><img src="${esc(src)}" alt="" referrerpolicy="no-referrer" loading="lazy"></span>`;
+        const name = String(a.name ?? "");
+        const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]!.toUpperCase()).join("") || "?";
+        let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+        return `<span class="w-avatar" data-size="${size}" style="--w-hue:${h}" aria-label="${esc(name)}">${esc(initials)}</span>`;
+    };
     const actor = (a: types.issues.Person | null | undefined, size: 20 | 24 = 20) => !a
         ? `<span class="li-face" title="Unassigned">${svg(`<circle cx="7" cy="7" r="6" fill="none" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="1.5 1.5"/>`)}</span>`
-        : `<span class="li-face"${a.kind === "agent" ? ` data-agent-chat="${esc(a.ref.slice(6))}" role="link" tabindex="0"` : ""} title="${a.kind === "agent" ? `Agent · ${esc(a.name)} — open chat` : `Person · ${esc(a.name)}`}">${a.kind === "agent" ? w.avatar({ agent: { model: a.model ?? null, icon: a.icon ?? null }, size, online: a.running }) : w.avatar({ name: a.name, src: a.picture ?? undefined, size })}</span>`;
+        : `<span class="li-face"${a.kind === "agent" ? ` data-agent-chat="${esc(a.ref.slice(6))}" role="link" tabindex="0"` : ""} title="${a.kind === "agent" ? `Agent · ${esc(a.name)} — open chat` : `Person · ${esc(a.name)}`}">${face(a, size)}</span>`;
     const priorities = ["No priority", "Urgent", "High", "Medium", "Low"];
     const when = (iso: string | null | undefined) => {
         if (!iso) return "";

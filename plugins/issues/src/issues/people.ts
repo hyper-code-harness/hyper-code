@@ -15,8 +15,10 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const users = ids("user"), agents = ids("agent");
     if (users.length) for (const u of await ctx.fns.procs.db.select({ sql: "SELECT id, name, email, picture FROM users WHERE id = ANY(?::text[])", params: [users] }) as any[])
         out[`user:${u.id}`] = { ref: `user:${u.id}`, kind: "user", name: u.name || u.email || u.id, picture: u.picture };
-    if (agents.length) for (const a of await ctx.fns.procs.db.select({ sql: "SELECT id, title, model, icon, run_state FROM agents WHERE id = ANY(?::text[])", params: [agents] }) as any[])
-        out[`agent:${a.id}`] = { ref: `agent:${a.id}`, kind: "agent", name: a.title || a.id, model: a.model, icon: a.icon, running: a.run_state === "running" };
+    if (agents.length) for (const a of await ctx.fns.procs.db.select({ sql: "SELECT a.id, a.title, a.model, a.icon, a.run_state, u.id AS owner_id, u.name AS owner_name, u.email AS owner_email, u.picture AS owner_picture FROM agents a LEFT JOIN users u ON u.id = a.created_by WHERE a.id = ANY(?::text[])", params: [agents] }) as any[])
+        out[`agent:${a.id}`] = { ref: `agent:${a.id}`, kind: "agent", name: a.title || a.id, model: a.model, icon: a.icon, running: a.run_state === "running",
+            // The person who started the agent: an issue an agent filed is discussed with them.
+            owner: a.owner_id ? { ref: `user:${a.owner_id}`, name: a.owner_name || a.owner_email || a.owner_id, picture: a.owner_picture } : null };
     if (out["system:system"]) out["system:system"].name = "System";
     return out;
 }

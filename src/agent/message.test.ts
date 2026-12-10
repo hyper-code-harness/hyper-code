@@ -32,6 +32,9 @@ test("agent.message: stored under the sender's name, envelope names whom to answ
     const html = await ctx.fns.agent.renderEventHtml({ event: ev, agentId: b.id });
     expect(html).toContain('data-agent-message="' + a.id + '"');
     expect(html).toContain("Researcher");
+    // The sender's face is markup, not a promise printed as text (w.avatar is async).
+    expect(html).not.toContain("[object Promise]");
+    expect(html).toMatch(new RegExp('data-author="agent:' + a.id + '"><span class="w-avatar" data-size="32" data-kind="agent"'));
     const author = await ctx.fns.auth.author({ userId: "agent:" + a.id });
     expect(author).toMatchObject({ kind: "agent", agentId: a.id });
 });

@@ -32,7 +32,7 @@ export default async function (
             return part;
         }
         if (skip || !part.includes("@")) return part;
-        return part.replace(/(^|[^\w@.\/-])@([a-z0-9][a-z0-9-]{0,63})(?![\w-])/gi, (all, lead, raw) => {
+        return part.replace(/(^|[^\w@.\/-])@([a-z0-9](?:[a-z0-9-]|\.(?=[a-z0-9])){0,63})(?![\w-])/gi, (all, lead, raw) => {
             const person = people.get(String(raw).toLowerCase());
             if (!person) return all;
             return `${lead}<span class="${chip}" data-mention="${esc(person.id)}" title="${esc(person.name)}">@${esc(raw)}</span>`;

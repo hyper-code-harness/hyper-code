@@ -126,7 +126,7 @@
         mentionQuery() {
             const caret = this.input.selectionStart;
             if (caret !== this.input.selectionEnd) return null;
-            const m = /(^|[^\w@.\/-])@([a-z0-9-]{0,64})$/i.exec(this.input.value.slice(0, caret));
+            const m = /(^|[^\w@.\/-])@([a-z0-9.-]{0,64})$/i.exec(this.input.value.slice(0, caret));
             return m ? { start: caret - m[2].length - 1, query: m[2].toLowerCase() } : null;
         }
 
@@ -343,10 +343,17 @@
                 history.replaceState(history.state, '', location.pathname + location.search);
                 return true;
             }
-            if (this.jumpTarget === m[1] && !this.messages.querySelector('#msg-head')) { this.jumpTarget = null; return false; }
-            this.jumpTarget = m[1];
             const head = this.messages.querySelector('#msg-head');
-            if (!head) { this.jumpTarget = null; return false; }
+            if (!head) {
+                // The whole history is loaded and the message is not in it (deleted, folded, a stale link):
+                // land at the end of the chat instead of leaving it scrolled to the first page.
+                const wasJumping = this.jumpTarget != null;
+                this.jumpTarget = null;
+                history.replaceState(history.state, '', location.pathname + location.search);
+                if (wasJumping) { this.shouldStick = true; this.scrollBottom(); }
+                return false;
+            }
+            this.jumpTarget = m[1];
             this.shouldStick = false;
             this.loadingOlder = true;
             htmx.trigger(head, 'load-older');

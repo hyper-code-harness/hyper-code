@@ -17,7 +17,7 @@ export default async function (
     if (!text.includes("@")) return [];
     const ids = new Set((await ctx.fns.mentions.people({})).map((p) => p.id));
     const found: string[] = [];
-    for (const m of text.matchAll(/(^|[^\w@.\/-])@([a-z0-9][a-z0-9-]{0,63})(?![\w-])/gi)) {
+    for (const m of text.matchAll(/(^|[^\w@.\/-])@([a-z0-9](?:[a-z0-9-]|\.(?=[a-z0-9])){0,63})(?![\w-])/gi)) {
         const id = m[2]!.toLowerCase();
         if (ids.has(id) && !found.includes(id)) found.push(id);
     }

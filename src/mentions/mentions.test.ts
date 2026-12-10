@@ -92,3 +92,16 @@ test("the composer asks /mentions/people; the agent learns whom it can mention o
     const blocks = await ctx.fns.procs.hooks.run({ name: "agent.promptAugment", opts: { agentId: agent.id, text: "hi" } });
     expect(blocks.join("\n")).toContain("- @anna — Anna K <anna@health-samurai.io>");
 });
+
+test("an id with a dot is a mention; a dot at the end of a sentence is not part of it", async () => {
+    const ctx: any = await mkTestCtx();
+    await ctx.fns.auth.createUser({ name: "Owner", email: "owner@example.com", password: "password-123" });
+    for (const [id, name] of [["m.rijikov", "Mikhail"], ["mk", "MK"], ["d-chistoforov", "Dmitry"]]) {
+        await ctx.fns.auth.createUser({ name, email: id + "@example.com", password: "password-456" });
+        await ctx.fns.procs.db.select({ sql: "update users set id = ? where email = ? returning id", params: [id, id + "@example.com"] });
+    }
+    expect(await ctx.fns.mentions.parse({ text: "Жду от @m.rijikov" })).toEqual(["m.rijikov"]);
+    expect(await ctx.fns.mentions.parse({ text: "Спроси @mk." })).toEqual(["mk"]);
+    expect(await ctx.fns.mentions.parse({ text: "@d-chistoforov и @m.rijikov, привет" })).toEqual(["d-chistoforov", "m.rijikov"]);
+    expect(await ctx.fns.mentions.parse({ text: "mail a@m.rijikov" })).toEqual([]);
+});

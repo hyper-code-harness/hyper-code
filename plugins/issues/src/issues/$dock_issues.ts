@@ -7,6 +7,6 @@ export default {
     render: async (ctx: Context, session: Session | null) => {
         const viewer = await ctx.fns.auth.viewerId({}).catch(() => null);
         const mine = viewer ? await ctx.fns.issues.list({ assignee: `user:${viewer}`, category: "open", limit: 50 }) : [];
-        return { icon: "ph-kanban", label: "Issues", badge: mine.length || null, popup: await ctx.fns.issues.dockPopup({ issues: mine }) };
+        return { icon: "ph-bug", label: "Issues", badge: mine.length || null, popup: await ctx.fns.issues.dockPopup({ issues: mine }) };
     },
 } satisfies types.dock.Item;

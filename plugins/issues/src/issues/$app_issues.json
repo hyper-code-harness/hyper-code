@@ -2,7 +2,7 @@
   "label": "Issues",
   "href": "/issues",
   "hint": "Linear-style issues across projects: list, board and the issue drawer",
-  "icon": "ph-kanban",
+  "icon": "ph-bug",
   "group": "Pages",
   "order": 29
 }

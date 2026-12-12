@@ -139,7 +139,7 @@ sequenceDiagram
 
 POST is **one message INSERT + one agent UPDATE**. No queue row. No payload duplicate of the message text — the message itself is the input.
 
-If two POSTs land within the debounce window, both rows are appended to `messages`, and `next_run_at = MAX(...)` keeps the run scheduled for the latest one. When the worker fires, both messages go to the LLM in one transcript — natural merge.
+If two POSTs land within the debounce window, both rows are appended to `messages`, and each POST sets `next_run_at` to its own `sendAt`, so the run is scheduled for the latest one — and never later: a later date is an automatic retry, which a new message does not wait for. When the worker fires, both messages go to the LLM in one transcript — natural merge.
 
 ## Receive flow
 

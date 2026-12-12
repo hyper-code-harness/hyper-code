@@ -57,7 +57,9 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
     // the main agent's execution state.
     if (text && agent.scratchpad?.goalTrackingEnabled === true && ctx.fns.agent.updateGoalSidecar) void ctx.fns.agent.updateGoalSidecar({ agent, messageIdx: appended.idx, userMessage: text }).catch(() => undefined);
     const sendAt = Date.now() + Math.min(30_000, Math.max(0, debounceMs));
-    await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at=GREATEST(COALESCE(next_run_at,0),?), updated_at=? WHERE id=?", params: [sendAt, Date.now(), id] });
+    // Due at sendAt, never later: a later date is an automatic retry, which must
+    // not hold a person's message back (same rule as agent.submitMessage).
+    await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at=?, updated_at=? WHERE id=?", params: [sendAt, Date.now(), id] });
     ctx.fns.agent.wakeWorker({});
     return Response.json({ version: 1, ok: true, messageIdx: appended.idx, eventIdx: eventIdx.idx, sendAt, attachments: uploads.map(upload => upload.meta) }, { status: 202 });
 }

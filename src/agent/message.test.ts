@@ -78,3 +78,13 @@ test("agent.message: rejects self, empty text and unknown targets", async () => 
     await expect(ctx.fns.agent.message({ agent: a, to: "zz-missing", text: "x", wake: false })).rejects.toThrow(/not found/);
     await expect(ctx.fns.agent.message({ agent: a, to: "zz", text: "  ", wake: false })).rejects.toThrow(/required/);
 });
+
+// cfux (2026-12): an automatic retry scheduled days ahead (provider Retry-After) must not
+// hold a peer's message — COALESCE kept that date and the message waited for it.
+test("agent.message wakes the receiver now even when an automatic retry is scheduled days later", async () => {
+    const ctx = await mkTestCtx();
+    const { a, b } = await pair(ctx);
+    await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = ? WHERE id = ?", params: [Date.now() + 5 * 86_400_000, b.id] });
+    await ctx.fns.agent.message({ agent: a, to: b.id, text: "status?" });
+    expect((await ctx.fns.agent.claimPendingTurn({ now: Date.now() }))?.id).toBe(b.id);
+});

@@ -79,4 +79,44 @@ describe("agent.setModel", () => {
         expect((await ctx.fns.agent.setModel({ id: a.id, model: "mock:test" })).changed).toEqual([]);
         expect((await ctx.fns.session.getEvents({ id: a.id })).some((e: any) => e.type === "model_changed")).toBe(false);
     });
+
+    // cfux / HYPE-3 (2026-12): a 429 with a days-long Retry-After became a silent queue
+    // date, and Stop (queue kept) followed by a model switch still waited for it.
+    test("switching the model pulls a far-off automatic retry to now, also after Stop", async () => {
+        const ctx: any = await mkTestCtx();
+        const a = await ctx.fns.agent.start({ model: "mock:test" });
+        await ctx.fns.session.appendMessage({ id: a.id, message: { role: "user", content: "still waiting" } });
+        await ctx.fns.procs.db.run({
+            sql: "UPDATE agents SET next_run_at = ?, last_error = ? WHERE id = ?",
+            params: [Date.now() + 5 * 24 * 3_600_000, "anthropic-oauth: rate limited (429) — retry in 420722s", a.id],
+        });
+        await ctx.fns.agent.stop({ agent: a });
+        expect(await ctx.fns.agent.claimPendingTurn({ now: Date.now() })).toBeNull();
+
+        await ctx.fns.agent.setModel({ id: a.id, model: "mock:other" });
+
+        expect((await ctx.fns.agent.claimPendingTurn({ now: Date.now() }))?.id).toBe(a.id);
+        expect(await ctx.fns.agent.claimPendingTurn({ now: Date.now() })).toBeNull();   // one run, not two
+    });
+
+    test("a switch retries the turn that failed, but not work discarded with Stop nor a running turn", async () => {
+        const ctx: any = await mkTestCtx();
+        const failed = await ctx.fns.agent.start({ model: "mock:test" });
+        const stopped = await ctx.fns.agent.start({ model: "mock:test" });
+        const running = await ctx.fns.agent.start({ model: "mock:test" });
+        for (const a of [failed, stopped, running]) await ctx.fns.session.appendMessage({ id: a.id, message: { role: "user", content: "answer me" } });
+        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = NULL, last_error = 'mock: boom' WHERE id = ?", params: [failed.id] });
+        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = NULL, last_error = NULL WHERE id = ?", params: [stopped.id] });
+        const later = Date.now() + 3_600_000;
+        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET run_state = 'running', run_token = 'busy', next_run_at = ? WHERE id = ?", params: [later, running.id] });
+
+        for (const a of [failed, stopped, running]) await ctx.fns.agent.setModel({ id: a.id, model: "mock:other" });
+
+        const due = async (id: string) => (await ctx.fns.procs.db.select({ sql: "SELECT next_run_at FROM agents WHERE id = ?", params: [id] }))[0].next_run_at;
+        const retry = await due(failed.id);
+        expect(retry).not.toBeNull();
+        expect(Number(retry)).toBeLessThanOrEqual(Date.now());
+        expect(await due(stopped.id)).toBeNull();
+        expect(Number(await due(running.id))).toBe(later);
+    });
 });

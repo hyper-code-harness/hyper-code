@@ -3,6 +3,7 @@ import { mkTestCtx } from "../_testCtx.entry";
 
 const url = "https://api.anthropic.com/v1/messages";
 const body = JSON.stringify({ model: "claude-fable-5-1", stream: true, messages: [{ role: "user", content: "ok" }] });
+const opus = JSON.stringify({ model: "claude-opus-5-5", stream: true, messages: [{ role: "user", content: "ok" }] });
 let c: any;
 let sent: Array<{ token: string; body: string }>;
 let usageFetches: number;
@@ -19,8 +20,8 @@ async function quota(account: string, primary: number, at = now + 600_000, secon
 async function current(account: string) {
     await c.fns.procs.db.run({ sql: "INSERT INTO kv(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value", params: ["llm:claude-pool:current", account] });
 }
-async function request(provider = "claude-code", account = "work") {
-    return c.fns.llm.fetchClaude({ provider, account, url, init: { method: "POST", headers: { authorization: "Bearer original", "anthropic-beta": "identity,compact", "x-api-key": "old" }, body } });
+async function request(provider = "claude-code", account = "work", payload = body) {
+    return c.fns.llm.fetchClaude({ provider, account, url, init: { method: "POST", headers: { authorization: "Bearer original", "anthropic-beta": "identity,compact", "x-api-key": "old" }, body: payload } });
 }
 function responseFor(fn: (account: string) => Response | Promise<Response>) {
     c.state.registry.llm.connectFetch = async (_: any, __: any, o: any) => {
@@ -132,6 +133,61 @@ describe("shared managed Claude subscription pool (isolated Postgres)", () => {
         expect((await request()).account).toBe("hs");
         expect(sent.length).toBe(2);
         expect(usageFetches).toBe(1);
+    });
+
+    // Fable's weekly cap (2026-12): a generic 429 with a 4-day Retry-After while the
+    // account windows still had quota. Returned to the worker it became a silent retry date.
+    const modelCap = () => Response.json({ error: { type: "rate_limit_error", message: "Rate limited" } }, { status: 429, headers: { "retry-after": String(4 * 86_400) } });
+
+    test("a days-long Retry-After walls only that model on that account and moves the request on", async () => {
+        const wall = (account: string) => c.fns.procs.db.select({ sql: "SELECT value FROM kv WHERE key=?", params: [`llm:claude-pool:model-blocked:${account}:claude-fable-5-1`] });
+        responseFor(account => account === "adam" && JSON.parse(sent.at(-1)!.body).model === "claude-fable-5-1" ? modelCap() : new Response("ok"));
+        const first = await request();
+        expect(first.account).toBe("hs");
+        expect(first.response.status).toBe(200);
+        expect(sent.map(s => s.token)).toEqual(["Bearer token-adam", "Bearer token-hs"]);
+        expect(Number((await wall("adam"))[0]?.value)).toBeGreaterThan(Date.now() + 3 * 86_400_000);
+        expect(await wall("hs")).toEqual([]);
+        // Not an exhausted account: adam stays current and keeps serving every other model.
+        expect((await c.fns.llm.claudePoolSelect({})).account).toBe("adam");
+        sent = [];
+        expect((await request()).account).toBe("hs");
+        expect(sent.map(s => s.token)).toEqual(["Bearer token-hs"]);
+        sent = [];
+        expect((await request("claude-code", "work", opus)).account).toBe("adam");
+        expect(sent.map(s => s.token)).toEqual(["Bearer token-adam"]);
+    });
+
+    test("a short Retry-After stays ordinary throttling and walls nothing", async () => {
+        responseFor(() => Response.json({ error: { type: "rate_limit_error" } }, { status: 429, headers: { "retry-after": "600" } }));
+        const result = await request();
+        expect(result.response.status).toBe(429);
+        expect(result.account).toBe("adam");
+        expect(sent.length).toBe(1);
+        expect(await c.fns.procs.db.select({ sql: "SELECT key FROM kv WHERE key LIKE ?", params: ["llm:claude-pool:%blocked%"] })).toEqual([]);
+    });
+
+    test("a model walled on every account parks only the agents on that model", async () => {
+        responseFor(() => modelCap());
+        const error: any = await request().catch(e => e);
+        expect(error.failure).toMatchObject({ kind: "usage_limit", provider: "claude-pool", model: "claude-fable-5-1" });
+        expect(error.failure.resetsAt).toBeGreaterThan(Date.now() + 3 * 86_400_000);
+        expect(new Set(sent.map(s => s.token)).size).toBe(3);
+        const ids: Record<string, string> = {};
+        for (const [name, model] of [["fable", "claude-code:claude-fable-5-1"], ["fable2", "claude-code:claude-fable-5-1"], ["opus", "claude-code:claude-opus-5-5"]] as const) {
+            const a = await c.fns.agent.start({ model: "mock:echo", title: name });
+            await c.fns.procs.db.run({ sql: "UPDATE agents SET model = ? WHERE id = ?", params: [model, a.id] });
+            ids[name] = a.id;
+        }
+        const parked = await c.fns.agent.parkOnUsageLimit({ info: error.failure, originAgentId: ids.fable });
+        expect(parked.parked.sort()).toEqual([ids.fable, ids.fable2].sort());
+        expect((await c.fns.session.load({ id: ids.fable })).scratchpad.parked).toMatchObject({ provider: "claude-pool", limitModel: "claude-fable-5-1" });
+        expect((await c.fns.session.load({ id: ids.opus })).scratchpad.parked).toBeUndefined();
+        // "Apply to all" moves the chats stuck on that model, not every Claude chat.
+        c.state.registry.agent.autoCompactIfNeeded = async () => {};
+        const moved = await c.fns.agent.setModel({ id: ids.fable, model: "claude-code:claude-sonnet-4-6", scope: "provider" });
+        expect(moved.changed.sort()).toEqual([ids.fable, ids.fable2].sort());
+        expect((await c.fns.procs.db.select({ sql: "SELECT model FROM agents WHERE id = ?", params: [ids.opus] }))[0].model).toBe("claude-code:claude-opus-5-5");
     });
 
     for (const status of [400, 401, 403, 500, 529]) test(`HTTP ${status} is returned unchanged, not hidden by rotation`, async () => {
@@ -264,6 +320,16 @@ describe("shared managed Claude subscription pool (isolated Postgres)", () => {
         expect((await c.fns.llm.claudePoolSelect({})).account).toBe("adam");
         await expect(c.fns.agent.setModel({ id: "missing-id", model: result.model, claudeAccount: "hs" })).rejects.toThrow("not found");
         expect((await c.fns.llm.claudePoolSelect({})).account).toBe("adam");
+    });
+
+    test("choosing another Claude account wakes an agent waiting on a far-off retry", async () => {
+        const a = await c.fns.agent.start({ model: "mock:echo", title: "test" });
+        c.state.registry.agent.autoCompactIfNeeded = async () => {};
+        const { model } = await c.fns.agent.setModel({ id: a.id, model: "claude-code:claude-fable-5-1", claudeAccount: "hs" });
+        await c.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = ? WHERE id = ?", params: [Date.now() + 5 * 86_400_000, a.id] });
+        expect(await c.fns.agent.claimPendingTurn({ now: Date.now() })).toBeNull();
+        expect((await c.fns.agent.setModel({ id: a.id, model, claudeAccount: "adam" })).changed).toEqual([a.id]);
+        expect((await c.fns.agent.claimPendingTurn({ now: Date.now() }))?.id).toBe(a.id);
     });
 
     test("new-agent form applies an account only on valid submission and stores a canonical model", async () => {

@@ -80,7 +80,9 @@ async function deliver(ctx: Context, input: types.input.Row, state: string, summ
     if (actor) message.author = actor;
     await ctx.fns.session.appendMessage({ id: input.agentId, message, ts: now });
     await ctx.fns.procs.db.run({
-        sql: "UPDATE agents SET next_run_at = GREATEST(COALESCE(next_run_at, 0), ?), updated_at = ? WHERE id = ? AND archived_at IS NULL",
+        // Now, not GREATEST: a later date is an automatic retry, and the person's
+        // answer must not wait behind it (cfux, 2026-12).
+        sql: "UPDATE agents SET next_run_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL",
         params: [now, now, input.agentId],
     });
     const live = (ctx.state as any).agent?.[input.agentId];

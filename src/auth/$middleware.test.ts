@@ -46,6 +46,23 @@ test("authenticated cross-origin writes are rejected", async () => {
     expect(response?.status).toBe(403);
 });
 
+test("LinkedIn extension POST /li/ext/* with its device bearer passes the origin guard; without it or from a site, 403", async () => {
+    const ctx = context({ user: null, required: true });
+    const token = "Bearer li_" + "0".repeat(48);
+    const ext = (headers: Record<string, string>) => middleware(ctx, null, { req: new Request("https://hyper.example/li/ext/capture", { method: "POST", body: "{}",
+        headers: { host: "hyper.example", origin: "chrome-extension://" + "a".repeat(32), "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", "content-type": "application/json", ...headers } }) });
+    expect(await ext({ authorization: token })).toBeUndefined();
+    expect((await ext({}))?.status).toBe(403);
+    expect((await ext({ authorization: token, origin: "https://evil.example" }))?.status).toBe(403);
+});
+
+test("an extension Origin with a bearer does not open the sign-in gate of ordinary routes", async () => {
+    const ctx = context({ user: null, required: true });
+    const res = await middleware(ctx, null, { req: new Request("https://hyper.example/api/mobile/v1/agents", { method: "POST", body: "{}",
+        headers: { host: "hyper.example", origin: "chrome-extension://" + "a".repeat(32), "sec-fetch-site": "cross-site", authorization: "Bearer forged", "content-type": "application/json" } }) });
+    expect(res?.status).toBe(401);
+});
+
 test("an anonymous frame (canvas tab) gets a break-out sign-in page, not a redirect inside the frame", async () => {
     const ctx = context({ user: null, required: true });
     ctx.fns.auth.frameSignIn = (o: any) => frameSignIn(ctx, null, o);

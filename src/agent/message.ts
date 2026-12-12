@@ -82,7 +82,9 @@ export default async function (
     if (live) await ctx.fns.session.syncAgentState({ agent: live });
     if (opts.wake !== false) {
         const now = Date.now();
-        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = COALESCE(next_run_at, ?), updated_at = ? WHERE id = ? AND archived_at IS NULL", params: [now, now, to] });
+        // LEAST, not COALESCE: a later date is an automatic retry (a provider
+        // Retry-After can be days), and a peer's message must not wait behind it.
+        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = LEAST(COALESCE(next_run_at, ?), ?), updated_at = ? WHERE id = ? AND archived_at IS NULL", params: [now, now, now, to] });
         ctx.fns.agent.wakeWorker({});
     }
     return { delivered: true, to, messageIdx: out.idx, hop };

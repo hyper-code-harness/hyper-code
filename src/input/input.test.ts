@@ -42,6 +42,15 @@ describe("input", () => {
         expect(await ctx.fns.input.card({ id: out.id })).toContain("Bee");
     });
 
+    // cfux (2026-12): an automatic retry scheduled days ahead must not hold the person's answer.
+    test("an answer wakes the agent now even when an automatic retry is scheduled days later", async () => {
+        const { ctx, agent } = await setup();
+        const out = await ctx.fns.input.request({ agentId: agent.id, kind: "choice", title: "Which?", spec: { options: ["a", "b"] } });
+        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = ? WHERE id = ?", params: [Date.now() + 5 * 86_400_000, agent.id] });
+        expect(await ctx.fns.input.submit({ id: out.id, values: { pick: "b" } })).toEqual({ state: "submitted" });
+        expect((await ctx.fns.agent.claimPendingTurn({ now: Date.now() }))?.id).toBe(agent.id);
+    });
+
     test("secret: value goes to secret storage, never to the row or transcript", async () => {
         const { ctx, agent } = await setup();
         const out = await ctx.fns.input.request({ agentId: agent.id, kind: "secret", title: "Token", spec: { saveAs: "secret://test/token" } });

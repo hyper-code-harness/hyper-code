@@ -1,7 +1,7 @@
 /**
  * Send a Claude request through the shared managed subscription pool with quota-only failover
  *
- * Use for local streaming, nonstreaming, compaction and inbound Hyper Claude requests. Outside the pool, Claude Code retries one 401 only when refreshing the rejected bearer returns a different token and the body is replayable. Other providers perform one ordinary connectFetch. With the pool enabled, overrides only authorization, keeps body and headers, records actual account usage, and retries only confirmed exhausted quota before handing out a response. Never replays a successful stream, rotates on auth/format errors, changes model, or sends managed tokens to a non-Anthropic URL.
+ * Use for local streaming, nonstreaming, compaction and inbound Hyper Claude requests. Outside the pool, Claude Code retries one 401 only when refreshing the rejected bearer returns a different token and the body is replayable. Other providers perform one ordinary connectFetch. With the pool enabled, overrides only authorization, keeps body and headers, records actual account usage, and retries only confirmed exhausted quota before handing out a response. A 429 whose Retry-After exceeds 15 minutes on an account that still has quota is the model's own limit: that model is walled on that account until then and the request moves to the next account; with every account walled the pool raises a model-scoped usage limit. Never replays a successful stream, rotates on auth/format errors, changes model, or sends managed tokens to a non-Anthropic URL.
  * @param opts.provider Resolved provider; only claude-code and anthropic-oauth may enter the pool.
  * @param opts.account Original credential slot, used only when the pool is disabled. @default default
  * @param opts.url Provider endpoint; pooled credentials are restricted to https://api.anthropic.com/v1/messages.
@@ -40,7 +40,9 @@ export default async function (
             : request();
     };
     const claude = opts.provider === "claude-code" || opts.provider === "anthropic-oauth";
-    let pool = claude ? await ctx.fns.llm.claudePoolSelect({}) : null;
+    // Walls are kept per model id; an unparsable body never gets one.
+    const wallModel = model === "unknown" ? undefined : model;
+    let pool = claude ? await ctx.fns.llm.claudePoolSelect({ model: wallModel }) : null;
     if (!pool?.enabled) {
         const account = opts.account ?? "default";
         // Snapshot before awaiting HTTP: another caller may mutate shared headers
@@ -78,7 +80,19 @@ export default async function (
     while (pool.enabled) {
         opts.init.signal?.throwIfAborted();
         if (!pool.account) return await ctx.fns.llm.claudePoolExhausted({ resetsAt: pool.resetsAt });
-        const account = pool.account;
+        let account = pool.account;
+        // The shared current account serves every model. Only a wall of this model
+        // on it sends the request to another account; the current one stays.
+        const walled = (a?: { modelBlockedUntil?: number | null }) => (a?.modelBlockedUntil ?? 0) > Date.now();
+        if (walled(pool.accounts?.find(a => a.account === account))) {
+            const other = pool.accounts.find(a => a.available && !walled(a) && !tried.has(a.account));
+            if (!other) {
+                // The model returns on an account once both its quota and its wall are clear.
+                const back = pool.accounts.map(a => Math.max(a.resetsAt ?? 0, a.modelBlockedUntil ?? 0)).filter(at => at > Date.now());
+                return await ctx.fns.llm.claudePoolExhausted({ resetsAt: back.length ? Math.min(...back) : null, model: wallModel });
+            }
+            account = other.account;
+        }
         if (tried.has(account)) throw new Error("Claude pool refused to retry an account twice in one request");
         tried.add(account);
         const headers = new Headers(opts.init.headers);
@@ -105,13 +119,27 @@ export default async function (
             exhausted = quota?.available === false;
             resetsAt = quota?.resetsAt ?? null;
         }
+        // A days-long Retry-After on an account that still has quota is this model's
+        // own cap (Fable weekly limit, 2026-12): the account windows cannot show it.
+        // Returned, it became a silent multi-day retry date in the worker. Wall the
+        // model on this account only and try the next account.
+        if (!exhausted && info.kind === "rate_limit" && wallModel && (info.retryAfterMs ?? 0) > MODEL_LIMIT_MS) {
+            await response.body?.cancel();
+            ctx.fns.procs.log.warn({ event: "llm.claude-pool.model-limit", account, model: wallModel, retryAfterMs: info.retryAfterMs });
+            pool = await ctx.fns.llm.claudePoolSelect({ failedAccount: account, failedModel: wallModel, resetsAt: Date.now() + info.retryAfterMs!, model: wallModel });
+            continue;
+        }
         if (!exhausted) return { response, provider: "anthropic-oauth", account, pooled: true };
         const snapshot = (await ctx.fns.llm.claudePoolSelect({})).accounts.find(a => a.account === account);
         if (snapshot?.resetsAt != null) resetsAt = Math.max(resetsAt ?? 0, snapshot.resetsAt);
         // Close only the failed, not-yet-forwarded response. A successful stream is never replayed.
         await response.body?.cancel();
-        pool = await ctx.fns.llm.claudePoolSelect({ failedAccount: account, resetsAt });
+        pool = await ctx.fns.llm.claudePoolSelect({ failedAccount: account, resetsAt, model: wallModel });
         await ctx.fns.llm.recordUsage({ provider: "anthropic-oauth", account, spent: true, resetsAt: resetsAt ?? Date.now() + 3_600_000 });
     }
     throw new Error("Claude pool was disabled during a quota retry; retry the request");
 }
+
+// Longer than the worker's longest automatic backoff (workerLoop MAX_RETRY_DELAY_MS):
+// such a Retry-After is a limit to route around, not throttling to wait out.
+const MODEL_LIMIT_MS = 15 * 60_000;

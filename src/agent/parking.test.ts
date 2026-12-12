@@ -40,6 +40,20 @@ const parkWake = async (ctx: any, id: string) => {
 };
 
 describe("usage-limit parking", () => {
+    test("the agent whose call hit the limit is parked even when its own model is outside the group", async () => {
+        const ctx: any = await mkTestCtx();
+        const a = await ctx.fns.agent.start({ model: "mock:test" });
+        // Its call went through another credential (a compaction or helper call). The
+        // worker neither retries nor reports a usage limit, so unparked it would stall.
+        const origin = await ctx.fns.agent.start({ model: "mock/second:test" });
+
+        const result = await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo(), originAgentId: origin.id });
+
+        expect(result.parked.sort()).toEqual([a.id, origin.id].sort());
+        expect((await ctx.fns.session.load({ id: origin.id })).scratchpad.parked).toMatchObject({ reason: "usage_limit", provider: "mock" });
+        expect((await parkWake(ctx, origin.id))!.next_at).toBeGreaterThan(RESETS_AT);
+    });
+
     test("parks every agent sharing the credential, not the one that failed", async () => {
         const ctx: any = await mkTestCtx();
         const a = await ctx.fns.agent.start({ model: "mock:test" });

@@ -33,3 +33,16 @@ test("an Idempotency-Key stores the turn once; a retry answers duplicate", async
     const msgs = await ctx.fns.session.getMessages({ id: a.id });
     expect(msgs.filter((m: any) => m.role === "user" && m.content === "hello once")).toHaveLength(1);
 });
+
+// cfux (2026-12): an automatic retry scheduled days ahead must not hold a new message.
+test("a message runs after its debounce even when an automatic retry is scheduled days later", async () => {
+    const { mkTestCtx } = await import("../_testCtx.entry");
+    const ctx = await mkTestCtx();
+    const a = await ctx.fns.agent.start({ model: "mock:echo" });
+    await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = ? WHERE id = ?", params: [Date.now() + 5 * 86_400_000, a.id] });
+    const res = await route(ctx, null, { req: new Request(`http://localhost/api/mobile/v1/agents/${a.id}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "still there?", debounceMs: 0 }) }), params: { id: a.id } });
+    const body: any = await res.json();
+    expect(res.status).toBe(202);
+    const row: any = (await ctx.fns.procs.db.select({ sql: "SELECT next_run_at FROM agents WHERE id = ?", params: [a.id] }))[0];
+    expect(Number(row.next_run_at)).toBe(body.sendAt);
+});

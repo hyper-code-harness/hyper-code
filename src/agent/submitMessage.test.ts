@@ -23,6 +23,23 @@ describe("agent.submitMessage", () => {
         expect(Number(row.next_run_at)).toBeGreaterThanOrEqual(before);
     });
 
+    // cfux (2026-12): a provider Retry-After of five days became the agent's queue date,
+    // and every new message kept it, because the schedule only ever moved later.
+    test("a new message runs after its debounce even when an automatic retry is scheduled days later", async () => {
+        const ctx: any = await mkTestCtx();
+        const agent = await ctx.fns.agent.start({ model: "mock:test", title: "submit" });
+        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = ? WHERE id = ?", params: [Date.now() + 5 * 86_400_000, agent.id] });
+        const due = async () => Number((await ctx.fns.procs.db.select({ sql: "SELECT next_run_at FROM agents WHERE id = ?", params: [agent.id] }))[0].next_run_at);
+
+        const first = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "are you there?", debounceMs: 0 });
+        expect(await due()).toBe(first.sendAt);
+        // The debounce still moves forward with the latest message.
+        const second = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "hello?", debounceMs: 60_000 });
+        expect(await due()).toBe(second.sendAt);
+        expect(await ctx.fns.agent.claimPendingTurn({ now: Date.now() })).toBeNull();
+        expect((await ctx.fns.agent.claimPendingTurn({ now: second.sendAt }))?.id).toBe(agent.id);
+    });
+
     test("a retry with the same request id stores nothing twice; empty input and an unknown agent are refused", async () => {
         const ctx: any = await mkTestCtx();
         const agent = await ctx.fns.agent.start({ model: "mock:test", title: "submit" });

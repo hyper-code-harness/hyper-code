@@ -296,6 +296,17 @@ describe("Claude reset provider outcomes and cache reconciliation", () => {
         expect(f.posts()).toHaveLength(1);
     });
 
+    for (const outcome of ["reset", "not_limited"] as const) test(`${outcome}: only a reset lifts the account's per-model pool walls`, async () => {
+        const f = await fixture("anthropic-oauth"); const ticket = await f.prepare();
+        const own = `llm:claude-pool:model-blocked:${f.account}:claude-fable-5-2`, other = "llm:claude-pool:model-blocked:other-slot:claude-fable-5-2";
+        for (const key of [own, other]) await f.ctx.fns.procs.db.run({ sql: "INSERT INTO kv(key,value) VALUES (?,?)", params: [key, String(Date.now() + 86_400_000)] });
+        f.setPost(async () => Response.json({ result: outcome }));
+        expect((await f.consume(ticket.id)).outcome).toBe(outcome);
+        if (outcome === "reset") expect(await value(f, own)).toBeUndefined();
+        else expect(await value(f, own)).toBeDefined();
+        expect(await value(f, other)).toBeDefined();
+    });
+
     for (const thrown of [false, true]) test(`a ${thrown ? "thrown" : "reported"} usage refresh failure never becomes reset failure or permits replay`, async () => {
         const f = await fixture(); const ticket = await f.prepare();
         f.setRefresh(async () => {

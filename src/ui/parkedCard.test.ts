@@ -66,4 +66,10 @@ describe("ui.parkedCard", () => {
         const html = render(ctx, null, { agent: parkedAgent({ resetsAt: null, wakeAt: null }), models: MODELS, now: NOW });
         expect(html).toContain("time unknown");
     });
+
+    test("a model-scoped pool limit names the model it holds", () => {
+        const html = render(ctx, null, { agent: parkedAgent({ provider: "claude-pool", limitModel: "claude-fable-5-2", planType: null }), models: MODELS, now: NOW });
+        expect(html).toContain("claude-pool · claude-fable-5-2");
+        expect(html).toContain("apply to all on claude-pool · claude-fable-5-2");
+    });
 });

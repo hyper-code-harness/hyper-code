@@ -1,7 +1,7 @@
 /**
  * Spend one Claude reset only from a fresh explicitly confirmed one-use ticket
  *
- * Use only after showing the prepared ticket to the user and receiving confirmation. Revalidates account organization, grant, scope and remaining count. Atomically claims the ticket and locks the organization, sends at most one POST with a stable request id, never retries ambiguous outcomes, and preserves concurrent quota writes during cache reconciliation. Uncertain outcomes block this organization for ten minutes.
+ * Use only after showing the prepared ticket to the user and receiving confirmation. Revalidates account organization, grant, scope and remaining count. Atomically claims the ticket and locks the organization, sends at most one POST with a stable request id, never retries ambiguous outcomes, and preserves concurrent quota writes during cache reconciliation. A confirmed reset of a managed anthropic-oauth account also lifts its per-model walls in the shared Claude pool. Uncertain outcomes block this organization for ten minutes.
  * @param opts.ticketId UUID returned by prepareClaudeReset after displaying account, grant and finite cost.
  * @param opts.confirmed Must be exactly true after the user explicitly confirms spending one reset.
  */
@@ -74,6 +74,9 @@ export default async function (
                 // xmin + ctid compare-and-swap preserves even an identical concurrent failure write.
                 await ctx.fns.procs.db.run({sql:'DELETE FROM kv WHERE key=? AND xmin::text=? AND ctid::text=?',params:[usageKey,before.version,before.tuple]});
             }
+            // A paid reset may clear a model's own cap too (Fable reset credits, 2026-12): lift this
+            // account's pool walls; a model still at its limit walls itself again on its next 429.
+            if (outcome==='reset' && attempt.provider==='anthropic-oauth') await ctx.fns.procs.db.run({sql:'DELETE FROM kv WHERE starts_with(key, ?)',params:['llm:claude-pool:model-blocked:'+attempt.account+':']});
             const refreshed = await ctx.fns.llm.refreshUsage({provider:attempt.provider,account:attempt.account,maxAgeMs:0,preserveOnFailure:true});
             attempt.usageRefreshed = refreshed.some(row=>row.provider===attempt.provider && row.account===attempt.account && row.status==='refreshed');
             await ctx.fns.procs.db.run({sql:'UPDATE kv SET value=? WHERE key=?',params:[JSON.stringify(attempt),key]});

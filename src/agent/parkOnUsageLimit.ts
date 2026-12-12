@@ -19,10 +19,13 @@
  * with per-agent jitter, clears the pending run and emits one toast for the
  * whole group. Call it from the worker loop when llm.classifyError returns
  * kind "usage_limit". A synthetic "claude-pool" failure parks every local
- * claude-code and anthropic-oauth account, without recording synthetic usage.
+ * claude-code and anthropic-oauth account, without recording synthetic usage;
+ * when it names a model (that model's own cap, the accounts still have quota)
+ * only the Claude agents on that model are parked. The agent whose call hit
+ * the limit is always parked.
  *
  * @param opts.info Failure classification produced by llm.classifyError.
- * @param opts.originAgentId Agent whose request hit the limit, for the toast.
+ * @param opts.originAgentId Agent whose request hit the limit; always parked, and the toast goes to it.
  * @param opts.fallbackMs Parking duration when the provider gives no reset time.
  * @param opts.now Current time in ms, for testing.
  */
@@ -32,7 +35,7 @@ export default async function (
     opts: {
         /** Classified failure; must have kind "usage_limit". */
         info: types.llm.FailureInfo;
-        /** Id of the agent whose call hit the limit. */
+        /** Id of the agent whose call hit the limit; always parked, and the toast goes to it. */
         originAgentId?: string;
         /** How long to park when resetsAt is unknown, ms. @default 3600000 @minimum 60000 */
         fallbackMs?: number;
@@ -53,14 +56,19 @@ export default async function (
         params: [],
     })) as any[];
 
+    // A model's own cap (Fable weekly limit, 2026-12) leaves every other model of the pool running.
+    const limitModel = info.provider === "claude-pool" && info.model ? info.model : null;
     const targets = rows.filter((row) => {
+        // The worker neither retries nor reports a usage_limit: an agent that hit
+        // the limit but fell outside the group would stall without a trace.
+        if (opts.originAgentId && String(row.id) === opts.originAgentId) return true;
         const parsed = splitModel(String(row.model ?? ""));
         return info.provider === "claude-pool"
-            ? parsed.provider === "claude-code" || parsed.provider === "anthropic-oauth"
+            ? (parsed.provider === "claude-code" || parsed.provider === "anthropic-oauth") && (!limitModel || parsed.model === limitModel)
             : parsed.provider === info.provider && parsed.account === info.account;
     });
 
-    const reason = `${info.provider} usage limit resets — continue the interrupted work`;
+    const reason = `${info.provider}${limitModel ? ` ${limitModel}` : ""} usage limit resets — continue the interrupted work`;
     const parked: string[] = [];
 
     for (const row of targets) {
@@ -86,6 +94,7 @@ export default async function (
                         wakeJobId: wake.id,
                         parkedAt: now,
                         message: info.message,
+                        ...(limitModel ? { limitModel } : {}),
                     };
                     return replaced;
                 },
@@ -111,6 +120,7 @@ export default async function (
                     resetsAt,
                     wakeAt: at,
                     message: info.message,
+                    ...(limitModel ? { limitModel } : {}),
                 },
             });
             ctx.fns.events.refreshAgentMeta({ agentId: id, section: "wake", reason: "parked" });
@@ -126,7 +136,7 @@ export default async function (
         await ctx.fns.ui.notify({
             agentId: opts.originAgentId,
             level: "warn",
-            message: `${info.provider}${info.account === "default" ? "" : `/${info.account}`}: limit reached — ${parked.length} agent(s) parked`,
+            message: `${info.provider}${info.account === "default" ? "" : `/${info.account}`}${limitModel ? ` · ${limitModel}` : ""}: limit reached — ${parked.length} agent(s) parked`,
             body: `${info.message}\nAgents will resume automatically: ${parked.join(", ")}`,
         }).catch(() => {});
     }
@@ -144,10 +154,10 @@ export default async function (
     return { provider: info.provider, account: info.account, resetsAt, parked };
 }
 
-// "codex/personal:gpt-5.6-sol" → provider codex, account personal.
-function splitModel(model: string): { provider: string; account: string } {
-    const m = /^([a-z][\w\-]*)(?:\/([\w\-.]+))?:/.exec(model);
-    return { provider: m ? m[1]! : "lmstudio", account: m?.[2] ?? "default" };
+// "codex/personal:gpt-5.6-sol" → provider codex, account personal, model gpt-5.6-sol.
+function splitModel(model: string): { provider: string; account: string; model: string } {
+    const m = /^([a-z][\w\-]*)(?:\/([\w\-.]+))?:(.*)$/.exec(model);
+    return { provider: m ? m[1]! : "lmstudio", account: m?.[2] ?? "default", model: m ? m[3]! : model };
 }
 
 function hash(text: string): number {

@@ -9,12 +9,15 @@
  * Validates the target through llm.resolveEndpoint (unknown provider or a
  * missing key fails here rather than on the next request), records a visible
  * transcript event, and lifts a usage-limit parking so the interrupted work
- * resumes immediately on the new model.
+ * resumes immediately on the new model. Waiting work of an idle agent runs now:
+ * an automatic retry scheduled for later is pulled to now, and messages left
+ * unanswered by a failed turn are retried. Work the person discarded with Stop
+ * (no error, no schedule) stays discarded.
  *
  * @param opts.id Agent whose model changes.
  * @param opts.model Target model as "provider[/account]:modelId".
  * @param opts.claudeAccount Explicit managed Claude account to make current for all local chats and incoming relay requests; model is stored without the account.
- * @param opts.scope Apply to this agent only, or to every agent sharing its parked credential.
+ * @param opts.scope Apply to this agent only, or to every agent sharing its parked credential (for a model-scoped Claude pool limit: every Claude agent on that model).
  * @param opts.now Current time in ms, for testing.
  */
 export default async function (
@@ -27,7 +30,7 @@ export default async function (
         model: string;
         /** Explicit managed Claude account to use as the shared current subscription; requires the Claude pool and a Claude subscription model. */
         claudeAccount?: string;
-        /** "agent" changes one agent; "provider" changes every agent parked on the same credential. @default "agent" */
+        /** "agent" changes one agent; "provider" changes every agent parked on the same credential, or on the same model when the Claude pool limit was model-scoped. @default "agent" */
         scope?: "agent" | "provider";
         /** Current timestamp in ms; defaults to Date.now(). */
         now?: number;
@@ -69,7 +72,9 @@ export default async function (
             targets = rows
                 .filter((r) => {
                     const parsed = splitModel(String(r.model ?? ""));
-                    if (parked.provider === "claude-pool") return parsed.provider === "claude-code" || parsed.provider === "anthropic-oauth";
+                    // A model-scoped pool limit moves only the agents on that model.
+                    if (parked.provider === "claude-pool") return (parsed.provider === "claude-code" || parsed.provider === "anthropic-oauth")
+                        && (!parked.limitModel || parsed.model === parked.limitModel);
                     return parsed.provider === parked.provider && parsed.account === (parked.account ?? "default");
                 })
                 .map((r) => String(r.id));
@@ -79,7 +84,8 @@ export default async function (
 
     const changed: string[] = [];
     for (const id of targets) {
-        const before = ((await ctx.fns.procs.db.select({ sql: "SELECT model FROM agents WHERE id = ?", params: [id] })) as any[])[0];
+        const before = ((await ctx.fns.procs.db.select({ sql: "SELECT model, last_error FROM agents WHERE id = ?", params: [id] })) as any[])[0];
+        const failed = before?.last_error != null;
         const previous = before?.model ? String(before.model) : null;
         const live = (ctx.state as any).agent?.[id];
         // The live object is what the next turn reads. A row edited behind the
@@ -89,6 +95,7 @@ export default async function (
             if (opts.claudeAccount) {
                 await ctx.fns.agent.unpark({ id, reason: "model-switch", now });
                 await ctx.fns.session.appendEvent({ id, event: { type: "model_changed", from: model, to: model, account: opts.claudeAccount } });
+                await resumeWaiting(ctx, id, now, failed);
                 ctx.fns.events.refreshAgentMeta({ agentId: id, section: "wake", reason: "account-changed" });
                 changed.push(id);
             }
@@ -116,6 +123,7 @@ export default async function (
             if (live) live.model = previous;
             throw error;
         }
+        await resumeWaiting(ctx, id, now, failed);
         ctx.fns.events.refreshAgentMeta({ agentId: id, section: "wake", reason: "model-changed" });
         changed.push(id);
         // A checkpoint the new model cannot read falls back to the full
@@ -129,7 +137,26 @@ export default async function (
     return { changed, model, from };
 }
 
-function splitModel(model: string): { provider: string; account: string } {
-    const m = /^([a-z][\w\-]*)(?:\/([\w\-.]+))?:/.exec(model);
-    return { provider: m ? m[1]! : "lmstudio", account: m?.[2] ?? "default" };
+// A switch is the person saying "continue on this model now". Without this an
+// idle agent kept its old schedule: a provider Retry-After of several days became
+// a silent queue date, and Stop + switch still waited for it (cfux, HYPE-3, 2026-12).
+// Only waiting work moves: a later schedule, or unanswered messages of a failed
+// turn. A running agent, and work discarded with Stop, are left alone.
+async function resumeWaiting(ctx: Context, id: string, now: number, failed: boolean): Promise<void> {
+    const unanswered = failed
+        ? ` OR (a.next_run_at IS NULL AND (SELECT COALESCE(MAX(m.idx), -1) FROM messages m
+                 WHERE m.agent_id = a.id AND m.role = 'user' AND m.excluded_from_cursor = 0) > a.last_processed_msg_idx)`
+        : "";
+    const resumed = await ctx.fns.procs.db.run({
+        sql: `UPDATE agents a SET next_run_at = ?, updated_at = ?
+               WHERE a.id = ? AND a.archived_at IS NULL AND a.run_state = 'idle' AND a.run_token IS NULL
+                 AND (a.next_run_at > ?${unanswered})`,
+        params: [now, now, id, now],
+    });
+    if (resumed.changes) { try { ctx.fns.agent.wakeWorker({}); } catch {} }
+}
+
+function splitModel(model: string): { provider: string; account: string; model: string } {
+    const m = /^([a-z][\w\-]*)(?:\/([\w\-.]+))?:(.*)$/.exec(model);
+    return { provider: m ? m[1]! : "lmstudio", account: m?.[2] ?? "default", model: m ? m[3]! : model };
 }

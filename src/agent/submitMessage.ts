@@ -1,7 +1,7 @@
 /**
  * Persists one human chat turn and schedules its agent, from server code.
  *
- * The one pipeline behind every way a person writes to an agent: the chat form (agent.acceptMessage parses the HTTP request and calls this) and server-side forms such as a canvas popup. `context` is added for the model after the person's text and is not shown in the chat; `caption` is one quiet line under the bubble saying what the message is about. A retry with the same `requestId` stores nothing twice.
+ * The one pipeline behind every way a person writes to an agent: the chat form (agent.acceptMessage parses the HTTP request and calls this) and server-side forms such as a canvas popup. `context` is added for the model after the person's text and is not shown in the chat; `caption` is one quiet line under the bubble saying what the message is about. A retry with the same `requestId` stores nothing twice. The agent runs after the debounce even when an automatic retry was scheduled later.
  * @param opts.agentId Agent that receives the turn.
  * @param opts.text What the person typed.
  * @param opts.files Files attached to the turn.
@@ -137,7 +137,11 @@ export default async function (
     const declared = await ctx.fns.settings.getNumber({ module: "agent", scopeType: "global", key: "debounceMs" });
     const debounceMs = opts.debounceMs != null && Number.isFinite(Number(opts.debounceMs)) ? Math.max(0, Number(opts.debounceMs)) : (perAgent ?? declared ?? 5000);
     const sendAt = Date.now() + debounceMs;
-    await ctx.fns.procs.db.run({ sql: `UPDATE agents SET next_run_at=GREATEST(COALESCE(next_run_at,0),?), updated_at=? WHERE id=?`, params: [sendAt, Date.now(), id] });
+    // Due at this message's sendAt, never later. A later date is an automatic
+    // retry, and GREATEST kept it: a provider Retry-After of days held every new
+    // message until then (cfux, 2026-12). Debounce still holds — each later
+    // message moves the window forward to its own sendAt.
+    await ctx.fns.procs.db.run({ sql: `UPDATE agents SET next_run_at=?, updated_at=? WHERE id=?`, params: [sendAt, Date.now(), id] });
     ctx.fns.agent.wakeWorker({});
     return { messageIdx: userAppend.idx, duplicate: false, sendAt, attachments: uploads.map(item => item.meta) };
 }

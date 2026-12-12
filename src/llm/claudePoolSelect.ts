@@ -5,6 +5,8 @@
  * @param opts.preferredAccount Explicit manual choice of a connected, unspent managed account; becomes current for all local chats and inbound relay calls.
  * @param opts.failedAccount Account whose subscription quota was just confirmed exhausted; do not use for generic HTTP throttling or authentication failures.
  * @param opts.resetsAt Confirmed quota reset time in epoch milliseconds for failedAccount; absent or past uses a one-hour cooldown.
+ * @param opts.failedModel With failedAccount: only this model id hit its own limit there while the account kept quota; walls the model on that account until resetsAt instead of blocking the account.
+ * @param opts.model Model id of the request; each account then also reports modelBlockedUntil for it. Does not change availability or the shared current account.
  * @param opts.now Epoch milliseconds used for deterministic quota-expiry tests; defaults to the current clock.
  * @param opts.readOnly Validate and preview the selection without persisting a current account; incompatible with failedAccount. @default false
  */
@@ -18,13 +20,18 @@ export default async function (
         failedAccount?: string;
         /** Confirmed quota reset time in epoch milliseconds for failedAccount; absent or past uses a one-hour cooldown. */
         resetsAt?: number | null;
+        /** With failedAccount: only this model id hit its own limit there while the account kept quota; walls the model on that account until resetsAt instead of blocking the account. */
+        failedModel?: string;
+        /** Model id of the request; each account then also reports modelBlockedUntil for it. Does not change availability or the shared current account. */
+        model?: string;
         /** Epoch milliseconds used for deterministic quota-expiry tests; defaults to the current clock. */
         now?: number;
         /** Validate and preview without changing the shared current account; cannot report a failure. @default false */
         readOnly?: boolean;
     },
-): Promise<{ enabled: boolean; account: string | null; resetsAt: number | null; accounts: Array<{ account: string; available: boolean; resetsAt: number | null }> }> {
+): Promise<{ enabled: boolean; account: string | null; resetsAt: number | null; accounts: Array<{ account: string; available: boolean; resetsAt: number | null; modelBlockedUntil?: number | null }> }> {
     if (opts.readOnly && opts.failedAccount) throw new Error("A read-only Claude selection cannot report a failure");
+    if (opts.failedModel !== undefined && (!opts.failedAccount || !opts.failedModel.trim())) throw new Error("A Claude model limit needs a nonempty model and its failed account");
     const enabled = await ctx.fns.settings.get({ module: "llm", scopeType: "global", key: "claudeSubscriptionPool" }) === true;
     if (opts.preferredAccount !== undefined && (!opts.preferredAccount.trim() || opts.failedAccount)) throw new Error("Choose one nonempty Claude account without a failure report");
     if (!enabled) {
@@ -36,17 +43,22 @@ export default async function (
     if (opts.failedAccount) {
         // Separate cooldowns prevent a late successful response from erasing a quota failure.
         const until = opts.resetsAt && opts.resetsAt > now ? opts.resetsAt : now + 3_600_000;
+        // A model's own cap (Fable weekly limit, 2026-12) leaves the account usable
+        // for every other model: wall just that pair, keep the account current.
+        const key = opts.failedModel
+            ? `llm:claude-pool:model-blocked:${opts.failedAccount}:${opts.failedModel}`
+            : `llm:claude-pool:blocked:${opts.failedAccount}`;
         await ctx.fns.procs.db.run({
             sql: "INSERT INTO kv(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = GREATEST(kv.value::bigint, EXCLUDED.value::bigint)::text",
-            params: [`llm:claude-pool:blocked:${opts.failedAccount}`, String(Math.ceil(until))],
+            params: [key, String(Math.ceil(until))],
         });
     }
     for (let retry = 0; retry < 12; retry++) {
         // Read current BEFORE inventory: compare-and-swap below rejects concurrent switches.
         const previous = (await ctx.fns.procs.db.select({ sql: "SELECT value FROM kv WHERE key=?", params: [currentKey] }))[0]?.value as string | undefined;
         const rows = await ctx.fns.procs.db.select({
-            sql: "SELECT c.account, u.value AS usage, b.value AS blocked FROM oauth_credentials c LEFT JOIN kv u ON u.key = 'llm:usage:anthropic-oauth:' || c.account LEFT JOIN kv b ON b.key = 'llm:claude-pool:blocked:' || c.account WHERE c.provider=? ORDER BY c.account",
-            params: ["anthropic-oauth"],
+            sql: "SELECT c.account, u.value AS usage, b.value AS blocked, w.value AS walled FROM oauth_credentials c LEFT JOIN kv u ON u.key = 'llm:usage:anthropic-oauth:' || c.account LEFT JOIN kv b ON b.key = 'llm:claude-pool:blocked:' || c.account LEFT JOIN kv w ON w.key = 'llm:claude-pool:model-blocked:' || c.account || ':' || ? WHERE c.provider=? ORDER BY c.account",
+            params: [opts.model ?? "", "anthropic-oauth"],
         });
         if (!rows.length) {
             if (opts.preferredAccount) throw new Error("No managed Claude subscriptions are connected");
@@ -66,7 +78,9 @@ export default async function (
             if (blocked > now) deadlines.push(blocked);
             // Both weekly and five-hour quota must recover before this credential is usable.
             const resetsAt = deadlines.length ? Math.max(...deadlines) : null;
-            return { account: String(row.account), available: resetsAt === null, resetsAt };
+            if (!opts.model) return { account: String(row.account), available: resetsAt === null, resetsAt };
+            const walled = Number(row.walled) || 0;
+            return { account: String(row.account), available: resetsAt === null, resetsAt, modelBlockedUntil: walled > now ? walled : null };
         });
         const preferred = opts.preferredAccount ? accounts.find(a => a.account === opts.preferredAccount) : undefined;
         if (opts.preferredAccount && !preferred?.available) throw new Error(`Claude account ${opts.preferredAccount} is missing or its quota is exhausted`);

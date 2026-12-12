@@ -67,3 +67,23 @@ test("cross-site originless writes and cross-origin WebSockets rejected", async 
     expect((await guard(context(), null, { req: request(undefined, { "sec-fetch-site": "cross-site" }) }))?.status).toBe(403);
     expect((await guard(context(), null, { req: request(undefined, { origin: "https://evil.example", upgrade: "websocket" }, "/socket", "GET") }))?.status).toBe(403);
 });
+test("a Chrome extension passes with its own bearer, its preflight or on the sidebar bridge — never with cookies alone", async () => {
+    const ext = "chrome-extension://" + "a".repeat(32);
+    const cross = { origin: ext, "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors" };
+    expect(await guard(context(), null, { req: request(undefined, { ...cross, authorization: "Bearer tok" }, "/li/ext/capture") })).toBeUndefined();
+    expect(await guard(context(), null, { req: request(undefined, { ...cross, "access-control-request-headers": "content-type, authorization" }, "/li/ext/capture", "OPTIONS") })).toBeUndefined();
+    for (const path of ["/sidebar/api/pair", "/sidebar/api/bind"]) expect(await guard(context(), null, { req: request(undefined, cross, path) })).toBeUndefined();
+    expect((await guard(context(), null, { req: request(undefined, cross, "/li/ext/capture") }))?.status).toBe(403);
+    expect((await guard(context(), null, { req: request(undefined, { ...cross, "access-control-request-headers": "content-type" }, "/li/ext/capture", "OPTIONS") }))?.status).toBe(403);
+    expect((await guard(context(), null, { req: request(undefined, { ...cross, authorization: "Basic x" }, "/settings") }))?.status).toBe(403);
+    for (const origin of ["chrome-extension://" + "z".repeat(32), "chrome-extension://" + "a".repeat(31), "moz-extension://" + "a".repeat(32)]) {
+        expect((await guard(context(), null, { req: request(undefined, { ...cross, origin, authorization: "Bearer tok" }, "/li/ext/capture") }))?.status).toBe(403);
+    }
+    expect((await guard(context(), null, { req: request("evil.example", { ...cross, authorization: "Bearer tok" }, "/li/ext/capture") }))?.status).toBe(403);
+});
+test("the sidebar bridge answers the extension again instead of the origin guard", async () => {
+    const ctx = context();
+    ctx.fns.sidebar = { bridge: async () => new Response("bridge") };
+    const res = await middleware(ctx, null, { req: request("localhost:3010", { origin: "chrome-extension://" + "a".repeat(32), "sec-fetch-site": "cross-site", "content-type": "application/json" }, "/sidebar/api/pair") });
+    expect(await res?.text()).toBe("bridge");
+});

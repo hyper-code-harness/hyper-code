@@ -32,7 +32,9 @@ at: string }) {
         text: `[tour] The user ${what} on step "${opts.say}" (${opts.url}) — your move`,
     });
     await ctx.fns.procs.db.run({
-        sql: 'UPDATE agents SET next_run_at = GREATEST(COALESCE(next_run_at, 0), ?) WHERE id = ?',
+        // Now, not GREATEST: a later date is an automatic retry, and the
+        // person's move must not wait behind it (cfux, 2026-12).
+        sql: 'UPDATE agents SET next_run_at = ? WHERE id = ?',
         params: [Date.now(), id],
     });
     ctx.fns.agent.wakeWorker({});

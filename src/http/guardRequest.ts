@@ -41,6 +41,14 @@ export default async function (
         if (forwarded || !peer || !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer)) return deny("setup_local_only");
     }
     const origin = req.headers.get("origin");
+    // A Chrome extension is not a web page: no site can forge its Origin. It may pass only where it
+    // carries its own credential (a Bearer token checked by the route; a CORS preflight announcing one),
+    // or on the sidebar bridge, whose pairing call has no token yet and which checks Origin and transport itself.
+    // Cookies ride none of these, so the cross-site rules below have nothing to protect here.
+    const authorization = req.headers.get("authorization") ?? "";
+    const announcesBearer = req.method === "OPTIONS" && (req.headers.get("access-control-request-headers") ?? "").toLowerCase().split(",").some(h => h.trim() === "authorization");
+    const sidebarBridge = ("/" + target.pathname.split("/").filter(Boolean).join("/") + "/").startsWith("/sidebar/api/");
+    if (origin !== null && /^chrome-extension:\/\/[a-p]{32}$/.test(origin) && (/^Bearer \S+$/.test(authorization) || announcesBearer || sidebarBridge)) return undefined;
     if (origin !== null) {
         let parsed: URL;
         try { parsed = new URL(origin); } catch { return deny("cross_origin"); }

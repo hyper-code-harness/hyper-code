@@ -30,6 +30,8 @@ export type FailureInfo = {
     retryAfterMs?: number;
     /** Subscription plan name reported by the provider, e.g. "prolite". */
     planType?: string;
+    /** Model whose own limit was hit while its accounts still had quota, e.g. "claude-fable-5-2"; parking then holds only agents on this model. */
+    model?: string;
     /** Truncated raw body, for diagnostics. */
     raw?: string;
 };

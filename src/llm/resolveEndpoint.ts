@@ -55,10 +55,13 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     // which themselves consult declared settings (src/llm/$setting_*.ts).
     const baseUrl = await p.resolveBaseUrl(ctx);
     const apiKey = p.resolveApiKey ? await p.resolveApiKey(ctx, account) : null;
-    const url = p.api === "anthropic" ? `${baseUrl}/v1/messages`
-        : p.api === "responses" ? `${baseUrl}/responses`
+    // OpenAI's GPT-6 family uses the native Responses API; older OpenAI models
+    // remain on Chat Completions for backwards compatibility.
+    const api = provider === "openai" && /^gpt-6(?:\.|-|$)/i.test(modelId) ? "responses" : p.api;
+    const url = api === "anthropic" ? `${baseUrl}/v1/messages`
+        : api === "responses" ? `${baseUrl}/responses`
             : `${baseUrl}/chat/completions`;
-    return { url, apiKey, modelId, provider, account, kind: p.kind, api: p.api };
+    return { url, apiKey, modelId, provider, account, kind: p.kind, api };
 }
 
 type ProviderConfig = {

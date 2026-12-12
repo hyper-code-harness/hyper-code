@@ -15,6 +15,7 @@ describe("llm.listModels", () => {
         expect(groups.groq).toBeUndefined();
         expect(groups.openai).toBeDefined();
         expect(groups.openai!.every(m => m.startsWith("openai:"))).toBe(true);
+        expect(groups.openai).toContain("openai:gpt-6.3-astra");
     });
 
     // Subscription groups come only from llm.listAccounts. `accounts` stubs it; everything else is offline.

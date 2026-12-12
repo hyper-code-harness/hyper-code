@@ -74,7 +74,8 @@ async function build(ctx: Context, accounts: Account[], opts?: { skipNodes?: boo
         "kimi:kimi-k2-thinking-turbo",
         "kimi:kimi-k2-thinking",
     ];
-    if (await configured("openai:gpt-5-codex")) out.openai = [
+    if (await configured("openai:gpt-6.3-astra")) out.openai = [
+        "openai:gpt-6.3-astra",
         "openai:gpt-5-codex",
         "openai:gpt-5.1-mini",
         "openai:gpt-4o-mini",

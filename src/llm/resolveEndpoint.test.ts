@@ -69,6 +69,14 @@ describe("ai.resolveEndpoint", () => {
         expect(r.apiKey).toBe("sk-oai");
     });
 
+
+    test("OpenAI GPT-6 routes through the Responses API", async () => {
+        const r = await resolve(mkCtx({ OPENAI_API_KEY: "sk-oai" }), null, { model: "openai:gpt-6.3-astra" });
+        expect(r.api).toBe("responses");
+        expect(r.url).toBe("https://api.openai.com/v1/responses");
+        expect(r.apiKey).toBe("sk-oai");
+    });
+
     test("unknown provider throws", async () => {
         await expect(resolve(mkCtx(), null, { model: "zzz:model" })).rejects.toThrow(/unknown provider/);
     });

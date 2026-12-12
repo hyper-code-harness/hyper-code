@@ -63,6 +63,37 @@ describe("streamCodex — offline (mocked fetch + shared parseSSE)", () => {
         expect(deltas.join("")).toBe("Hello");
     });
 
+    test("direct OpenAI Responses uses the API key without Codex-only headers or refresh", async () => {
+        const ctx: any = mkCtx();
+        let refreshed = false;
+        let headers: Headers | undefined;
+        ctx.fns.llm.resolveEndpoint = () => ({
+            url: "https://api.openai.com/v1/responses",
+            modelId: "gpt-6.3-astra",
+            apiKey: "sk-openai",
+            provider: "openai",
+            account: "default",
+            kind: "api",
+            api: "responses",
+        });
+        ctx.fns.llm.refreshCodex = async () => { refreshed = true; return fakeJwt; };
+        globalThis.fetch = (async (_url: any, init: any) => {
+            headers = new Headers(init.headers);
+            return sseResponse("data: [DONE]\n\n");
+        }) as any;
+
+        await stream(ctx, null, { agent: { ...agent(), model: "openai:gpt-6.3-astra" } });
+
+        expect(refreshed).toBe(false);
+        expect(headers!.get("authorization")).toBe("Bearer sk-openai");
+        expect(headers!.has("chatgpt-account-id")).toBe(false);
+        expect(headers!.has("originator")).toBe(false);
+        expect(headers!.has("version")).toBe(false);
+        expect(headers!.has("openai-beta")).toBe(false);
+        expect(headers!.has("session_id")).toBe(false);
+    });
+
+
     test("sends the applied effort in the Responses reasoning object", async () => {
         let request: any;
         globalThis.fetch = (async (_url:any, init:any) => { request = JSON.parse(init.body); return sseResponse('data: [DONE]\\n\\n'); }) as any;

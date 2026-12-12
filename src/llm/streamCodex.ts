@@ -1,10 +1,9 @@
-// OpenAI Responses API streamer for the ChatGPT subscription via Codex backend
-// (`https://chatgpt.com/backend-api/codex/responses`). Auth is the JWT from
-// ~/.codex/auth.json — refreshCodex() is called first to ensure freshness.
-// Same return shape as streamOpenAI / streamAnthropic so the dispatcher in
-// stream.ts can swap providers transparently.
+// OpenAI Responses API streamer for direct API-key models, ChatGPT subscriptions
+// through the Codex backend, and Hyper relays. Codex subscription auth uses the
+// JWT from ~/.codex/auth.json and refreshCodex(); direct OpenAI routes use their
+// configured API key. Same normalized return shape as the other streamers.
 /**
- * Stream an agent step through the Codex Responses API or a Hyper relay.
+ * Stream an agent step through an OpenAI Responses API endpoint, Codex subscription, or Hyper relay.
  *
  * Retries transient pre-stream failures, converts SSE into text/tool events and
  * observes each physical send within the caller's logical accounting scope.
@@ -29,12 +28,19 @@ export default async function (
     const { agent } = opts;
     const ep = await ctx.fns.llm.resolveEndpoint({ model: agent.model });
     // Through a Hyper node the bearer is our node token and the host adds the
-    // ChatGPT account headers itself (docs/hyper-node.md).
+    // ChatGPT account headers itself (docs/hyper-node.md). A direct OpenAI API
+    // Responses route uses its configured API key; only Codex subscriptions
+    // refresh the ChatGPT OAuth credential.
     const viaNode = ep.provider === "hyper";
-    const apiKey = viaNode ? ep.apiKey : (await ctx.fns.llm.refreshCodex({ account: ep.account }) ?? ep.apiKey);
+    const isCodexSubscription = ep.provider === "codex";
+    const apiKey = viaNode || !isCodexSubscription
+        ? ep.apiKey
+        : (await ctx.fns.llm.refreshCodex({ account: ep.account }) ?? ep.apiKey);
     const reasoning = await ctx.fns.llm.resolveReasoningEffort({ model: agent.model, effort: agent.reasoningEffort ?? "auto" });
-    if (!apiKey) throw new Error("codex: no access_token (run /settings → login)");
-    const accountId = viaNode ? "" : extractAccountId(apiKey);
+    if (!apiKey) throw new Error(isCodexSubscription
+        ? "codex: no access_token (run /settings → login)"
+        : `${ep.provider}: no API key configured`);
+    const accountId = isCodexSubscription ? extractAccountId(apiKey) : "";
 
     const { system: instructions, messages: convo } = await ctx.fns.agent.buildLlmRequest({ agent });
     const { input } = ctx.fns.llm.toCodexInput({ messages: convo as any });
@@ -65,12 +71,14 @@ export default async function (
     const headers = {
         "authorization": `Bearer ${apiKey}`,
         ...(accountId ? { "chatgpt-account-id": accountId } : {}),
-        "originator": "codex_cli_rs",
-        "version": await ctx.fns.llm.codexCliVersion({}),
-        "OpenAI-Beta": "responses=experimental",
+        ...(isCodexSubscription ? {
+            "originator": "codex_cli_rs",
+            "version": await ctx.fns.llm.codexCliVersion({}),
+            "OpenAI-Beta": "responses=experimental",
+        } : {}),
         "accept": "text/event-stream",
         "content-type": "application/json",
-        "session_id": agent.id,
+        ...(isCodexSubscription ? { "session_id": agent.id } : {}),
     };
     const bodyJson = JSON.stringify(body);
     const MAX_RETRIES = 3;

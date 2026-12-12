@@ -116,6 +116,9 @@ export default async function (
     if (!prompt) {
         const ok = await ctx.fns.procs.db.transaction({ fn: async () => { if (!(await finalize())) return false; await audit(); return true; } });
         if (ok) ctx.fns.events.refreshAgentMeta({ agentId: String(row.agent_id), section: "automation", reason: "trigger-checked" });
+        // A watch that ended (met once or timed out) leaves the chat input's alarm: refresh it. Not on every check —
+        // a phone watch checks each 5 s.
+        if (ok && status !== "running") ctx.fns.procs.events.refresh({ topic: `agent:${row.agent_id}`, reason: "trigger-ended" });
         return { outcome: ok ? outcome : "cancelled" };
     }
 

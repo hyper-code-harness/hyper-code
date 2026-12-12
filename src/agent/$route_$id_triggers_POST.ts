@@ -8,7 +8,7 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
       const minutes = Math.max(1, Math.min(10080, Number(form.get("minutes") ?? 5)));
       await ctx.fns.agent.wake({ id, inMs: minutes * 60_000, prompt: String(form.get("prompt") ?? "Continue scheduled work") });
     } else if (action === "cron") {
-      await ctx.fns.agent.cron({ id, expression: String(form.get("expression") ?? "0 9 * * *"), timezone: String(form.get("timezone") ?? "UTC"), prompt: String(form.get("prompt") ?? "").trim() });
+      await ctx.fns.agent.cron({ id, expression: String(form.get("expression") ?? "0 9 * * *"), timezone: String(form.get("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone), prompt: String(form.get("prompt") ?? "").trim() });
     } else if (action === "watch") {
       const predicate = String(form.get("predicate") ?? "file.exists") as "file.exists" | "db.rows" | "http.ok" | "runtime.fn";
       const value = String(form.get("value") ?? "").trim();
@@ -28,6 +28,7 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
       ctx.fns.agent.wakeWorker({});
     } else throw new Error("Unsupported trigger action");
     ctx.fns.events.refreshAgentMeta({ agentId: id, section: "automation", reason: "trigger-changed" });
+    ctx.fns.procs.events.refresh({ topic: `agent:${id}`, reason: "trigger-changed" });
     return new Response(null, { status: 204, headers: { "HX-Trigger": "agent-meta-refresh" } });
   } catch (error: any) {
     return new Response(String(error?.message ?? error), { status: 400 });

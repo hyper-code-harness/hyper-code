@@ -20,15 +20,14 @@ test("badge counts running jobs; popup lists them with a tail, shows one log, an
     const ctx: any = await mkTestCtx();
     ctx.state.registry.agent.wakeWorker = () => {};
     const a = await ctx.fns.agent.start({ model: "mock:test" });
-    expect(await ctx.fns.jobs.badge({ agentId: a.id, onlyModel: true })).toBeNull();
-    expect(await ctx.fns.jobs.badge({ agentId: a.id })).toBe("");
+    expect(await ctx.fns.jobs.badge({ agentId: a.id, onlyModel: true })).toEqual({ agentId: a.id, wake: { icon: "alarm", label: "No wake-ups — click to add one", idle: true } });
     const quick = await ctx.fns.jobs.start({ agentId: a.id, command: "echo finished-line; exit 4" });
     await until(ctx, quick.id);
     const long = await ctx.fns.jobs.start({ agentId: a.id, command: "echo started-line; sleep 30" });
     await Bun.sleep(400);
     // The badge as its model (docs/draw-functions.md), and once that the chat shows exactly that model, drawn.
     const badge = await ctx.fns.jobs.badge({ agentId: a.id, onlyModel: true });
-    expect(badge).toEqual({ agentId: a.id, count: 1, label: "1 job running in the background — click to see or stop" });
+    expect(badge).toEqual({ agentId: a.id, count: 1, label: "1 job running in the background — click to see or stop", wake: { icon: "alarm", label: "No wake-ups — click to add one", idle: true } });
     expect(await ctx.fns.jobs.badge({ agentId: a.id })).toBe(ctx.fns.jobs.badgeDraw(badge!));
 
     const list = await text(await ctx.fns.jobs.popup({ agentId: a.id }));
@@ -41,7 +40,7 @@ test("badge counts running jobs; popup lists them with a tail, shows one log, an
     const stopped = await text(await ctx.fns.jobs.popup({ agentId: a.id, stop: long.id }));
     expect(stopped).toContain(`Stopped ${long.id}`);
     expect((await ctx.fns.jobs.get({ id: long.id })).status).toBe("cancelled");
-    expect(await ctx.fns.jobs.badge({ agentId: a.id })).toBe("");
+    expect(await ctx.fns.jobs.badge({ agentId: a.id })).not.toContain("hourglass");
     // a job of another chat cannot be opened or stopped through this one
     const b = await ctx.fns.agent.start({ model: "mock:test" });
     const other = await ctx.fns.jobs.start({ agentId: b.id, command: "sleep 30" });

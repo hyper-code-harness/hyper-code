@@ -42,5 +42,7 @@ export default async function (
     });
     ctx.fns.agent.wakeWorker({});
     ctx.fns.events.refreshAgentMeta({ agentId: opts.agentId, section: "automation", reason: "trigger-created" });
+    // The alarm beside the chat input (jobs.badge) is a live region on the chat's topic.
+    ctx.fns.procs.events.refresh({ topic: `agent:${opts.agentId}`, reason: "trigger-created" });
     return { id };
 }

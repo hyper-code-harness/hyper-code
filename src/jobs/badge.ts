@@ -7,13 +7,15 @@ type Opts = {
 };
 
 /**
- * Draws the chat input's background-jobs badge: an icon with the number of the chat's background commands running.
+ * Draws the chat input's background-jobs badge: an icon with the number of the chat's background commands running,
+ * and before it an alarm with the time of the chat's next wake-up or schedule (an eye when it only has watches).
  *
  * The main function of the pair (docs/draw-functions.md): checks who may see the chat, counts its running bash/eval
  * jobs and returns jobs.badgeDraw of that model; with `onlyModel: true` it returns the model itself. Shown in the
  * chat input before the context ring while at least one job of the chat runs (also after the agent's turn has
- * ended); nothing is drawn (the model is null) otherwise. A click opens jobs.popup with the list, the logs and
- * Stop. Re-fetched by its live region (GET /jobs/:id/badge) when a job starts or ends.
+ * ended); the alarm is always there — dimmed when nothing is scheduled, so a wake-up can be added by hand. The model
+ * is null only for a chat the signed-in person may not see. A click on the hourglass opens jobs.popup with the list, the logs and Stop; a click on the alarm opens
+ * jobs.wakePopup. Re-fetched by its live region (GET /jobs/:id/badge) when a job starts or ends.
  * @param opts.agentId Agent (chat) whose jobs are counted.
  * @param opts.onlyModel Return the model instead of drawing it. @default false
  */
@@ -31,7 +33,19 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
             params: [agentId],
         }) as Array<{ n: number; since: number | null }>;
         const n = Number(rows[0]?.n ?? 0);
-        if (!n) return null;
-        return { agentId, count: n, label: `${n} job${n === 1 ? "" : "s"} running in the background — click to see or stop` };
+        // The chat's wake-ups, schedules and watches: an alarm with the soonest time before the hourglass.
+        const wakes = await ctx.fns.jobs.wakeups({ agentId });
+        const next = wakes.find((w) => w.kind !== "watch");
+        const more = wakes.length > 1 ? ` · ${wakes.length} scheduled` : "";
+        const wake = next
+            ? { icon: next.icon, text: next.short, label: `${next.kind === "cron" ? "Next run" : "Wakes up"} ${next.when}: ${next.what.slice(0, 80)}${more} — click to see, run or cancel` }
+            : wakes.length ? { icon: "eye" as const, label: `Watching: ${wakes[0]!.repeat}${more} — click to see, check or cancel` }
+            // Nothing scheduled: a dimmed alarm stays, so a person can add a wake-up by hand.
+            : { icon: "alarm" as const, label: "No wake-ups — click to add one", idle: true };
+        return {
+            agentId,
+            ...(n ? { count: n, label: `${n} job${n === 1 ? "" : "s"} running in the background — click to see or stop` } : {}),
+            wake,
+        };
     }
 }

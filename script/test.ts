@@ -60,9 +60,19 @@ if (import.meta.main) {
     const files = testFiles(kind, paths.length ? paths : undefined);
     if (flags.includes("--list")) { if (files.length) console.log(files.join("\n")); process.exit(0); }
     if (!files.length) { console.error(`no ${kind} tests under ${paths.join(" ") || "src plugins script"}`); process.exit(0); }
-    const p = Bun.spawn({
-        cmd: ["bun", "test", "--parallel=16", "--no-isolate", ...timeoutFlag(flags), ...flags, ...files.map(f => "./" + f)],
-        cwd: ROOT, stdio: ["inherit", "inherit", "inherit"],
-    });
-    process.exit(await p.exited);
+    // A suite owns its browser, not the first worker that happens to run.
+    // Leave explicitly provisioned test ports alone. Fast tests need no browser.
+    const { requireHeadlessChrome, hasTestChrome, NO_CHROME_URL } = await import("../test/chrome/headless");
+    const external = Boolean(process.env.TEST_CHROME_PORT);
+    const chrome = !external && kind !== "fast" && hasTestChrome() ? await requireHeadlessChrome() : null;
+    try {
+        const p = Bun.spawn({
+            cmd: ["bun", "test", "--parallel=16", "--no-isolate", ...timeoutFlag(flags), ...flags, ...files.map(f => "./" + f)],
+            cwd: ROOT, stdio: ["inherit", "inherit", "inherit"],
+            env: { ...process.env, HYPER_TEST_CHROME_URL: external ? "" : chrome?.url ?? NO_CHROME_URL },
+        });
+        process.exitCode = await p.exited;
+    } finally {
+        await chrome?.stop();
+    }
 }

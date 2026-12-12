@@ -4,17 +4,18 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { mkTestCtx } from "../_testCtx.entry";
-import { startHeadlessChrome } from "../../test/chrome/headless";
+import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome } from "../../test/chrome/headless";
 
 const repo = resolve(import.meta.dir, "../..");
-const chrome = await startHeadlessChrome();
+let chrome: HeadlessChrome | undefined;
 let server: ReturnType<typeof Bun.serve> | undefined;
 let temp = "";
 let ctx: any;
 const variants = new Map<string, string>();
 
 beforeAll(async () => {
-    if (!chrome) return;
+    if (!hasTestChrome()) return;
+    chrome = await requireHeadlessChrome();
     await mkdir(join(repo, ".test-tmp"), { recursive: true });
     temp = await mkdtemp(join(repo, ".test-tmp/files-viewer-height-"));
     ctx = await mkTestCtx({ env: { HYPER_HOME: join(temp, "home"), CDP_BROWSER_URL: chrome.url } });
@@ -109,7 +110,7 @@ const geometry = `(()=>{
 })()`;
 
 for (const [width, height] of [[1210, 834], [1600, 1000]]) {
-    test.skipIf(!chrome)(`HTML canvas preview fills its pane at ${width}×${height}; header does not overlap`, async () => {
+    test.skipIf(!hasTestChrome())(`HTML canvas preview fills its pane at ${width}×${height}; header does not overlap`, async () => {
         const tab = await open("html", width, height);
         try {
             const g = await tab.evaluate(geometry);
@@ -129,7 +130,7 @@ for (const [width, height] of [[1210, 834], [1600, 1000]]) {
     }, 15_000);
 }
 
-test.skipIf(!chrome)("short panes retain access to the file card bottom", async () => {
+test.skipIf(!hasTestChrome())("short panes retain access to the file card bottom", async () => {
     const tab = await open("html", 1210, 600);
     try {
         const g = await tab.evaluate(geometry);
@@ -143,7 +144,7 @@ test.skipIf(!chrome)("short panes retain access to the file card bottom", async 
 }, 15_000);
 
 for (const mode of ["markdown", "code", "directory"]) {
-    test.skipIf(!chrome)(`${mode} remains scrollable to its end`, async () => {
+    test.skipIf(!hasTestChrome())(`${mode} remains scrollable to its end`, async () => {
         const tab = await open(mode);
         try {
             const g = await tab.evaluate(geometry);
@@ -157,7 +158,7 @@ for (const mode of ["markdown", "code", "directory"]) {
     }, 15_000);
 }
 
-test.skipIf(!chrome)("standalone HTML preview is unaffected by the canvas-only height rule", async () => {
+test.skipIf(!hasTestChrome())("standalone HTML preview is unaffected by the canvas-only height rule", async () => {
     const tab = await open("standalone-html");
     try {
         const before = await tab.evaluate(geometry);

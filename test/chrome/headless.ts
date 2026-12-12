@@ -1,18 +1,14 @@
 // Headless Chrome for the test environment — never the developer's browser.
 //
-// testChrome(): one shared headless Chrome for the whole suite on a fixed port
-// (TEST_CHROME_PORT, default 59222) with its own profile in .runtime/test-chrome.
-// The first worker to need it starts it detached; the others (and later runs)
-// just find it answering, like hyper-db-test. Every test ctx gets its address as
-// CDP_BROWSER_URL (see src/$test.ts and the test preload), so code that talks to
-// "the browser" in a test talks to this one. Returns null when no Chrome is
-// installed; the URL then points nowhere so nothing falls back to :9222.
+// script/test.ts shares a disposable Chrome across its workers. Direct bun test
+// owns one per process. An explicitly provisioned TEST_CHROME_PORT is borrowed,
+// never stopped. Tests without Chrome must never fall back to the user's :9222.
 //
 // startHeadlessChrome(): a private throwaway instance (temp profile, random
 // port) for a test that wants a browser of its own; stop() removes it.
 
-import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdtempSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 const CANDIDATES = [
@@ -38,65 +34,66 @@ export function testChrome(): Promise<string | null> {
     return shared ??= (async () => {
         // TEST_CHROME=off: no browser for this run (a machine where Chrome cannot run or its port is unreachable).
         if (process.env.TEST_CHROME === "off") return null;
-        const port = Number(process.env.TEST_CHROME_PORT) || 59222;
-        const url = `http://127.0.0.1:${port}`;
-        if (await up(url)) return url;
-        const bin = CANDIDATES.find(p => existsSync(p));
-        if (!bin) return null;
-        const profile = resolve(import.meta.dir, "../../.runtime/test-chrome");
-        mkdirSync(profile, { recursive: true });
-        // Two workers may race here: the loser cannot bind the port and exits;
-        // both then see the winner answer.
-        const p = Bun.spawn({
-            cmd: [bin, ...FLAGS, `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "about:blank"],
-            stdin: "ignore", stdout: "ignore", stderr: "ignore",
-        });
-        p.unref();
-        // Up to 10 s for Chrome to answer. A Chrome that exits at once could not bind the port: another
-        // worker won the race (it answers soon) or the port is taken by something we cannot reach — then
-        // give it one second and stop, instead of polling a dead port for the whole budget.
-        const deadline = Date.now() + 10_000;
-        let exitedAt = 0;
-        while (Date.now() < deadline) {
+        // script/test.ts owns one disposable instance across all parallel workers.
+        const suite = process.env.HYPER_TEST_CHROME_URL;
+        if (suite === NO_CHROME_URL) return null;
+        if (suite && /^http:\/\/127\.0\.0\.1:\d+$/.test(suite) && !suite.endsWith(':9222')) return suite;
+        const port = Number(process.env.TEST_CHROME_PORT);
+        if (Number.isInteger(port) && port > 0 && port <= 65535 && port !== 9222) {
+            const url = `http://127.0.0.1:${port}`;
             if (await up(url)) return url;
-            if (p.exitCode !== null) {
-                exitedAt ||= Date.now();
-                if (Date.now() - exitedAt > 1000) return null;
-            }
-            await Bun.sleep(10);
         }
-        return null;
+        // Direct bun test: let worker exit close the pipe, not vice versa.
+        const chrome = await startHeadlessChrome(true);
+        return chrome?.url ?? null;
     })();
 }
 
 export type HeadlessChrome = { url: string; stop: () => Promise<void> };
 
-export async function startHeadlessChrome(): Promise<HeadlessChrome | null> {
+export function hasTestChrome(): boolean {
+    return process.env.TEST_CHROME !== "off" && CANDIDATES.some(p => existsSync(p));
+}
+
+// Called in beforeAll, never at import: filtered tests may never run afterAll.
+export async function requireHeadlessChrome(): Promise<HeadlessChrome> {
+    const chrome = await startHeadlessChrome();
+    if (!chrome) throw new Error("Test Chrome failed to start");
+    return chrome;
+}
+
+export async function startHeadlessChrome(unrefOwner = false): Promise<HeadlessChrome | null> {
     const bin = CANDIDATES.find(p => existsSync(p));
-    if (!bin) return null;
+    if (!bin || process.env.TEST_CHROME === "off") return null;
     const profile = mkdtempSync(join(tmpdir(), "hyper-chrome-"));
-    const p = Bun.spawn({
-        cmd: [bin, ...FLAGS, "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"],
-        stdout: "ignore", stderr: "ignore",
+    // EOF on the owner's private pipe also covers a worker killed without JS cleanup.
+    const owner = Bun.spawn({
+        cmd: [process.execPath, join(import.meta.dir, "owner.ts"), bin, profile, ...FLAGS],
+        stdin: "pipe", stdout: "ignore", stderr: "inherit",
     });
-    const stop = async () => {
-        p.kill();
-        await Promise.race([p.exited, Bun.sleep(2000)]);
-        rmSync(profile, { recursive: true, force: true });
-    };
-    // Chrome writes the port it picked to <profile>/DevToolsActivePort.
-    const portFile = join(profile, "DevToolsActivePort");
-    for (let i = 0; i < 500; i++) {
-        if (existsSync(portFile)) {
-            const port = readFileSync(portFile, "utf8").split("\n")[0]?.trim();
-            if (port) {
+    if (unrefOwner) owner.unref();
+    let stopping: Promise<void> | undefined;
+    const stop = () => stopping ??= (async () => {
+        owner.stdin.end();
+        await owner.exited;
+    })();
+    let ready = false;
+    try {
+        const portFile = join(profile, "DevToolsActivePort");
+        const deadline = Date.now() + 10_000;
+        while (owner.exitCode === null && Date.now() < deadline) {
+            if (existsSync(portFile)) {
+                const port = Number(readFileSync(portFile, "utf8").split("\n")[0]);
                 const url = `http://127.0.0.1:${port}`;
-                if (await up(url)) return { url, stop };
+                if (port && await up(url)) {
+                    ready = true;
+                    return { url, stop };
+                }
             }
+            await Bun.sleep(25);
         }
-        if (p.exitCode !== null) break;
-        await Bun.sleep(10);
+        return null;
+    } finally {
+        if (!ready) await stop();
     }
-    await stop();
-    return null;
 }

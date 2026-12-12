@@ -3,11 +3,11 @@
 // page does with a widget — hover, click, Parent, a selection restored from the tab state — crosses the root.
 // The frame is opened as a page of its own: no Hyper shell is needed to look at what the page draws and marks.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { startHeadlessChrome } from "../../../../test/chrome/headless";
+import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome } from "../../../../test/chrome/headless";
 import { designFixture } from "../../test/fixture";
 
-const chrome = await startHeadlessChrome();
-const CDP = chrome?.url ?? "";
+let chrome: HeadlessChrome | undefined;
+let CDP: string;
 const CSS = `@property --wf-x { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @font-face { font-family: "WfProbe"; src: local("Arial"); }
 :host { background: rgb(1, 2, 3); }
@@ -17,6 +17,9 @@ const ctx = f.ctx;
 let server: ReturnType<typeof Bun.serve>;
 
 beforeAll(async () => {
+    if (!hasTestChrome()) return;
+    chrome = await requireHeadlessChrome();
+    CDP = chrome.url;
     await ctx.fns.procs.http.loadRoutes({});
     (ctx.state.procs as any).stylesBootRebuild = true;
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 60, fetch: (req, srv) => ctx.fns.procs.http.handle({ req, server: srv }) });
@@ -24,7 +27,7 @@ beforeAll(async () => {
 afterAll(async () => { server?.stop(true); f.cleanup(); await chrome?.stop(); });
 const until = async <T>(read: () => Promise<T>, ok: (v: T) => boolean, tries = 120) => { let v = await read(); for (let i = 0; i < tries && !ok(v); i++) { await Bun.sleep(50); v = await read(); } return v; };
 
-test.skipIf(!CDP)("an isolated board: its stylesheet stays inside its shadow root, and selection goes through the root", async () => {
+test.skipIf(!hasTestChrome())("an isolated board: its stylesheet stays inside its shadow root, and selection goes through the root", async () => {
     const opened = await f.as.fns.wireframer.open({ file: f.file });
     const tab: any = await (await fetch(`${CDP}/json/new?about:blank`, { method: "PUT" })).json();
     const ws = new WebSocket(tab.webSocketDebuggerUrl);

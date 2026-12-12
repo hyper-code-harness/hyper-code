@@ -5,19 +5,22 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startHeadlessChrome } from "../../../../test/chrome/headless";
+import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome } from "../../../../test/chrome/headless";
 import { BOARDS, designFixture } from "../../test/fixture";
 
 // A browser of its own, not the suite's shared one: the keys of this test go to a sandboxed frame, which is a
 // process of its own and has the keyboard only while its tab is the front tab of its browser. In the shared
 // Chrome other tests bring their tabs to the front in the middle of this one.
-const chrome = await startHeadlessChrome();
-const CDP = chrome?.url ?? "";
+let chrome: HeadlessChrome | undefined;
+let CDP: string;
 const f = await designFixture();
 const ctx = f.ctx;
 let server: ReturnType<typeof Bun.serve>;
 
 beforeAll(async () => {
+    if (!hasTestChrome()) return;
+    chrome = await requireHeadlessChrome();
+    CDP = chrome.url;
     await ctx.fns.procs.http.loadRoutes({});
     // No background rebuild of every sheet from the first page load: it would outlive this file.
     (ctx.state.procs as any).stylesBootRebuild = true;
@@ -39,7 +42,7 @@ async function openTab(url: string) {
 }
 const until = async <T>(read: () => Promise<T>, ok: (v: T) => boolean, tries = 120) => { let v = await read(); for (let i = 0; i < tries && !ok(v); i++) { await Bun.sleep(50); v = await read(); } return v; };
 
-test.skipIf(!CDP)("select a widget, ask the agent beside it, send: the turn carries the server-made target", async () => {
+test.skipIf(!hasTestChrome())("select a widget, ask the agent beside it, send: the turn carries the server-made target", async () => {
     const opened = await f.as.fns.wireframer.open({ file: f.file });
     // The agent points the page at one row: it ends up selected, in the middle of the view.
     const focus = await f.as.fns.wireframer.focus({ widget: "list.card.ann" });

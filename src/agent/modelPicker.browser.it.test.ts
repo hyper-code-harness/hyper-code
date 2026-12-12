@@ -1,11 +1,16 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { startHeadlessChrome } from "../../test/chrome/headless";
+import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome } from "../../test/chrome/headless";
 
-const chrome = await startHeadlessChrome();
-const CDP = chrome?.url;
+let chrome: HeadlessChrome | undefined;
+let CDP: string;
+beforeAll(async () => {
+    if (!hasTestChrome()) return;
+    chrome = await requireHeadlessChrome();
+    CDP = chrome.url;
+});
 afterAll(async () => { await chrome?.stop(); });
-test.skipIf(!CDP)("subscription → deduplicated model → shared account, form-only choice in headless Chrome", async () => {
+test.skipIf(!hasTestChrome())("subscription → deduplicated model → shared account, form-only choice in headless Chrome", async () => {
     const ctx: any = await mkTestCtx();
     let selections = 0;
     ctx.fns.llm.claudePoolSelect = async (opts: any) => {

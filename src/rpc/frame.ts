@@ -13,6 +13,7 @@
  * @param opts.srcdoc A whole html document instead of src; always sandboxed.
  * @param opts.title Accessible frame title.
  * @param opts.sandbox Sandbox tokens; srcdoc defaults to "allow-scripts", src to none (same-origin page). @default ""
+ * @param opts.allow Permissions policy of the frame, e.g. "fullscreen". @default ""
  */
 export default function (ctx: Context, _session: Session | null, opts: {
     /** Same-origin page address (starts with `/`). */
@@ -23,11 +24,13 @@ export default function (ctx: Context, _session: Session | null, opts: {
     title: string;
     /** Sandbox tokens; srcdoc defaults to "allow-scripts", src to none (same-origin page). @default "" */
     sandbox?: string;
+    /** Permissions policy of the frame, e.g. "fullscreen". @default "" */
+    allow?: string;
 }): string {
     const esc = (text: string) => ctx.fns.w.escape({ text });
     if (!opts.src === !opts.srcdoc) throw new Error("rpc.frame: give exactly one of src or srcdoc");
     if (opts.src && (!opts.src.startsWith("/") || opts.src.startsWith("//"))) throw new Error(`rpc.frame: src must be a same-origin path, got ${opts.src}`);
     const sandbox = opts.srcdoc ? (opts.sandbox || "allow-scripts") : opts.sandbox;
     const where = opts.src ? `src="${esc(opts.src)}"` : `srcdoc="${esc(opts.srcdoc!)}" referrerpolicy="no-referrer"`;
-    return `<div class="rpc-frame" data-rpc-frame><iframe ${where}${sandbox ? ` sandbox="${esc(sandbox)}"` : ""} title="${esc(opts.title)}" loading="eager"></iframe></div>`;
+    return `<div class="rpc-frame" data-rpc-frame><iframe ${where}${sandbox ? ` sandbox="${esc(sandbox)}"` : ""}${opts.allow ? ` allow="${esc(opts.allow)}"` : ""} title="${esc(opts.title)}" loading="eager"></iframe></div>`;
 }

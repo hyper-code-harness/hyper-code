@@ -15,7 +15,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     /** Issues key of the shown project; empty means all projects. */
     project?: string;
     /** Every project for the picker. */
-    projects: Array<{ key: string; title: string }>;
+    projects: Array<{ key: string; title: string; description?: string | null }>;
     /** Line next to the picker, e.g. "8 open". */
     count: string;
     /** Markup placed before the switch. */
@@ -27,7 +27,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const url = (fn: string, params: Record<string, unknown>) => ctx.fns.rpc.url({ fn, params });
     const link = (href: string, label: string, on: boolean) => `<a class="is-seg${on ? " is-seg-on" : ""}" href="${esc(href)}" data-canvas-open="replace">${label}</a>`;
     const current = opts.projects.find(p => p.key === opts.project);
-    const boardProject = opts.project || opts.projects[0]?.key || "HYP";
+    const boardProject = opts.project || opts.projects[0]?.key || "default";
     const picker = `<details class="is-menu"><summary class="is-picker">${opts.view === "grid" ? "Projects" : "Project"}: <b>${esc(current?.title ?? "All")}</b> ▾</summary><div class="is-menu-list">`
         + (opts.view === "grid" ? `<a href="${esc(url("issues.gridView", {}))}" data-canvas-open="replace">All projects</a>` : "")
         + opts.projects.map(p => `<a href="${esc(url(`issues.${opts.view}View`, { project: p.key }))}" data-canvas-open="replace"><span class="is-key">${esc(p.key)}</span> ${esc(p.title)}</a>`).join("")
@@ -36,5 +36,6 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const newIssue = `<a class="is-new" href="${esc(newHref)}" data-canvas-open="${opts.host ? "replace" : "tab"}" title="New issue (C)" data-canvas-key="c">＋ New issue</a>`;
     return `<div class="is-toolbar">${picker}<span class="is-muted">${esc(opts.count)}</span><span class="is-grow"></span>${opts.extra ?? ""}`
         + `<span class="is-segs">${link(url("issues.boardView", { project: boardProject }), "Board", opts.view === "board")}${link(url("issues.gridView", opts.project ? { project: opts.project } : {}), "Grid", opts.view === "grid")}</span>`
-        + newIssue + `</div>`;
+        + newIssue + `</div>`
+        + (current?.description ? `<div class="is-muted">${esc(current.description)}</div>` : "");
 }

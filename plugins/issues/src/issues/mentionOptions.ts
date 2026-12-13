@@ -22,7 +22,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     if (opts.kind === "issues") {
         const keyLike = /^[a-z][a-z0-9]{0,9}-?\d*$/i.test(q);
         const issues = await ctx.fns.issues.select({
-            where: `i.archived_at IS NULL AND (? = '' OR i.title ILIKE ? OR (p.key || '-' || i.number) ILIKE ?)` + (opts.key ? ` AND (p.key || '-' || i.number) <> ?` : ""),
+            where: `i.archived_at IS NULL AND (? = '' OR i.title ILIKE ? OR (issues.issue_key(p.key, p.legacy_hyp_through, i.number)) ILIKE ?)` + (opts.key ? ` AND (issues.issue_key(p.key, p.legacy_hyp_through, i.number)) <> ?` : ""),
             params: [q, like, keyLike ? `${q}%` : like, ...(opts.key ? [opts.key.toUpperCase()] : [])], limit: 8,
         });
         return issues.map(i => `<button type="button" class="is-opt" role="option" data-option data-insert="#${esc(i.key)}">${ico.status(i.category)}<span class="is-key">${esc(i.key)}</span><span class="is-opt-name">${esc(i.title)}</span></button>`).join("")

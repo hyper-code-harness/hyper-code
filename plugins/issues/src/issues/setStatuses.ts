@@ -36,8 +36,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
             });
         }
         const orphans = await ctx.fns.procs.db.select({
-            sql: "SELECT DISTINCT status FROM issues.issue WHERE project_id = ? AND NOT (status = ANY(?::text[]))",
-            params: [project.projectId, [...names]],
+            sql: "SELECT DISTINCT status FROM issues.issue WHERE project_id = ? AND status NOT IN (SELECT jsonb_array_elements_text(?::jsonb))",
+            params: [project.projectId, JSON.stringify([...names])],
         }) as any[];
         if (orphans.length) throw new Error(`issues.setStatuses: issues still have removed statuses ${orphans.map(o => o.status).join(", ")} — add them to rename`);
         await ctx.fns.procs.db.run({ sql: "UPDATE issues.project SET statuses = ?::jsonb, updated_at = now() WHERE project_id = ?", params: [JSON.stringify(statuses), project.projectId] });

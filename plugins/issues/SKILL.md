@@ -9,7 +9,7 @@ An issue tracker that looks and works like Linear and treats agents as assignees
 
 ## Concepts
 
-- **Project** — a Hyper project (`projects` table) or the built-in default project. Each project has an issues key (`HYP`), a counter and an ordered list of statuses. Pass `project` as the key, the Hyper project id or its slug; omitted means the default project.
+- **Project** — a Hyper project (`projects` table) or the built-in «Общие задачи» (`GEN`). Each project has a key, a counter and an ordered list of statuses. Pass `project` as the key, the Hyper project id or its slug; omitted means `GEN`. `HYP` is a project alias, but existing `HYP-N` issues keep their keys. Use Hyper Core (`HYPE`) for work on the Hyper core.
 - **Issue** — addressed by its key, `HYP-42`, never by the internal id. Priority is Linear's: 0 none, 1 urgent, 2 high, 3 medium, 4 low.
 - **Status** — a name from the project plus a category: `backlog`, `todo`, `started`, `review`, `done`, `canceled`. A done or canceled status closes the issue; leaving it reopens the issue.
 - **Assignee** — `user:<id>` or `agent:<id>`, several per issue.

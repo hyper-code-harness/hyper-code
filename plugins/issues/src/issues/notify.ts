@@ -47,7 +47,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         }
         // An @mentioned agent that is not assigned still gets the comment, once.
         const others = [...mentions].filter(id => !assigned.includes(id));
-        const known = others.length ? (await db.select({ sql: "SELECT id FROM agents WHERE id = ANY(?::text[])", params: [others] }) as any[]).map(r => String(r.id)) : [];
+        const known = others.length ? (await db.select({ sql: "SELECT id FROM agents WHERE id IN (SELECT jsonb_array_elements_text(?::jsonb))", params: [JSON.stringify(others)] }) as any[]).map(r => String(r.id)) : [];
         for (const id of known) messages.set(id, `You were mentioned in a comment on ${issue.key} (${issue.title}) by ${actor}:\n\n${body}\n\nReply with ctx.fns.issues.comment({ key: "${issue.key}", body }). Page: ${link}`);
     }
     if (closed) for (const id of assigned) if (!messages.has(id)) messages.set(id, `Issue ${issue.key} (${issue.title}) is now ${issue.status}.`);

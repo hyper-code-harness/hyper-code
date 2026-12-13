@@ -27,13 +27,13 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     });
     if (!ids.size && !keys.size) return opts.html;
     const idList = [...ids];
-    const users = idList.length ? (await ctx.fns.procs.db.select({ sql: "SELECT id FROM users WHERE id = ANY(?::text[])", params: [idList] }) as any[]).map(r => String(r.id)) : [];
-    const agents = idList.length ? (await ctx.fns.procs.db.select({ sql: "SELECT id FROM agents WHERE id = ANY(?::text[])", params: [idList] }) as any[]).map(r => String(r.id)) : [];
+    const users = idList.length ? (await ctx.fns.procs.db.select({ sql: "SELECT id FROM users WHERE id IN (SELECT jsonb_array_elements_text(?::jsonb))", params: [JSON.stringify(idList)] }) as any[]).map(r => String(r.id)) : [];
+    const agents = idList.length ? (await ctx.fns.procs.db.select({ sql: "SELECT id FROM agents WHERE id IN (SELECT jsonb_array_elements_text(?::jsonb))", params: [JSON.stringify(idList)] }) as any[]).map(r => String(r.id)) : [];
     const refOf = new Map<string, string>();
     for (const a of agents) refOf.set(a, `agent:${a}`);
     for (const u of users) refOf.set(u, `user:${u}`);
     const people = await ctx.fns.issues.people({ refs: [...refOf.values()] });
-    const known = keys.size ? new Set((await ctx.fns.issues.select({ where: "(p.key || '-' || i.number) = ANY(?::text[])", params: [[...keys]], limit: 200 })).map(i => i.key)) : new Set<string>();
+    const known = keys.size ? new Set((await ctx.fns.issues.select({ where: "issues.issue_key(p.key, p.legacy_hyp_through, i.number) IN (SELECT jsonb_array_elements_text(?::jsonb))", params: [JSON.stringify([...keys])], limit: 200 })).map(i => i.key)) : new Set<string>();
     for (const n of textParts) {
         parts[n] = parts[n]!
             .replace(/(^|[^\w@])@([a-z0-9][a-z0-9_.-]*?)(?=[.]*(?:[^a-z0-9_.-]|$))/gi, (all, pre, id) => {

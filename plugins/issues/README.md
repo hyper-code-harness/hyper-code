@@ -31,7 +31,8 @@ Views refresh live on every change (`@live issues`).
 
 ```sql
 project        (project_id text PK,            -- public.projects.id or 'default'
-                key text UNIQUE,                -- 'HYP', ^[A-Z][A-Z0-9]{1,9}$, never changes
+                key text UNIQUE,                -- e.g. 'GEN', ^[A-Z][A-Z0-9]{1,9}$
+                legacy_hyp_through int,          -- only the renamed default project has a cutoff
                 statuses jsonb,                 -- [{ "name": "In Review", "category": "review" }, …] in board order
                 fields jsonb,                   -- custom field definitions (later)
                 created_at, updated_at)
@@ -50,7 +51,9 @@ issue_event    (id bigserial, issue_id, batch_id uuid, actor_type, actor_id, kin
                 created_at, updated_at)
 ```
 
-- **Ids** are `bigserial`; the visible key is `HYP-42` = `project.key` + `issue.number`.
+- **Ids** are `bigserial`; `issues.issue_key` combines the project prefix and issue number. The built-in
+  `default` project uses `GEN` for new issues and keeps `HYP` through its migration cutoff. Old `HYP` project links
+  open `GEN`; old `HYP-N` issue links still open only the original issues.
 - **Numbers**: `counter` row per project, taken in the same transaction as the insert —
   `UPDATE counter SET last_number = last_number + 1 … RETURNING last_number`.
 - **Who** is a pair `type` + `id` (`text`): `user` → `users.id`, `agent` → `agents.id`. No foreign keys;
@@ -92,4 +95,6 @@ issue_event    (id bigserial, issue_id, batch_id uuid, actor_type, actor_id, kin
 bun script/test.ts fast ./plugins/issues
 ```
 
-Tests run against the test Postgres; the plugin migration is applied in `beforeAll`.
+Tests run against the test Postgres and apply the plugin migrations there. For a live hot-reload, apply
+`20331201120100_issue_key_compat` first, reload and verify the compatible Issues functions, then apply
+`20331201120200_issues_default_gen`. The second migration must not run while older readers are serving.

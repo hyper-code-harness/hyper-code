@@ -64,8 +64,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         const [row] = await ctx.fns.procs.db.select({
             sql: `INSERT INTO issues.issue (project_id, number, title, body, status, priority, labels, parent_id, due_at,
                                             created_by_type, created_by_id, closed_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?::text[], ?, ?::timestamptz, ?, ?, ${closed ? "now()" : "NULL"}) RETURNING id::int AS id`,
-            params: [project.projectId, counter.last_number, title, String(opts.body ?? ""), status, priority, labels,
+                  VALUES (?, ?, ?, ?, ?, ?, ARRAY(SELECT jsonb_array_elements_text(?::jsonb)), ?, ?::timestamptz, ?, ?, ${closed ? "now()" : "NULL"}) RETURNING id::int AS id`,
+            params: [project.projectId, counter.last_number, title, String(opts.body ?? ""), status, priority, JSON.stringify(labels),
                 parentId, opts.due ?? null, actor.type, actor.id],
         }) as any[];
         await ctx.fns.procs.db.run({

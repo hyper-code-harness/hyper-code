@@ -95,7 +95,10 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         const labels: string[] = [...cur.labels];
         for (const l of (opts.addLabels ?? []).map(x => String(x).trim()).filter(Boolean)) if (!labels.includes(l)) { labels.push(l); events.push({ kind: "label.add", data: { label: l } }); }
         for (const l of opts.removeLabels ?? []) { const i = labels.indexOf(l); if (i >= 0) { labels.splice(i, 1); events.push({ kind: "label.remove", data: { label: l } }); } }
-        if (labels.length !== cur.labels.length || labels.some((l, i) => l !== cur.labels[i])) set("labels", labels, "::text[]");
+        if (labels.length !== cur.labels.length || labels.some((l, i) => l !== cur.labels[i])) {
+            sets.push("labels = ARRAY(SELECT jsonb_array_elements_text(?::jsonb))");
+            params.push(JSON.stringify(labels));
+        }
         for (const a of add) {
             const r = await db.select({ sql: "INSERT INTO issues.issue_assignee (issue_id, assignee_type, assignee_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING 1", params: [ref.id, a.type, a.id] });
             if (r.length) events.push({ kind: "assignee.add", data: { who: `${a.type}:${a.id}` } });

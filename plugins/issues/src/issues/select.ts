@@ -15,10 +15,10 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     limit?: number;
 }): Promise<types.issues.Issue[]> {
     return await ctx.fns.procs.db.select({
-        sql: `SELECT i.id::int AS id, p.key || '-' || i.number AS key, i.project_id AS "projectId", i.number, i.title, i.body,
+        sql: `SELECT i.id::int AS id, issues.issue_key(p.key, p.legacy_hyp_through, i.number) AS key, i.project_id AS "projectId", i.number, i.title, i.body,
                      i.status, COALESCE((SELECT s->>'category' FROM jsonb_array_elements(p.statuses) s WHERE s->>'name' = i.status), 'todo') AS category,
                      i.priority, i.labels,
-                     (SELECT pp.key || '-' || pi.number FROM issues.issue pi JOIN issues.project pp ON pp.project_id = pi.project_id WHERE pi.id = i.parent_id) AS "parentKey",
+                     (SELECT issues.issue_key(pp.key, pp.legacy_hyp_through, pi.number) FROM issues.issue pi JOIN issues.project pp ON pp.project_id = pi.project_id WHERE pi.id = i.parent_id) AS "parentKey",
                      i.milestone_id::int AS "milestoneId", i.due_at AS "dueAt",
                      COALESCE((SELECT array_agg(a.assignee_type || ':' || a.assignee_id ORDER BY a.created_at)
                                  FROM issues.issue_assignee a WHERE a.issue_id = i.id), '{}') AS assignees,

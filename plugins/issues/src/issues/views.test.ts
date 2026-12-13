@@ -10,6 +10,8 @@ const post = (url: string, form: Record<string, string>) =>
 beforeAll(async () => {
     ctx = await mkTestCtx({ env: { PROCS_PLUGINS: "./plugins" } });
     await (await import("./$migration_20331201120000_issues.ts")).default.up(ctx);
+    await (await import("./$migration_20331201120100_issue_key_compat.ts")).default.up(ctx);
+    await (await import("./$migration_20331201120200_issues_default_gen.ts")).default.up(ctx);
     ctx.state.registry.auth.verifyCsrf = async (_c: any, _s: any, o: any) => o.token === "valid";
     agentId = (await ctx.fns.agent.start({ model: "mock:a", title: "Builder" })).id;
 });
@@ -22,36 +24,36 @@ test("board view draws a column per status with the cards in it", async () => {
     for (const s of ["Backlog", "Todo", "In Progress", "In Review", "Done"]) expect(html).toContain(`data-status="${s}"`);
     expect(html).not.toContain('data-status="Canceled"');
     expect(html).toContain("Card &lt;one&gt;");
-    expect(html).toContain('data-key="HYP-1"');
+    expect(html).toContain('data-key="GEN-1"');
     expect(html).toContain('data-canvas-open="here"');
-    expect(html).toContain("%22open%22%3A%22HYP-1%22%2C%22project%22%3A%22HYP%22");
+    expect(html).toContain("%22open%22%3A%22GEN-1%22%2C%22project%22%3A%22GEN%22");
     expect(html).toContain("%22open%22%3A%22new%22");
     expect(html).toContain("%22status%22%3A%22In%20Progress%22");
 });
 
 test("open= draws the issue in a drawer inside the same tab, closing goes back", async () => {
-    const board = await ctx.fns.issues.boardView({ project: "HYP", open: "HYP-1" });
+    const board = await ctx.fns.issues.boardView({ project: "GEN", open: "GEN-1" });
     expect(board).toContain('class="is-drawer"');
     expect(board).toContain("is-in-drawer");
     expect(board).toContain("is-current");
     expect(board).toContain('data-canvas-key="Escape"');
-    const grid = await ctx.fns.issues.gridView({ sort: "key", open: "HYP-2" });
+    const grid = await ctx.fns.issues.gridView({ sort: "key", open: "GEN-2" });
     expect(grid).toContain('class="is-drawer"');
     expect(grid).toContain("%22sort%22%3A%22key%22");
-    const missing = await ctx.fns.issues.boardView({ project: "HYP", open: "HYP-999" });
+    const missing = await ctx.fns.issues.boardView({ project: "GEN", open: "GEN-999" });
     expect(missing).toContain('class="is-drawer"');
 });
 
 test("the issue form is one function: a canvas tab of its own and the drawer, new and edit", async () => {
-    const model = await ctx.fns.issues.editor({ project: "HYP", status: "In Review", onlyModel: true });
+    const model = await ctx.fns.issues.editor({ project: "GEN", status: "In Review", onlyModel: true });
     expect(model.mode).toBe("new");
     expect(model.status).toBe("In Review");
     expect(model.statuses.map((s: any) => s.name)).toContain("Backlog");
-    const page = await ctx.fns.issues.editor({ project: "HYP" });
+    const page = await ctx.fns.issues.editor({ project: "GEN" });
     expect(page).toContain('hx-post="/issues/save"');
     expect(page).toContain('hx-encoding="multipart/form-data"');
     expect(page).toContain("New issue");
-    const drawer = await ctx.fns.issues.boardView({ project: "HYP", open: "new", status: "Todo" });
+    const drawer = await ctx.fns.issues.boardView({ project: "GEN", open: "new", status: "Todo" });
     expect(drawer).toContain('class="is-drawer"');
     expect(drawer).toContain("data-editor");
     expect(drawer).toContain('name="host"');
@@ -63,13 +65,13 @@ test("the issue form is one function: a canvas tab of its own and the drawer, ne
     const inDrawer = await ctx.fns.issues.gridView({ open: i.key, edit: true });
     expect(inDrawer).toContain(`value="${i.key}"`);
     expect(inDrawer).toContain("Save");
-    const view = await ctx.fns.issues.boardView({ project: "HYP", open: i.key });
+    const view = await ctx.fns.issues.boardView({ project: "GEN", open: i.key });
     expect(view).toContain("data-desc");
     expect(view).toContain("is-author");
 });
 
 test("save creates and edits: whole assignee and label lists, files to disk", async () => {
-    const made = await ctx.fns.issues.save({ project: "HYP", title: "Saved", body: "b", status: "In Review", priority: 2, labels: ["ui", "api"], assignees: [`agent:${agentId}`], due: "2034-01-02", files: [new File(["hello"], "note.txt")] });
+    const made = await ctx.fns.issues.save({ project: "GEN", title: "Saved", body: "b", status: "In Review", priority: 2, labels: ["ui", "api"], assignees: [`agent:${agentId}`], due: "2034-01-02", files: [new File(["hello"], "note.txt")] });
     expect(made.status).toBe("In Review");
     expect(made.labels).toEqual(["ui", "api"]);
     const files = await ctx.fns.issues.attachments({ key: made.key });
@@ -102,8 +104,8 @@ test("assignee search finds people and agents with faces, and leaves out who is 
 
 test("save route takes multipart with files and answers where to go", async () => {
     const fd = new FormData();
-    fd.set("project", "HYP"); fd.set("title", "Via save route"); fd.append("labels", "r1"); fd.append("assignees", `agent:${agentId}`);
-    fd.set("host", JSON.stringify({ fn: "issues.boardView", params: { project: "HYP" } }));
+    fd.set("project", "GEN"); fd.set("title", "Via save route"); fd.append("labels", "r1"); fd.append("assignees", `agent:${agentId}`);
+    fd.set("host", JSON.stringify({ fn: "issues.boardView", params: { project: "GEN" } }));
     fd.append("files", new File(["png?"], "shot.txt"));
     const r = await ctx.fns.procs.http.dispatch({ method: "POST", url: "/issues/save", body: fd, headers: csrf });
     expect(r.status).toBe(200);
@@ -231,7 +233,7 @@ test("views are @view and @live issues, so they open by address and refresh", as
 });
 
 test("form routes create, update, comment and move; a bad csrf token is refused", async () => {
-    expect((await post("/issues/new", { project: "HYP", title: "From the form" })).status).toBe(204);
+    expect((await post("/issues/new", { project: "GEN", title: "From the form" })).status).toBe(204);
     const made = (await ctx.fns.issues.list({ q: "From the form" }))[0];
     expect(made).toBeTruthy();
     expect((await post(`/issues/${made.key}/update`, { status: "In Review", addLabels: "x" })).status).toBe(204);

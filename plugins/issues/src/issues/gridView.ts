@@ -37,9 +37,10 @@ export default async function (ctx: Context, _session: Session | null, opts: {
 } = {}): Promise<string> {
     const ico = ctx.fns.issues.icons({});
     const { esc } = ico;
+    const project = opts.project ? await ctx.fns.issues.project({ project: opts.project }) : undefined;
     const projects = await ctx.fns.issues.projects({});
     const category = opts.category ?? "open";
-    const rows = await ctx.fns.issues.list({ project: opts.project, category: category === "all" ? undefined : category, assignee: opts.assignee, q: opts.q, limit: 1000 });
+    const rows = await ctx.fns.issues.list({ project: project?.projectId, category: category === "all" ? undefined : category, assignee: opts.assignee, q: opts.q, limit: 1000 });
     const people = await ctx.fns.issues.people({ refs: rows.flatMap(i => i.assignees) });
     const byProject = Object.fromEntries(projects.map(p => [p.projectId, p]));
     const order = ["started", "review", "todo", "backlog", "done", "canceled"];
@@ -100,7 +101,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const shown = new Set(rows.map(r => r.projectId)).size;
     const drawer = opts.open ? await ctx.fns.issues.drawer({ key: opts.open, host, edit: !!opts.edit, status: opts.status }) : "";
     return `<div class="is-view${drawer ? " is-has-drawer" : ""}">`
-        + ctx.fns.issues.toolbar({ view: "grid", host, project: opts.project ? projects.find(p => p.key === opts.project?.toUpperCase() || p.projectId === opts.project)?.key : undefined, projects, count: `${rows.length} issues · ${shown} ${shown === 1 ? "project" : "projects"}`, extra: search })
+        + ctx.fns.issues.toolbar({ view: "grid", host, project: project?.key, projects, count: `${rows.length} issues · ${shown} ${shown === 1 ? "project" : "projects"}`, extra: search })
         + `<div class="is-toolbar is-subbar">${views}<span class="is-grow"></span>${display}</div>`
         + (rows.length ? `<div class="is-list" data-move-url="/issues/move">${body}</div>` : `<div class="is-empty">No issues here yet.</div>`)
         + drawer + `</div>` + ctx.fns.ui.script({ target: "issues.board" }) + ctx.fns.ui.script({ target: "issues.form" });

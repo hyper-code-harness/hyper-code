@@ -13,6 +13,8 @@ beforeAll(async () => {
     ctx = await mkTestCtx({ env: { PROCS_PLUGINS: "./plugins" } });
     // The test template holds core migrations only; a plugin applies its own (the per-process copy is reset after the file).
     await (await import("./$migration_20331201120000_issues.ts")).default.up(ctx);
+    await (await import("./$migration_20331201120100_issue_key_compat.ts")).default.up(ctx);
+    await (await import("./$migration_20331201120200_issues_default_gen.ts")).default.up(ctx);
     // Who is calling: the tests switch between a person and agents without a real request or agent run.
     ctx.state.registry.issues.actor = async () => me;
     const u = await ctx.fns.auth.createUser({ name: "Nik", email: "nik@example.com", password: "password-123" });
@@ -26,8 +28,8 @@ afterAll(async () => { await ctx?.fns.procs.db.close?.({}); });
 test("create numbers issues per project from the counter, in the default project", async () => {
     const a = await ctx.fns.issues.create({ title: "First" });
     const b = await ctx.fns.issues.create({ title: "Second", priority: 1, labels: ["ui", "ui", "api"] });
-    expect(a.key).toBe("HYP-1");
-    expect(b.key).toBe("HYP-2");
+    expect(a.key).toBe("GEN-1");
+    expect(b.key).toBe("GEN-2");
     expect(a.status).toBe("Todo");
     expect(a.category).toBe("todo");
     expect(b.labels).toEqual(["ui", "api"]);

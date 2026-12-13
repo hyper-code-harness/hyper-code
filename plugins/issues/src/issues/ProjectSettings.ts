@@ -1,1 +1,1 @@
-export type ProjectSettings = { projectId: string; key: string; title: string; statuses: types.issues.StatusDef[] };
+export type ProjectSettings = { projectId: string; key: string; title: string; description: string | null; statuses: types.issues.StatusDef[] };

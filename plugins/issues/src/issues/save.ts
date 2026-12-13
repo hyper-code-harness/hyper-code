@@ -60,11 +60,11 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         const project = await ctx.fns.issues.project({ project: opts.project || undefined });
         const status = opts.status && project.statuses.some(s => s.name === opts.status) ? opts.status : undefined;
         key = (await ctx.fns.issues.create({
-            project: project.key, title, body: String(opts.body ?? ""), status, priority: Number(opts.priority ?? 0),
+            project: project.projectId, title, body: String(opts.body ?? ""), status, priority: Number(opts.priority ?? 0),
             labels, assignees, due: opts.due || undefined,
         })).key;
     }
     if (opts.removeFiles?.length) await ctx.fns.issues.detach({ key, names: opts.removeFiles });
     if (opts.files?.length) await ctx.fns.issues.attach({ key, files: opts.files });
-    return (await ctx.fns.issues.select({ where: "p.key || '-' || i.number = ?", params: [key] }))[0]!;
+    return (await ctx.fns.issues.select({ where: "issues.issue_key(p.key, p.legacy_hyp_through, i.number) = ?", params: [key] }))[0]!;
 }

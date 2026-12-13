@@ -34,8 +34,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const issues = await ctx.fns.issues.list({ project: project.projectId, limit: 1000 });
     const people = await ctx.fns.issues.people({ refs: issues.flatMap(i => i.assignees) });
     const comments = new Map((await ctx.fns.procs.db.select({
-        sql: "SELECT issue_id::int AS id, count(*)::int AS n FROM issues.comment WHERE deleted_at IS NULL AND issue_id = ANY(?::bigint[]) GROUP BY 1",
-        params: [issues.map(i => i.id)],
+        sql: "SELECT issue_id::int AS id, count(*)::int AS n FROM issues.comment WHERE deleted_at IS NULL AND issue_id IN (SELECT jsonb_array_elements_text(?::jsonb)::bigint) GROUP BY 1",
+        params: [JSON.stringify(issues.map(i => i.id))],
     }) as any[]).map(r => [r.id, r.n]));
     const card = (i: types.issues.Issue) => {
         const who = i.assignees.map(a => people[a]).filter(Boolean) as types.issues.Person[];

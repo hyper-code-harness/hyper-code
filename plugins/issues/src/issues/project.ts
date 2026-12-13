@@ -1,7 +1,7 @@
 /**
  * Resolves a project reference to its Issues settings, creating them on first use
  *
- * Accepts nothing (the built-in `default` project, key HYP), an Issues key (`HYP`), a Hyper project id or its slug.
+ * Accepts nothing (the built-in `default` project, key GEN, with HYP kept as an alias), an Issues key, a Hyper project id or its slug.
  * A Hyper project used for the first time gets a key derived from its slug and the default statuses.
  * @param opts.project Issues key, Hyper project id or slug; omitted means the default project.
  */
@@ -11,16 +11,18 @@ export default async function (ctx: Context, _session: Session | null, opts: {
 } = {}): Promise<types.issues.ProjectSettings> {
     const db = ctx.fns.procs.db;
     const ref = String(opts.project ?? "").trim() || "default";
+    const upper = ref.toUpperCase();
     const load = async (where: string, param: string) => (await db.select({
-        sql: `SELECT p.project_id AS "projectId", p.key, p.statuses, COALESCE(h.title, 'Default') AS title
+        sql: `SELECT p.project_id AS "projectId", p.key, p.statuses, CASE WHEN p.project_id = 'default' AND p.key = 'GEN' THEN 'Общие задачи' ELSE COALESCE(h.title, 'Default') END AS title,
+                     CASE WHEN p.project_id = 'default' AND p.key = 'GEN' THEN 'Общие задачи без отдельного проекта. Используется, если при создании не выбран проект. Задачи по ядру Hyper заводите в Hyper Core (HYPE)' END AS description
                 FROM issues.project p LEFT JOIN projects h ON h.id = p.project_id
                WHERE ${where}`, params: [param],
     }) as types.issues.ProjectSettings[])[0];
-    const found = await load("p.key = ?", ref.toUpperCase()) ?? await load("p.project_id = ?", ref);
+    const found = await load("p.key = ?", upper) ?? await load("p.project_id = ?", upper === "HYP" || upper === "GEN" ? "default" : ref);
     if (found) return found;
 
-    let projectId = "default", base = "HYP";
-    if (ref !== "default") {
+    let projectId = "default", base = "GEN";
+    if (ref !== "default" && upper !== "HYP" && upper !== "GEN") {
         const hyper = (await db.select({ sql: "SELECT id, slug, title FROM projects WHERE id = ? OR slug = ?", params: [ref, ref] }) as any[])[0];
         if (!hyper) throw new Error(`issues: unknown project ${ref}`);
         const again = await load("p.project_id = ?", hyper.id);
@@ -30,6 +32,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     }
     for (let i = 0; i < 100; i++) {
         const key = i === 0 ? base : `${base.slice(0, 8)}${i + 1}`;
+        if (projectId !== "default" && (key === "GEN" || key === "HYP")) continue;
+        if (projectId === "default" && i > 0) break; // GEN is reserved; a collision needs an explicit resolution.
         const rows = await db.select({
             sql: `INSERT INTO issues.project (project_id, key, statuses) VALUES (?, ?, ?::jsonb)
                   ON CONFLICT DO NOTHING RETURNING project_id`,

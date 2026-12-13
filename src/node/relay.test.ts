@@ -43,7 +43,8 @@ describe("node.relay", () => {
             ctx.state.procs = { http: { server: { server: { timeout: (req: Request, seconds: number) => { if (seconds === 0) lifted.push(req); } } } } };
             const req = new Request("http://host/v1/anthropic", { method: "POST", body: JSON.stringify({ model: "claude-x", stream }) });
             expect((await ctx.fns.node.relay({ req, api: "anthropic" })).status).toBe(200);
-            expect(connectMs).toBe(stream ? undefined : 250000);
+            if (stream) expect(connectMs).toBeUndefined();
+            else expect(connectMs).toBe(250000);
             expect(lifted).toEqual(stream ? [] : [req]);
         });
     }

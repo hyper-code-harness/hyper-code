@@ -74,6 +74,8 @@
       "h2": {}
     },
     "modules": {
+      "diagrams": {},
+      "svg": {},
       "browser": {},
       "brave": {},
       "websearch": {},

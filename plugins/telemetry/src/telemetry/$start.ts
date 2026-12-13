@@ -20,6 +20,16 @@ export default async function (ctx: Context, _session: Session | null, _opts?: {
     }, every);
     timer.unref?.();
 
+    // ps/ioreg/statfs/Powerlog run in one Worker off the main thread; it must
+    // exist before the first process sample so that sample reads its snapshot.
+    await ctx.fns.telemetry.collectorStart({}).catch((error: any) =>
+        ctx.fns.procs.log.warn({ event: "telemetry.collector.failed", msg: String(error?.message ?? error) }));
+
+    // Process health once a minute. processTimer clears any earlier handle, so
+    // a second $start (or a REPL call) never leaves two samplers running.
+    await ctx.fns.telemetry.processTimer({}).catch((error: any) =>
+        ctx.fns.procs.log.warn({ event: "telemetry.process.failed", msg: String(error?.message ?? error) }));
+
     ctx.fns.procs.log.info({ event: "telemetry.storage.started", msg: `paging every ${Math.round(every / 1000)}s`, compacted: first?.compacted ?? 0 });
     return { timer, maintainMs: every };
 }

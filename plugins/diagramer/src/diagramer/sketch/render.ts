@@ -20,7 +20,7 @@ export default async function (
         /** Arrows from diagramer.sketch.arrow. @default [] */
         arrows?: types.diagramer.sketch.Link[];
         /** Colour theme: ibm, pastel, mono or dark. @default "ibm" */
-        theme?: "ibm" | "pastel" | "mono" | "dark";
+        theme?: "ibm" | "pastel" | "mono" | "dark" | "samurai";
         /** Title font size in px. @default 16 @minimum 12 @maximum 24 */
         fontSize?: number;
         /** How far the sheet may grow past its natural size to fill the board. @default 2 @minimum 1 @maximum 4 */

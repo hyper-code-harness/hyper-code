@@ -4,6 +4,8 @@ export type Theme = {
     ink: string;
     muted: string;
     line: string;
+    /** Flat corporate look (samurai): borderless cards with coloured titles, framed boxes with spaced capital titles, dashed arrows. */
+    flat?: boolean;
     tones: Record<types.diagramer.sketch.Tone, [fill: string, stroke: string]>;
     /** Title font size, px. */
     fs: number;

@@ -10,7 +10,7 @@ export default function (
     session: Session | null,
     opts: {
         /** Sketch colour theme. @default "ibm" */
-        theme?: "ibm" | "pastel" | "mono" | "dark";
+        theme?: "ibm" | "pastel" | "mono" | "dark" | "samurai";
         /** Base font size in px. @default 15 @minimum 10 @maximum 24 */
         fontSize?: number;
     },

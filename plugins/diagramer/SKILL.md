@@ -30,10 +30,33 @@ const html = g.render({ sheet: "backend", layout: L, wires });
 
 - **Pieces:** `chip` (filled block, label + note), `drum` (storage cylinder), `text` (caption), `box` (titled frame that fits around its body; `w`/`h` to force a size), `space`.
 - **Composition:** `row`, `col` (gap, align), `wrap` (flow to a width), `tree` (parent centred over children), `free` (your own offsets when the picture is not a tree). `gap({ label })` gives exactly the space a labelled arrow needs.
+- **Grid of big cells:** `matrix({ rows, cols, cells: [{ piece, row, col, rowSpan?, colSpan? }], cell: 6, gutter: 1 })` — two meaning axes (ranks × modules, lanes × steps, stages × branches, a 12-column dashboard). Every column, row and gutter is whole cells (6 steps = 48 px), chips and drums stretch to fill their cell, rows/columns get labels and pale bands. Draw with `render({ …, grid: 6 })` to show the cell lines. Prefer it to hand offsets whenever the picture is a table of meanings.
 - **Layout:** `layout({ root, hints })` — everything on a grid of 8 px steps. Hints move single pieces: `under` (centre under/over another), `align` (one line on an axis). A hint that drags a piece into another is reported by `check`.
 - **Arrows:** `link` (one arrow, label on its longest segment), `fan` (one to many: trunk, bus, drops). Point arrows at the piece you mean; to enter a framed group, target the inner group rather than a chip behind its title.
 - **Self-check:** `check` → sentences ("arrow connect crosses the title of Backends"); `report` → the same as data (rectangles, overlap, shift that clears it, advice). Always fix until `check` is empty — the examples test fails on any problem.
 - **Ids:** give `id` to every piece someone may point at — it becomes `data-widget-id="<sheet>.<id>"`; ids are unique per sheet (`render` throws on duplicates). Every piece, group and arrow also takes `widgetId`: a full Wireframer widget id written verbatim (no sheet prefix), the same as `widgetId` of the `w.*` kit. `selectable` keeps any `data-widget-id` already present in the SVG, so kit markup and hand-tagged SVG mix with diagram parts.
+
+## Helpers: one style for a whole sheet
+
+`diagramer.draw.helpers({ sheet: d.id })` gives a short vocabulary over the engine, so every card on a sheet has the same font, outline and black text and you never route arrows by hand:
+
+- `card(label, note?, { tone, w, id })` — a thing; `store(...)` — a cylinder (volume, etcd, DB); `text(s, { width })` — a caption.
+- `frame(title, body, { tone })` — outer pale area, title above (Internet, Control plane).
+- `group(title, items, { tone, row? })` — inner outlined group (a node, a ReplicaSet).
+- `row(items, gap?, align?)`, `col(...)` — `gap` is steps or **the arrow label** that crosses it (`row([api, etcd], "stores")`), so labels always fit. `space(w, h)`, `tree(parent, children)`.
+- `arrow(from, to, { label, both, dashed, straight })` and `fan(from, to[])` — declare arrows by variables before layout; `straight` draws one straight line at the middle of the narrower piece (frame → card in another frame).
+- `done(root, { hints? })` → `{ html, problems }`: layout, routing, `check` and render; problems are appended in red.
+
+```ts
+const h = ctx.fns.diagramer.draw.helpers({ sheet: d.id });
+const api = h.card("kube-apiserver", "REST", { tone: "purple", id: "api" });
+const etcd = h.store("etcd", "state", { tone: "purple", id: "etcd" });
+const plane = h.frame("Control plane", h.row([api, etcd], "stores"), { tone: "purple" });
+h.arrow(api, etcd, { label: "stores" });
+return d.board({ title: "Control plane", body: h.done(plane).html });
+```
+
+Tones carry meaning: blue — outside/clients, purple — control plane, red — workloads/objects, green — nodes, storage, healthy, yellow — notes, neutral — old or inactive. Full examples: `diagrams/kubernetes/boards/cluster.ts`, `deployment.ts`.
 
 ## On a Wireframer board
 

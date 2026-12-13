@@ -77,3 +77,22 @@ test("widgetId is written verbatim as data-widget-id on pieces, groups and wires
     expect(kept).not.toContain("s.n1");
     expect(kept).toContain(`data-widget-id="s.n2"`);
 });
+
+test("matrix puts pieces into whole cells: tracks, gutters, spans, labels and bands are multiples of the cell", async () => {
+    const { default: matrix } = await import("./matrix");
+    const { default: text } = await import("./text");
+    const mctx: any = { fns: { ...ctx.fns, diagramer: { ...ctx.fns.diagramer, draw: { ...ctx.fns.diagramer.draw, text: (o: any) => text(mctx, null, o) } } } };
+    const a = c("agent.run"), b = c("a rather long chip label"), db = c("Postgres");
+    const m = matrix(mctx, null, { rows: ["UI", "Data"], cols: ["Agents", "Canvas"], cell: 6, cells: [
+        { piece: a, row: "UI", col: "Agents" }, { piece: b, row: 0, col: 1 }, { piece: db, row: "Data", col: 0, colSpan: 2 }] });
+    const at = (p: any) => m.children!.find(x => x.piece === p)!;
+    const L = layout(ctx, null, { root: m, margin: 0 });
+    const bx = (p: any) => L.boxes.get(p)!;
+    expect(bx(db).w).toBeGreaterThan(bx(a).w + bx(b).w); // a span covers both columns and the gutter
+    expect(at(b).x - at(a).x).toBeGreaterThan(0);
+    expect(m.w % 6).toBe(0); expect(m.h % 6).toBe(0);
+    expect(m.children!.filter(x => x.piece.kind === "band").length).toBe(2);
+    expect(report(ctx, null, { layout: L, wires: [] }).length).toBe(0); // bands may sit under pieces
+    expect(() => matrix(mctx, null, { cols: ["A"], cells: [{ piece: c("x"), row: 0, col: "B" }] })).toThrow(/no column named "B"/);
+    expect(render(ctx, null, { sheet: "s", layout: L, grid: 6 })).toContain('stroke-opacity="0.18"');
+});

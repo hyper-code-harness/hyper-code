@@ -23,7 +23,7 @@ export default function (
     const r2 = (v: number) => Math.round(v * 100) / 100;
     const rr = (r: R): R => ({ x: r2(r.x), y: r2(r.y), w: r2(r.w), h: r2(r.h) });
     const name = (p: P): string => p.id ?? (p.label ? p.label.split("\n")[0]! : p.kind);
-    const visible = L.order.filter(p => p.kind !== "group" && p.kind !== "space");
+    const visible = L.order.filter(p => p.kind !== "group" && p.kind !== "space" && p.kind !== "band");
     const ancestors = (p: P) => { const s = new Set<P>(); for (let q = L.parent.get(p); q; q = L.parent.get(q)) s.add(q); return s; };
     const anc = new Map(visible.map(p => [p, ancestors(p)]));
     const box = (p: P) => L.boxes.get(p)!;

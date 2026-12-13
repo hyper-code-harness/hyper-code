@@ -44,8 +44,20 @@ export default function (
         return b;
     };
     const A = boxOf(opts.from), Bx = boxOf(opts.to);
+    // Inside a matrix a point along a side lands on a cell edge or a cell centre, so wires follow the cell grid.
+    const gridOf = (e: types.diagramer.draw.End) => {
+        for (let p: types.diagramer.draw.Piece | undefined = pieceOf(e); p; p = opts.layout.parent.get(p))
+            if (p.cell) { const o = opts.layout.boxes.get(p)!; return { step: p.cell / 2, ox: o.x, oy: o.y }; }
+        return { step: 0.5, ox: 0, oy: 0 };
+    };
+    const G = gridOf(opts.from);
+    const snapIn = (v: number, o: number, lo: number, hi: number) => {
+        const s = o + Math.round((v - o) / G.step) * G.step;
+        return s > lo && s < hi ? s : Math.round(v * 2) / 2;
+    };
+    const snapX = (v: number, b: B) => snapIn(v, G.ox, b.x, b.x + b.w), snapY = (v: number, b: B) => snapIn(v, G.oy, b.y, b.y + b.h);
     const pt = (b: B, side: string, at = 0.5, dx = 0, dy = 0): [number, number] =>
-        [(side === "w" ? b.x : side === "e" ? b.x + b.w : b.x + b.w * at) + dx, (side === "n" ? b.y : side === "s" ? b.y + b.h : b.y + b.h * at) + dy];
+        [(side === "w" ? b.x : side === "e" ? b.x + b.w : snapX(b.x + b.w * at, b)) + dx, (side === "n" ? b.y : side === "s" ? b.y + b.h : snapY(b.y + b.h * at, b)) + dy];
     const explicit = (e: types.diagramer.draw.End) => ("side" in e && !("kind" in e) ? e : null);
     const ea = explicit(opts.from), eb = explicit(opts.to);
     const below = Bx.y >= A.y + A.h, above = Bx.y + Bx.h <= A.y, right = Bx.x >= A.x + A.w;
@@ -54,11 +66,20 @@ export default function (
     const ox0 = Math.max(A.x, Bx.x), ox1 = Math.min(A.x + A.w, Bx.x + Bx.w), oy0 = Math.max(A.y, Bx.y), oy1 = Math.min(A.y + A.h, Bx.y + Bx.h);
     let p: [number, number], q: [number, number];
     if (ea) p = pt(A, ea.side, ea.at, ea.dx, ea.dy);
-    else if (vertical) p = eb == null && ox1 - ox0 >= 1 && !opts.route ? [(ox0 + ox1) / 2, below ? A.y + A.h : A.y] : pt(A, below ? "s" : "n");
-    else p = eb == null && oy1 - oy0 >= 1 && !opts.route ? [right ? A.x + A.w : A.x, (oy0 + oy1) / 2] : pt(A, right ? "e" : "w");
+    else if (vertical) p = eb == null && ox1 - ox0 >= 1 && !opts.route ? [snapIn((ox0 + ox1) / 2, G.ox, ox0, ox1), below ? A.y + A.h : A.y] : pt(A, below ? "s" : "n");
+    else p = eb == null && oy1 - oy0 >= 1 && !opts.route ? [right ? A.x + A.w : A.x, snapIn((oy0 + oy1) / 2, G.oy, oy0, oy1)] : pt(A, right ? "e" : "w");
     if (eb) q = pt(Bx, eb.side, eb.at, eb.dx, eb.dy);
     else if (vertical) q = ea == null && ox1 - ox0 >= 1 && !opts.route ? [p[0], below ? Bx.y : Bx.y + Bx.h] : pt(Bx, below ? "n" : "s");
     else q = ea == null && oy1 - oy0 >= 1 && !opts.route ? [right ? Bx.x : Bx.x + Bx.w, p[1]] : pt(Bx, right ? "w" : "e");
+    // One end pinned, the other free: the free end lines up with the pinned one when the box allows, so the wire stays straight.
+    if (!opts.route && vertical && (ea == null) !== (eb == null)) {
+        if (ea && q[0] !== p[0] && p[0] > Bx.x && p[0] < Bx.x + Bx.w) q = [p[0], q[1]];
+        if (eb && p[0] !== q[0] && q[0] > A.x && q[0] < A.x + A.w) p = [q[0], p[1]];
+    }
+    if (!opts.route && !vertical && (ea == null) !== (eb == null)) {
+        if (ea && q[1] !== p[1] && p[1] > Bx.y && p[1] < Bx.y + Bx.h) q = [q[0], p[1]];
+        if (eb && p[1] !== q[1] && q[1] > A.y && q[1] < A.y + A.h) p = [p[0], q[1]];
+    }
     const route = opts.route ?? (p[0] === q[0] || p[1] === q[1] ? "-" : vertical ? "|-|" : "-|-");
     const pts: Array<[number, number]> = [p];
     if (route === "|-") pts.push([p[0], q[1]]);

@@ -9,6 +9,8 @@
  * @param opts.tone Fill from the sketch theme. @default "green"
  * @param opts.font Label font size in px. @default 15 @minimum 8 @maximum 40
  * @param opts.w Minimum width in grid steps (1 step = 8 px).
+ * @param opts.outline Solid outline in its tone on a white fill instead of a pale fill (samurai theme) — for cards inside a filled group. @default false
+ * @param opts.blackText Text in black (theme ink) instead of the tone colour; the fill and outline keep the tone. @default false
  * @param opts.noteWidth Wrap the note to this width in grid steps. @minimum 5
  */
 export default function (
@@ -31,6 +33,10 @@ export default function (
         w?: number;
         /** Wrap the note to this width in grid steps. @minimum 5 */
         noteWidth?: number;
+        /** Solid outline in its tone on a white fill instead of a pale fill (samurai theme) — for cards inside a filled group. @default false */
+        outline?: boolean;
+        /** Text in black (theme ink) instead of the tone colour; the fill and outline keep the tone. @default false */
+        blackText?: boolean;
     },
 ): types.diagramer.draw.Piece {
     const c = ctx.fns.diagramer.draw.chip({ ...opts, tone: opts.tone ?? "green" });

@@ -10,6 +10,8 @@
  * @param opts.font Label font size in px. @default 15 @minimum 8 @maximum 40
  * @param opts.w Minimum width in grid steps (1 step = 8 px).
  * @param opts.h Minimum height in grid steps.
+ * @param opts.blackText Text in black (theme ink) instead of the tone colour; the fill and outline keep the tone. @default false
+ * @param opts.outline Solid outline in its tone on a white fill instead of a pale fill (samurai theme) — for cards inside a filled group. @default false
  * @param opts.noteWidth Wrap the note to this width in grid steps. @minimum 5
  */
 export default function (
@@ -34,6 +36,10 @@ export default function (
         h?: number;
         /** Wrap the note to this width in grid steps. @minimum 5 */
         noteWidth?: number;
+        /** Solid outline in its tone on a white fill instead of a pale fill (samurai theme) — for cards inside a filled group. @default false */
+        outline?: boolean;
+        /** Text in black (theme ink) instead of the tone colour; the fill and outline keep the tone. @default false */
+        blackText?: boolean;
     },
 ): types.diagramer.draw.Piece {
     const S = 8;
@@ -43,5 +49,5 @@ export default function (
     const padX = Math.round(font * 0.8), padY = Math.round(font * 0.45);
     const w = Math.max(opts.w ?? 0, Math.ceil((Math.max(l.w, n?.w ?? 0) + 2 * padX) / S));
     const h = Math.max(opts.h ?? 0, Math.ceil((l.h + (n ? n.h + 2 : 0) + 2 * padY) / S));
-    return { kind: "chip", w, h, label: opts.label, note: n?.lines.join("\n"), id: opts.id, widgetId: opts.widgetId, tone: opts.tone, font };
+    return { kind: "chip", w, h, label: opts.label, note: n?.lines.join("\n"), id: opts.id, widgetId: opts.widgetId, tone: opts.tone, font, ...(opts.outline ? { outline: true } : {}), ...(opts.blackText ? { blackText: true } : {}) };
 }

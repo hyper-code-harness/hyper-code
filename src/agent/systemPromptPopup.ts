@@ -1,38 +1,54 @@
+type Model = Parameters<Context["fns"]["agent"]["systemPromptPopupDraw"]>[0];
+type Opts = {
+    /** Chat whose system prompt is shown or switched. */
+    agentId: string;
+    /** Switch the chat to this prompt first. */
+    name?: string;
+    /** Return the model instead of drawing it — a test reads the words, not the HTML (docs/draw-functions.md). @default false */
+    onlyModel?: boolean;
+};
+
 /**
  * The chat panel's System prompt popup: which named base prompt the chat runs on, and a picker to switch it.
  *
  * Opened from the Context card. Without `name` it shows the current prompt, the choices and their text; with
  * `name` it switches the chat (agent.setSystemPrompt) and shows the result. The switch applies from the next turn.
+ *
+ * The main function of the pair (docs/draw-functions.md): it answers agent.systemPromptPopupDraw of the model as
+ * the popup's HTML; with `onlyModel: true` it returns the model itself, after switching when asked.
  * @param opts.agentId Chat whose system prompt is shown or switched.
  * @param opts.name Switch the chat to this prompt first.
+ * @param opts.onlyModel Return the model instead of drawing it. @default false
  */
-export default async function (ctx: Context, _session: Session | null, opts: {
-    /** Chat whose system prompt is shown or switched. */
-    agentId: string;
-    /** Switch the chat to this prompt first. */
-    name?: string;
-}): Promise<Response> {
-    const esc = (s: unknown) => ctx.fns.w.escape({ text: s });
-    const id = String(opts.agentId ?? "");
-    const reply = (html: string) => new Response(ctx.fns.ui.popupContent({ title: "System prompt", html }), { headers: { "content-type": "text/html; charset=utf-8" } });
-    let notice = "";
-    if (opts.name) {
-        try { await ctx.fns.agent.setSystemPrompt({ id, name: String(opts.name) }); notice = `<p class="text-xs text-success">Switched to ${esc(opts.name)}. It applies from the next turn.</p>`; }
-        catch (error: any) { notice = `<p class="text-xs text-error">${esc(error?.message ?? error)}</p>`; }
+export default function (ctx: Context, session: Session | null, opts: Opts & { onlyModel: true }): Promise<Model>;
+export default function (ctx: Context, session: Session | null, opts: Opts & { onlyModel?: false }): Promise<Response>;
+export default async function (ctx: Context, _session: Session | null, opts: Opts): Promise<Response | Model> {
+    const model = await read();
+    return opts.onlyModel ? model : new Response(ctx.fns.agent.systemPromptPopupDraw(model), { headers: { "content-type": "text/html; charset=utf-8" } });
+
+    async function read(): Promise<Model> {
+        const id = String(opts.agentId ?? "");
+        let notice: NonNullable<Model["prompt"]>["notice"];
+        if (opts.name) {
+            try { await ctx.fns.agent.setSystemPrompt({ id, name: String(opts.name) }); notice = { tone: "success", text: `Switched to ${opts.name}. It applies from the next turn.` }; }
+            catch (error: any) { notice = { tone: "error", text: String(error?.message ?? error) }; }
+        }
+        const agent = (ctx.state as any).agent?.[id] ?? await ctx.fns.session.load({ id });
+        if (!agent) return { agentId: id, problem: `No chat ${id}.` };
+        const base = await ctx.fns.agent.systemPromptBase({ agent });
+        const prompts = await ctx.fns.agent.systemPrompts({ agentId: id });
+        const current = base.source === "custom" ? "__custom" : base.name;
+        return { agentId: id, prompt: {
+            current: base.source === "custom" ? "own text" : base.name,
+            options: [
+                ...prompts.map(p => ({ value: p.name, label: `${p.title}${p.source === "builtin" ? "" : p.source === "project" ? " · project" : " · mine"} · ${p.tokens.toLocaleString("en-US")}t`, selected: p.name === current })),
+                // A text given when the chat was made is no named prompt: the picker only says so.
+                ...(current === "__custom" ? [{ value: "", label: "Own text given at creation", selected: true, disabled: true }] : []),
+            ],
+            tokens: Math.ceil(base.text.length / 4).toLocaleString("en-US"),
+            text: base.text,
+            ...(notice ? { notice } : {}),
+            ...(base.missing ? { missing: base.missing } : {}),
+        } };
     }
-    const agent = (ctx.state as any).agent?.[id] ?? await ctx.fns.session.load({ id });
-    if (!agent) return reply(`<p class="text-sm text-error">No chat ${esc(id)}.</p>`);
-    const base = await ctx.fns.agent.systemPromptBase({ agent });
-    const prompts = await ctx.fns.agent.systemPrompts({ agentId: id });
-    const current = base.source === "custom" ? "__custom" : base.name;
-    const options = prompts.map(p => `<option value="${esc(p.name)}"${p.name === current ? " selected" : ""}>${esc(p.title)}${p.source === "builtin" ? "" : p.source === "project" ? " · project" : " · mine"} · ${p.tokens.toLocaleString("en-US")}t</option>`).join("")
-        + (current === "__custom" ? `<option value="" selected disabled>Own text given at creation</option>` : "");
-    const missing = base.missing ? `<p class="text-xs text-warning">"${esc(base.missing)}" no longer exists; the chat runs on full.</p>` : "";
-    return reply(`<form hx-popup="agent.systemPromptPopup" hx-popup-params='${esc(JSON.stringify({ agentId: id }))}' class="space-y-3">
-${notice}${missing}
-<p class="text-sm">This chat runs on <b>${esc(base.source === "custom" ? "own text" : base.name)}</b>. Switching restarts the provider's prompt cache once.</p>
-<select name="name" class="select select-bordered w-full bg-base-100">${options}</select>
-<div>${ctx.fns.w.button({ label: "Switch", tone: "primary", size: "md", submit: true, marks: { action: "switch-system-prompt" } })}</div>
-<details class="rounded-md border border-base-300"><summary class="cursor-pointer px-3 py-2 text-sm">Current text · ${Math.ceil(base.text.length / 4).toLocaleString("en-US")}t</summary><pre class="max-h-96 overflow-auto border-t border-base-300 bg-base-200 p-3 text-2xs whitespace-pre-wrap">${esc(base.text)}</pre></details>
-</form>`);
 }

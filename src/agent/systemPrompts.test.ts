@@ -78,7 +78,10 @@ test("launch paths carry the name: ui.createAgent and the chat popup switch", as
     const ctx: any = await mkTestCtx();
     const made = await ctx.fns.ui.createAgent({ systemPromptName: "lean", open: false });
     expect((await ctx.fns.session.load({ id: made.id })).systemPromptName).toBe("lean");
-    const res = await ctx.fns.agent.systemPromptPopup({ agentId: made.id, name: "full" });
-    expect(await res.text()).toContain("Switched to full");
+    // The popup as its model (docs/draw-functions.md): it says what the switch did and marks the prompt now in use.
+    const popup = await ctx.fns.agent.systemPromptPopup({ agentId: made.id, name: "full", onlyModel: true });
+    expect(popup.prompt).toMatchObject({ current: "full", notice: { tone: "success", text: "Switched to full. It applies from the next turn." } });
+    expect(popup.prompt.options.filter((o: any) => o.selected).map((o: any) => o.value)).toEqual(["full"]);
+    expect(await (await ctx.fns.agent.systemPromptPopup({ agentId: made.id })).text()).toBe(ctx.fns.agent.systemPromptPopupDraw({ ...popup, prompt: { ...popup.prompt, notice: undefined } }));
     expect((await ctx.fns.session.load({ id: made.id })).systemPromptName).toBe("full");
 });

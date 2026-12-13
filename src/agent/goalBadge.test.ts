@@ -7,32 +7,31 @@ test("the message box always has the goal's target button — grey without an ac
     const ctx: any = await mkTestCtx();
     const agent = await ctx.fns.agent.start({ model: "mock:test" });
     const id = agent.id;
-    // The button as its model (docs/draw-functions.md): the words, the state and the colour, not the markup.
+    // Both as their models (docs/draw-functions.md): the words, the states and the colour, not the markup.
     const badge = () => ctx.fns.agent.goalBadge({ agentId: id, onlyModel: true });
-    const popup = async (params: Record<string, unknown> = {}) => await (await ctx.fns.agent.goalPopup({ agentId: id, ...params })).text();
+    const popup = (params: Record<string, unknown> = {}) => ctx.fns.agent.goalPopup({ agentId: id, onlyModel: true, ...params });
     // The message box the button sits in, as its model (chat.composer gathers its parts' models).
     const box = () => ctx.fns.chat.composer({ agentId: id, onlyModel: true });
-    // The colour of the icon is its tone: absent = grey (the plain icon button colour), info = blue, an active goal.
-    // The buttons of the form, in order, as "action:label"; and its one-line state.
-    const buttons = (html: string) => [...html.matchAll(/<button[^>]*name="action" value="(\w+)"[^>]*>(?:<i[^>]*><\/i>)?<span>([^<]*)/g)].map(m => `${m[1]}:${m[2]}`);
-    const now = (html: string) => (/data-goal-now>.*<span class="min-w-0">([^<]*)<\/span><\/p>/s.exec(html)?.[1] ?? "");
+    // What the form says: its state, the line about the goal now, and its buttons in order as "action:label".
+    const form = async () => { const f = (await popup()).form; return { state: f.state, now: f.now?.text, buttons: f.buttons.map((b: any) => `${b.action}:${b.label}`), remove: f.remove }; };
 
     // No goal: the icon is there all the same, grey, and opens the form — one field and Start.
     expect(await badge()).toEqual({ agentId: id, status: "none", label: "No goal — click to set one" });
     expect((await box())!.goal).toEqual(await badge());
-    let html = await popup();
-    expect(html).toContain('data-goal-state="new"');
-    expect(html).toContain("Done when…");
-    expect(buttons(html)).toEqual(["start:Start", "save:Save without starting"]);
-    expect(now(html)).toBe("");
+    expect(await popup()).toEqual({ agentId: id, form: {
+        state: "new", statement: "", remove: false, iterations: "3", steps: ["1", "2", "3", "5", "10"],
+        buttons: [
+            { action: "start", label: "Start", tone: "primary", title: "The agent starts working toward the goal now — ⌘/Ctrl+Enter" },
+            { action: "save", label: "Save without starting", tone: "ghost", title: "Keep the text for later" },
+        ],
+    } });
 
-    // Start with nothing written is refused in place; nothing is saved.
-    html = await popup({ action: "start", statement: "  " });
-    expect(html).toContain("Write the goal first.");
+    // Start with nothing written is refused in place, with what was typed kept; nothing is saved.
+    expect((await popup({ action: "start", statement: "  " })).form).toMatchObject({ notice: "Write the goal first.", statement: "  " });
     expect(agent.goal ?? null).toBeNull();
 
-    // Start: the goal is saved and running, and the popup closes (an empty answer).
-    expect(await popup({ action: "start", statement: "ship the release", iterations: "5" })).toBe("");
+    // Start: the goal is saved and running, and the popup closes — no model, an empty answer.
+    expect(await popup({ action: "start", statement: "ship the release", iterations: "5" })).toBeNull();
     expect(agent.goal).toMatchObject({ statement: "ship the release", enabled: true, maxIterations: 5 });
     const active = await badge();
     expect(active).toEqual({ agentId: id, status: "active", tone: "info", label: "Goal active: ship the release — click to edit" });
@@ -45,29 +44,25 @@ test("the message box always has the goal's target button — grey without an ac
     expect(await res.text()).toBe(icon);
 
     // Running: the form says so and offers Save, Pause, Remove; the limit shows what was chosen.
-    html = await popup();
-    expect(html).toContain('data-goal-state="running"');
-    expect(html).toContain("ship the release</textarea>");
-    expect(buttons(html)).toEqual(["save:Save", "pause:Pause", "remove:Remove"]);
-    expect(now(html)).toBe("Running. The checker looks each time the agent wants to stop.");
-    expect(html).toMatch(/<option value="5" selected/);
+    const running = await popup();
+    expect(running.form).toMatchObject({ state: "running", statement: "ship the release", iterations: "5", steps: ["1", "2", "3", "5", "10"] });
+    expect(await form()).toEqual({ state: "running", now: "Running. The checker looks each time the agent wants to stop.", buttons: ["save:Save", "pause:Pause"], remove: true });
+    // What the popup shows is exactly that model, drawn.
+    expect(await (await ctx.fns.agent.goalPopup({ agentId: id })).text()).toBe(ctx.fns.agent.goalPopupDraw(running));
     // The checker's last verdict is the state line.
     await ctx.fns.agent.recordGoalCheck({ agent, check: { status: "continue", reason: "tests are still red" } });
-    expect(now(await popup())).toBe("Running. Last check: continue — tests are still red");
+    expect((await form()).now).toBe("Running. Last check: continue — tests are still red");
     // Save keeps it running and only changes the text.
-    expect(await popup({ action: "save", statement: "ship the release today", iterations: "5" })).toBe("");
+    expect(await popup({ action: "save", statement: "ship the release today", iterations: "5" })).toBeNull();
     expect(agent.goal).toMatchObject({ statement: "ship the release today", enabled: true });
 
     // Pause: the goal stays, the icon goes grey, the form offers Resume.
-    expect(await popup({ action: "pause", statement: "ship the release today", iterations: "5" })).toBe("");
+    expect(await popup({ action: "pause", statement: "ship the release today", iterations: "5" })).toBeNull();
     expect(agent.goal).toMatchObject({ statement: "ship the release today", enabled: false });
     expect(await badge()).toEqual({ agentId: id, status: "paused", label: "Goal paused: ship the release today — click to edit" });
-    html = await popup();
-    expect(html).toContain('data-goal-state="paused"');
-    expect(buttons(html)).toEqual(["start:Resume", "save:Save without starting", "remove:Remove"]);
-    expect(now(html)).toBe("Paused. Start to continue.");
+    expect(await form()).toEqual({ state: "paused", now: "Paused. Start to continue.", buttons: ["start:Resume", "save:Save without starting"], remove: true });
     // Save without starting keeps it paused.
-    expect(await popup({ action: "save", statement: "ship the release", iterations: "3" })).toBe("");
+    expect(await popup({ action: "save", statement: "ship the release", iterations: "3" })).toBeNull();
     expect(agent.goal).toMatchObject({ statement: "ship the release", enabled: false, maxIterations: 3 });
 
     // The checker gave up: grey, with its reason; Start again.
@@ -75,26 +70,22 @@ test("the message box always has the goal's target button — grey without an ac
     await ctx.fns.agent.recordGoalCheck({ agent, check: { status: "needs_user", reason: "waiting for the release notes" } });
     await ctx.fns.agent.setGoal({ id, statement: "ship the release", iterations: 3, enabled: false });
     expect(await badge()).toEqual({ agentId: id, status: "needs-user", label: "Goal needs user: ship the release — click to edit" });
-    html = await popup();
-    expect(html).toContain('data-goal-state="stopped"');
-    expect(now(html)).toBe("Stopped: needs user — waiting for the release notes");
-    expect(buttons(html)).toEqual(["start:Start again", "save:Save without starting", "remove:Remove"]);
+    expect(await form()).toEqual({ state: "stopped", now: "Stopped: needs user — waiting for the release notes", buttons: ["start:Start again", "save:Save without starting"], remove: true });
 
     // Reached by the checker.
     await ctx.fns.agent.setGoal({ id, statement: "ship the release", iterations: 3, enabled: true });
     await ctx.fns.agent.recordGoalCheck({ agent, check: { status: "achieved", reason: "released" } });
     expect(await badge()).toEqual({ agentId: id, status: "reached", label: "Goal reached: ship the release — click to edit" });
-    html = await popup();
-    expect(html).toContain('data-goal-state="reached"');
-    expect(now(html)).toBe("Reached — released");
+    expect(await form()).toMatchObject({ state: "reached", now: "Reached — released" });
 
-    // Removed: back to the grey "no goal" icon.
-    expect(await popup({ action: "remove" })).toBe("");
+    // Removed: back to the grey "no goal" icon; the popup's answer is empty, which closes it.
+    expect(await (await ctx.fns.agent.goalPopup({ agentId: id, action: "remove" })).text()).toBe("");
     expect(agent.goal).toBeNull();
     expect(await badge()).toEqual({ agentId: id, status: "none", label: "No goal — click to set one" });
-    // A chat that does not exist has no button.
+    // A chat that does not exist has no button, and its popup says so.
     expect(await ctx.fns.agent.goalBadge({ agentId: "no-such-chat", onlyModel: true })).toBeNull();
     expect(await ctx.fns.agent.goalBadge({ agentId: "no-such-chat" })).toBe("");
+    expect(await ctx.fns.agent.goalPopup({ agentId: "no-such-chat", onlyModel: true })).toEqual({ agentId: "no-such-chat", problem: "No chat no-such-chat." });
 });
 
 test("the active goal is part of the agent's world state, with the checker's last verdict", async () => {

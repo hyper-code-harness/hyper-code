@@ -166,7 +166,13 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
 A function the app popup opens answers a `Response`, not a string: its draw returns the popup's HTML
 (`ui.popupContent` of the body), the main function wraps it — and answers 404 for a model that is `null`
 (`chat.renamePopup`, `agent.effortPicker`). One that also applies a change does it first and then says the model
-(`agent.planPopup`: `onlyModel` gives the list after the change, `null` where the popup closes instead).
+(`agent.planPopup`, `agent.goalPopup`: `onlyModel` gives the model after the change, `null` where the popup closes
+instead).
+
+What a popup says when it cannot show its content — "Not your chat.", "No job j_9 in this chat." — is a field of
+the model too (`problem`), drawn in place of the content: the refusal is a word the main function chose, and a test
+reads it as one (`agent.teamPopup`, `jobs.popup`). A notice about what the last action did (`notice`: "Stopped
+j_12.") arrives as plain text; the draw escapes it like any other word.
 
 The flag only stops the function one step early. After the draw the main function adds nothing to the result,
 so everything seen on the screen went through the model. A route (`$route_`) takes a request and returns a
@@ -260,6 +266,12 @@ to 359 of them), old code against new:
 | `chat.renamePopup` | `chat.renamePopupDraw` |
 | `chat.iconPopup` | `chat.iconPopupDraw` |
 | `agent.planPopup` (takes `now`) | `agent.planPopupDraw` |
+| `agent.goalPopup` | `agent.goalPopupDraw` |
+| `agent.teamPopup` | `agent.teamPopupDraw` |
+| `agent.systemPromptPopup` | `agent.systemPromptPopupDraw` |
+| `jobs.popup` — the list, or one job with its log | `jobs.popupDraw` |
+| `agent.modelPickerHtml` — the picker's body, also in the new-agent form | `agent.modelPickerHtmlDraw` |
+| `agent.modelPicker` — the popup around it | `agent.modelPickerDraw` |
 
 ## Not checked by a rule yet
 

@@ -32,3 +32,11 @@
 [data-file-status] { font-size: var(--w-text-small); }
 [data-file-vim] { flex: none; padding: 2px var(--w-s3); font-family: var(--w-mono); font-size: var(--w-text-small); background: var(--w-ink); color: var(--w-on-ink); }
 [data-canvas-files], [data-files-page] { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; }
+/* 3D models (GLB/glTF): a three.js canvas filling the card, status and a hint line over it. */
+[data-file-model] { position: relative; flex: 1; min-height: 24rem; background: radial-gradient(circle at 50% 40%, var(--w-surface-document), var(--w-hover)); }
+[data-file-model] canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+[data-file-model] canvas:active { cursor: grabbing; }
+[data-file-model-status], [data-file-model-info] { position: absolute; left: var(--w-s3); bottom: var(--w-s3); font-size: var(--w-text-small); color: var(--w-ink-faint, inherit); pointer-events: none; }
+[data-file-model-status][data-tone="danger"] { color: var(--w-danger); }
+[data-file-model-status][hidden], [data-file-model-info][hidden] { display: none; }
+[data-file-media="binary"] { background: none; }

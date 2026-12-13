@@ -2,8 +2,11 @@ import { basename, dirname, extname } from "node:path";
 
 /**
  * Renders the Files viewer for one file or directory as an HTML fragment: breadcrumbs, a directory listing,
- * or a file with its Preview / Code / Edit tabs (Markdown and HTML preview, images, video, audio, PDF,
- * highlighted source, the CodeMirror editor with autosave).
+ * or a file with its Preview / Code / Edit tabs (Markdown and HTML preview, images, video, audio, PDF, interactive
+ * 3D GLB/glTF models rendered locally with three.js,
+ * highlighted source, the CodeMirror editor with autosave). Only files known to be text (by extension or name) are
+ * decoded as UTF-8 and get Code / Edit; any other file gets a Preview with its size and a Download button, never a
+ * text view or the editor.
  *
  * Use to show a file inside another page without framing the Files page: the canvas file tab draws this
  * directly, the /files page wraps it in the app layout. Links point at the canonical Files URLs
@@ -74,22 +77,32 @@ async function renderFile(ctx: Context, path: string, tabParam: string, wide = f
     const isAudio = AUDIO_EXT.has(ext);
     const isPdf = ext === "pdf";
     const isMedia = isImage || isVideo || isAudio || isPdf;
-    const tab = isMedia ? "preview" : (tabParam || (isMd || isHtml ? "preview" : "code"));
+    const isModel = MODEL_EXT.has(ext);
+    // Only files known to be text are decoded as UTF-8 (Code, Edit, Markdown/HTML preview). Anything else —
+    // an unknown extension, a GLB, an archive — is shown as a file to preview natively or download, never
+    // read as text and never offered to the editor, where an autosave would write mangled bytes back.
+    const isText = !isMedia && (ext === "gltf" || isTextName(name));
+    const tab = isMedia || !isText ? "preview" : (tabParam || (isMd || isHtml || isModel ? "preview" : "code"));
     const shikiLang = SHIKI_EXT[ext] ?? "text";
     const cmLang = CM_EXT[ext] ?? null;
-    // Binary media must never pass through files.read(), which decodes as UTF-8.
-    const content = isMedia ? "" : await ctx.fns.files.read({ path, host });
+    // Binary files must never pass through files.read(), which decodes as UTF-8; a glTF preview needs no text either.
+    const needsText = isText && (tab !== "preview" || isMd || isHtml);
+    const content = needsText ? await ctx.fns.files.read({ path, host }) : "";
 
     const w = ctx.fns.w;
     const fileUrl = await browserHref(ctx, path, embedded, host);
     const modes: Array<{ label: string; value: string; action: types.w.Action }> = [];
-    if (isMd || isHtml || isMedia) modes.push({ label: "Preview", value: "preview", action: { href: `${fileUrl}?tab=preview` } });
-    if (!isMedia) {
+    if (isMd || isHtml || isMedia || isModel || !isText) modes.push({ label: "Preview", value: "preview", action: { href: `${fileUrl}?tab=preview` } });
+    if (isText) {
         modes.push({ label: "Code", value: "code", action: { href: `${fileUrl}?tab=code` } });
         modes.push({ label: "Edit", value: "edit", action: { href: `${fileUrl}?tab=edit` } });
     }
+    // ?raw=1 gets the bytes even as a navigation; download= makes the browser save them (and canvas.js leave the link alone).
+    const download = (label: string, size: "sm" | "md") => w.button({ label, icon: "download-simple", size, action: { href: `${fileUrl}?raw=1` }, attrs: { "data-file-download": true } })
+        .replace(/^<a /, `<a download="${esc(name)}" `);
 
     let contentEl = "";
+    const size = needsText ? 0 : (await ctx.fns.files.stat({ path, host }).catch(() => null))?.size ?? 0;
     const rawUrl = fileUrl;
     // Media and framed previews fill the card; text views scroll inside it.
     if (tab === "preview" && isImage) {
@@ -110,6 +123,13 @@ async function renderFile(ctx: Context, path: string, tabParam: string, wide = f
                 !src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith("/") || src.startsWith("#") ? full : `${head}${dirUrl}/${src.replace(/^\.\//, "")}"`);
         }
         contentEl = `<div data-file-prose>${html}</div>`;
+    } else if (tab === "preview" && isModel) {
+        // three.js bundled locally (/files/model.js from $script_model.js); ?raw=1 so the loader always gets bytes.
+        contentEl = `<div data-file-model data-src="${esc(`${rawUrl}?raw=1`)}"><canvas aria-label="${esc(`3D preview of ${name}`)}"></canvas>`
+            + `<div data-file-model-status role="status">Loading model…</div><div data-file-model-info hidden></div></div>`
+            + `<script src="/files/model.js"></script>`;
+    } else if (tab === "preview" && !isText) {
+        contentEl = `<div data-file-media="binary">${w.empty({ icon: "file", title: name, hint: `${fileKind(name)} · ${formatSize(size)}. There is no preview for this type; it is not shown as text so its bytes stay intact.`, action: download("Download", "md") })}</div>`;
     } else if (tab === "preview" && isHtml) {
         contentEl = `<iframe data-file-frame srcdoc="${esc(content)}" sandbox="allow-scripts"></iframe>`;
     } else if (tab === "edit") {
@@ -132,12 +152,13 @@ async function renderFile(ctx: Context, path: string, tabParam: string, wide = f
     }
 
     const crumbs = await breadcrumbs(ctx, path, embedded, host);
-    const meta = isMedia ? ext.toUpperCase() : `${content.length} chars · ${content.split("\n").length} lines`;
+    const meta = needsText ? `${content.length} chars · ${content.split("\n").length} lines` : `${ext ? ext.toUpperCase() : "File"}${size ? ` · ${formatSize(size)}` : ""}`;
     // The editor script fills #save-status and #vim-status and reads #vim-toggle.
     const tools = w.segmented({ items: modes, value: tab, name: "file-tab" })
         + `<span id="save-status" data-file-status hidden></span>`
         + (tab === "edit" ? w.switch({ name: "vim", label: "vim", id: "vim-toggle" }) : "")
-        + `<span data-file-meta>${w.box({ body: esc(meta), mix: { text: "small", ink: "faint" }, tag: "span" })}</span>`;
+        + `<span data-file-meta>${w.box({ body: esc(meta), mix: { text: "small", ink: "faint" }, tag: "span" })}</span>`
+        + (!isText || isModel ? download("Download", "sm") : "");
     const head = w.paneHeader({ title: name, lead: w.icon({ name: fileIcon(name), size: 16 }), actions: tools });
     const vim = tab === "edit" ? `<div id="vim-status" data-file-vim hidden></div>` : "";
     const body = frame(crumbs + `<div data-file-card>${head}${vim}${contentEl}</div>`, wide);
@@ -182,6 +203,7 @@ function fileIcon(name: string): string {
     if (VIDEO_EXT.has(ext)) return "video";
     if (AUDIO_EXT.has(ext)) return "music-note";
     if (ext === "pdf") return "file-pdf";
+    if (MODEL_EXT.has(ext)) return "cube";
     if (["ts", "tsx", "js", "jsx", "json", "css", "html", "md", "py", "go", "rs"].includes(ext)) return "file-code";
     return "file";
 }
@@ -209,6 +231,36 @@ const CM_EXT: Record<string, string> = {
     xml: "xml",
 };
 
+
+const MODEL_EXT = new Set(["glb", "gltf"]);
+// Extensions known to hold text: only these are decoded as UTF-8, highlighted and editable.
+const TEXT_EXT = new Set([
+    ...Object.keys(SHIKI_EXT), "markdown", "htm", "txt", "text", "log", "csv", "tsv", "ini", "cfg", "conf", "env",
+    "properties", "lock", "cjs", "mts", "cts", "jsonl", "ndjson", "json5", "jsonc", "edn", "clj", "cljs", "cljc",
+    "rb", "php", "pl", "lua", "kt", "kts", "scala", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "m", "r",
+    "ex", "exs", "erl", "hs", "ml", "elm", "dart", "vue", "svelte", "astro", "scss", "sass", "less", "graphql",
+    "gql", "proto", "tf", "hcl", "nix", "fish", "ps1", "bat", "cmd", "patch", "rst", "adoc", "org", "tex", "bib",
+    "mdx", "svg", "gitignore", "gitattributes", "editorconfig", "dockerignore", "npmrc", "nvmrc", "mjs", "gltf",
+    "obj", "mtl", "plist", "service", "desktop", "srt", "vtt", "pem", "pub",
+]);
+const TEXT_NAMES = new Set(["makefile", "dockerfile", "license", "licence", "readme", "changelog", "authors", "notice",
+    "procfile", "gemfile", "rakefile", "brewfile", "justfile", "vagrantfile", "codeowners", "copying", "todo"]);
+
+// Whether a file name says text: a known extension, a dotfile such as .env.local, or a well-known bare name.
+function isTextName(name: string): boolean {
+    const lower = name.toLowerCase();
+    const ext = extname(lower).slice(1);
+    if (ext) return TEXT_EXT.has(ext) || (lower.startsWith(".") && TEXT_EXT.has(lower.slice(1).split(".")[0]!)) || lower.startsWith(".env");
+    return TEXT_NAMES.has(lower) || lower.startsWith(".");
+}
+
+function formatSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    const units = ["KB", "MB", "GB", "TB"];
+    let n = bytes / 1024, i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return `${n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
+}
 
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico"]);
 const VIDEO_EXT = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);

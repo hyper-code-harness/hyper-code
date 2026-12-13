@@ -48,7 +48,8 @@
     "marked": "^18.0.7",
     "parse5": "^8.0.1",
     "shiki": "^4.0.2",
-    "tailwindcss": "^4.3.3"
+    "tailwindcss": "^4.3.3",
+    "three": "^0.170.0"
   },
   "procs": {
     "plugins": [

@@ -17,7 +17,7 @@ async function setup() {
         fns: { procs: {
             project: { projectRoot: () => `/nonexistent/${app}` },
             modules: { discover: async () => [{ dir }] },
-            log: { warn: (o: any) => warnings.push(String(o.msg)) },
+            log: { warn: (o: any) => warnings.push(String(o.msg)), debug: () => {} },
         } },
     };
     const cleanup = async () => {
@@ -121,6 +121,88 @@ test("after a restart the previous run's sheet is served at once and one rebuild
         expect(await rebuilds[0]).toBe(out);
         expect(await Bun.file(out).text()).toContain("good-rule");
         expect(warnings.join("\n")).toContain("last good stylesheet");
+    } finally {
+        await cleanup();
+    }
+}, 60_000);
+
+test("a rebuild skips Tailwind while nothing the sheet needs changed, and runs it for a new class, a .css or a module set change", async () => {
+    const { dir, ctx, cleanup } = await setup();
+    try {
+        const src = join(dir, "src"), other = join(dir, "plugin");
+        ctx.fns.procs.modules.discover = async () => [{ dir: src }];
+        ctx.state.procs.styles = [{ key: "probe" }];
+        await Bun.write(join(src, "page.ts"), `const c = "mt-[101px] flex";`);
+        const abs = join(src, "app.css");
+        await writeFile(abs, `.marker-rule { color: red; }`);
+        const out = await build(ctx, null, { abs, key: "probe" });
+        const runs = () => ctx.state.procs.stylesCounters.tailwind as number;
+        const rebuild = () => build(ctx, null, { abs, key: "probe", force: true, ifStale: true });
+        expect(runs()).toBe(1);
+
+        // An ordinary code edit: classes the sheet already has, plain words, a new file without classes.
+        await Bun.sleep(5);
+        await Bun.write(join(src, "page.ts"), `const c = "mt-[101px] flex"; const note = "nothing new here";`);
+        await Bun.write(join(src, "util.ts"), `export const answer = 42;`);
+        expect(await rebuild()).toBe(out);
+        expect(runs()).toBe(1);
+        expect(ctx.state.procs.stylesCounters.skipped).toBe(1);
+
+        // A class the sheet lacks.
+        await Bun.write(join(src, "util.ts"), `export const c = "mt-[202px]";`);
+        await rebuild();
+        expect(runs()).toBe(2);
+        expect(await Bun.file(out).text()).toContain("202px");
+        await rebuild();
+        expect(runs()).toBe(2);
+
+        // The style file itself, and any other stylesheet in the scan.
+        await Bun.sleep(5);
+        await writeFile(abs, `.marker-rule { color: blue; }`);
+        await rebuild();
+        expect(runs()).toBe(3);
+        await Bun.write(join(src, "extra.css"), `.x { color: red; }`);
+        await rebuild();
+        expect(runs()).toBe(4);
+
+        // A mounted module brings a new scan root.
+        await Bun.write(join(other, "view.ts"), `const c = "mt-[303px]";`);
+        ctx.fns.procs.modules.discover = async () => [{ dir: src }, { dir: other }];
+        await rebuild();
+        expect(runs()).toBe(5);
+        expect(await Bun.file(out).text()).toContain("303px");
+
+        // Forced without ifStale still always runs Tailwind.
+        await build(ctx, null, { abs, key: "probe", force: true });
+        expect(runs()).toBe(6);
+    } finally {
+        await cleanup();
+    }
+}, 60_000);
+
+test("styles.rebuild runs Tailwind only for stale sheets, tells tabs only when one changed, and full forces all", async () => {
+    const { dir, ctx, cleanup } = await setup();
+    try {
+        const rebuild = (await import("./rebuild")).default;
+        const events: any[] = [];
+        ctx.fns.procs.events = { emit: (o: any) => events.push(o.event) };
+        ctx.fns.procs.styles = { build: (o: any) => build(ctx, null, o) };
+        const a = join(dir, "a.css"), b = join(dir, "b.css");
+        await writeFile(a, `.a-rule { color: red; }`);
+        await writeFile(b, `.b-rule { color: red; }`);
+        await Bun.write(join(dir, "page.ts"), `const c = "mt-[11px]";`);
+        ctx.state.procs.styles = [{ key: "a", abs: a }, { key: "b", abs: b }];
+        await rebuild(ctx, null, {});
+        const runs = () => ctx.state.procs.stylesCounters.tailwind as number;
+        expect(runs()).toBe(2);
+        expect(events.length).toBe(1);
+        await Bun.write(join(dir, "page.ts"), `const c = "mt-[11px]"; // edited`);
+        await rebuild(ctx, null, {});
+        expect(runs()).toBe(2);
+        expect(events.length).toBe(1);
+        await rebuild(ctx, null, { full: true });
+        expect(runs()).toBe(4);
+        expect(events.length).toBe(2);
     } finally {
         await cleanup();
     }

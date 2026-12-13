@@ -461,7 +461,7 @@ Every step that changes the clone is a preview first and applies only with `conf
 
 ### When something is off
 
-- **A save does not go live.** The clone watcher starts at boot (`plugins.watchClones({})` returns `already` when it runs). A server started before it existed needs a restart, or call `plugins.reload({})` after the save. Some machines deliver no file events at all (a network or security extension on macOS); there `plugins.reload({})` is the way.
+- **A save does not go live.** The clone watcher starts at boot (`plugins.watchClones({})` returns `already` when it runs). A server started before it existed needs a restart, or call `plugins.reload({})` after the save. Some machines deliver no file events at all (a network or security extension on macOS); there `plugins.reload({})` is the way. Do not call it after every edit when the watcher works: it remounts the whole registry. Stylesheets are rebuilt only when the change added a class they lack, changed a `.css` or the module set.
 - **Update refused with "local work".** The message lists uncommitted files and unpushed commits. Commit and `plugins.release`, push to a branch, or discard them with git in the clone; nothing is overwritten for you.
 - **"declares npm dependencies but its repository has no bun.lock" / "bun.lock does not match package.json".** The release was tagged without a current lock. In the plugin's repository: `bun install`, commit `bun.lock`, release again. `plugins.release` now stops this before the tag.
 - **A package needs its install script** (the preview says `Blocked N postinstall` and the plugin fails at run time on a missing binary). The author adds the package to `trustedDependencies` and releases; the next preview lists the script for approval.

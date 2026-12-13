@@ -12,8 +12,8 @@
 //
 // A failed build keeps the site styled: the last good sheet is served and the
 // failure is logged, instead of a 500 that leaves every page unstyled.
-import { mkdir, realpath, rename } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, realpath, rename, stat } from "node:fs/promises";
+import { dirname, extname, join } from "node:path";
 
 // The Tailwind CLI entry inside the framework's own node_modules, run by the
 // SAME bun binary that runs this server (process.execPath). Neither `bunx` nor
@@ -35,6 +35,8 @@ async function compile(ctx: Context, opts: {
     key: string;
     /** Rebuild even when this process already compiled the stylesheet. @default false */
     force?: boolean;
+    /** With force: skip Tailwind when nothing the sheet depends on changed since this process compiled it. @default false */
+    ifStale?: boolean;
 }): Promise<string> {
     const repo = ctx.fns.procs.project.projectRoot({});
     // What this run already compiled. Not a file check: the sheet is generated
@@ -71,6 +73,21 @@ async function compile(ctx: Context, opts: {
     // no external component-theme runtime or generated component layer.
     const wrapper = `@import "tailwindcss" source(none);\n@plugin "@tailwindcss/typography";\n${sources}\n@import ${JSON.stringify(opts.abs)};\n`;
     if (!opts.force && record?.built === output && await Bun.file(output).exists()) return output;
+    // hyper-code2: a hot reload asks for every sheet again, and each Tailwind run scans the whole
+    // workspace (4-6 s, 200 MB, several cores) — 18 sheets after one plugins.reload. A sheet stays when
+    // this process built it from the same module set and no file changed since, except files whose
+    // classes it already has: a new class, a changed .css or an unreadable check rebuilds as before.
+    let scan: Scan | null = null;
+    if (opts.force && opts.ifStale && record?.built === output) {
+        try {
+            const check = await freshness(ctx, opts, framework, wrapper, sources, output);
+            scan = check.scan;
+            if (check.fresh) { counters(ctx).skipped++; return output; }
+            ctx.fns.procs.log.debug({ event: "styles.stale", msg: `${opts.key}: ${check.reason}` });
+        } catch (error: any) {
+            ctx.fns.procs.log.debug({ event: "styles.stale", msg: `${opts.key}: check failed, rebuilding: ${String(error?.message ?? error)}` });
+        }
+    }
     // hyper-code2: right after a restart nothing is built yet, and the first page asked for all eleven
     // sheets at once — eleven Tailwinds scanning the whole workspace in parallel, pages unstyled until
     // the last one finished. The sheet from the previous run is served at once instead, and ONE rebuild
@@ -86,6 +103,12 @@ async function compile(ctx: Context, opts: {
         return output;
     }
     await Bun.write(input, wrapper);
+    // What this build reads, taken before Tailwind runs: a file saved during the build counts as changed next time.
+    const snapshot = await (async () => {
+        try { return { wrapper, abs: await signature(opts.abs), files: (scan ?? await scanFiles(ctx, framework, sources, true)).files }; }
+        catch { return null; }
+    })();
+    counters(ctx).tailwind++;
 
     // Tailwind resolves `@import "tailwindcss"` from the input file's directory
     // upward, so the build runs where the dependency actually is — the framework's
@@ -118,10 +141,86 @@ async function compile(ctx: Context, opts: {
         const stale = record?.built === output ? "" : " (left from an earlier run)";
         ctx.fns.procs.log.warn({ event: "styles.build", msg: `${message}\nserving the last good stylesheet${stale} ${output}` });
         if (record) record.built = output;
+        delete snapshots(ctx)[opts.key];
         return output;
     }
     if (record) record.built = output;
+    if (snapshot) snapshots(ctx)[opts.key] = snapshot; else delete snapshots(ctx)[opts.key];
     return output;
+}
+
+type Scan = { files: Map<string, string> };
+type Snapshot = { wrapper: string; abs: string; files: Map<string, string> };
+
+const snapshots = (ctx: Context) => ((ctx.state.procs as any).stylesSnapshots ??= {}) as Record<string, Snapshot>;
+/** How many sheets ran Tailwind and how many a rebuild left as they were, for tests and diagnostics. */
+const counters = (ctx: Context) => ((ctx.state.procs as any).stylesCounters ??= { tailwind: 0, skipped: 0 }) as { tailwind: number; skipped: number };
+
+async function signature(path: string): Promise<string> {
+    const s = await stat(path);
+    return `${s.mtimeMs}:${s.size}`;
+}
+
+// Tailwind's own scanner, from the CLI the build runs, so the file list is exactly what a build reads
+// (.gitignore and the @source exclusions included).
+async function tailwindLib(framework: string, name: "@tailwindcss/oxide" | "@tailwindcss/node"): Promise<any> {
+    const cli = dirname(Bun.resolveSync("@tailwindcss/cli/package.json", framework));
+    return await import(Bun.resolveSync(name, cli));
+}
+
+// One walk serves every sheet of one rebuild pass (styles.rebuild numbers them): they share the sources.
+async function scanFiles(ctx: Context, framework: string, sources: string, fresh = false): Promise<Scan> {
+    const pass = (ctx.state.procs as any).stylesRebuild?.pass as number | undefined;
+    const memo = (ctx.state.procs as any).stylesScan as { sources: string; pass: number | undefined; scan: Scan } | undefined;
+    if (!fresh && pass !== undefined && memo && memo.sources === sources && memo.pass === pass) return memo.scan;
+    const { Scanner } = await tailwindLib(framework, "@tailwindcss/oxide");
+    const roots = [...sources.matchAll(/^@source (not )?("[^\n]*");$/gm)].map(m => ({ base: JSON.parse(m[2]!), pattern: "**/*", negated: !!m[1] }));
+    const list: string[] = new Scanner({ sources: roots }).files;
+    const files = new Map<string, string>();
+    await Promise.all(list.map(async f => { try { files.set(f, await signature(f)); } catch { /* removed meanwhile: adds no class */ } }));
+    const scan = { files };
+    (ctx.state.procs as any).stylesScan = { sources, pass, scan };
+    return scan;
+}
+
+// Fresh = built here from this wrapper, the style file and every .css unchanged, and every valid class in
+// the changed files already has its rule in the built sheet. Removed files only leave unused rules behind.
+async function freshness(ctx: Context, opts: { abs: string; key: string }, framework: string, wrapper: string, sources: string, output: string): Promise<{ fresh: boolean; reason: string; scan: Scan | null }> {
+    const before = snapshots(ctx)[opts.key];
+    if (!before) return { fresh: false, reason: "no snapshot of the last build", scan: null };
+    if (before.wrapper !== wrapper) return { fresh: false, reason: "module set changed", scan: null };
+    if (before.abs !== await signature(opts.abs)) return { fresh: false, reason: "style file changed", scan: null };
+    const scan = await scanFiles(ctx, framework, sources);
+    const changed = [...scan.files].filter(([f, sig]) => before.files.get(f) !== sig).map(([f]) => f);
+    if (!changed.length) return { fresh: true, reason: "", scan };
+    const css = changed.find(f => f.endsWith(".css"));
+    if (css) return { fresh: false, reason: `stylesheet changed: ${css}`, scan };
+    const { Scanner } = await tailwindLib(framework, "@tailwindcss/oxide");
+    const contents = await Promise.all(changed.map(async f => ({ content: await Bun.file(f).text(), extension: extname(f).slice(1) || "txt" })));
+    const candidates: string[] = new Scanner({}).scanFiles(contents);
+    if (!candidates.length) return { fresh: true, reason: "", scan };
+    const rules: (string | null)[] = (await designSystem(ctx, opts, framework, wrapper)).candidatesToCss(candidates);
+    const built = await Bun.file(output).text();
+    const unescape = (s: string) => s.replace(/\\(.)/g, "$1");
+    for (const [i, candidate] of candidates.entries()) {
+        const rule = rules[i];
+        if (!rule) continue; // not a Tailwind class: ordinary words, identifiers
+        const token = [...rule.matchAll(/\.((?:\\.|[\w-])+)/g)].map(m => m[1]!).find(t => unescape(t) === candidate);
+        if (!token || !built.includes(`.${token}`)) return { fresh: false, reason: `new class ${candidate}`, scan };
+    }
+    return { fresh: true, reason: "", scan };
+}
+
+// The sheet's design system (theme, plugins, its own @utility rules) without scanning anything; kept
+// until the wrapper or the style file changes.
+async function designSystem(ctx: Context, opts: { abs: string; key: string }, framework: string, wrapper: string): Promise<any> {
+    const cache = ((ctx.state.procs as any).stylesDesign ??= {}) as Record<string, { sig: string; ds: any }>;
+    const sig = `${wrapper}\n${await signature(opts.abs)}`;
+    if (cache[opts.key]?.sig === sig) return cache[opts.key]!.ds;
+    const { __unstable__loadDesignSystem } = await tailwindLib(framework, "@tailwindcss/node");
+    const ds = await __unstable__loadDesignSystem(wrapper.replace(/^@source .*$/gm, ""), { base: framework });
+    cache[opts.key] = { sig, ds };
+    return ds;
 }
 
 /**
@@ -131,6 +230,7 @@ async function compile(ctx: Context, opts: {
  * @param opts.abs Absolute path of the `$style_<name>.css` source file to compile.
  * @param opts.key Stable file-safe identifier of the stylesheet, used for the cached input and output file names.
  * @param opts.force Rebuild even when this process already compiled the stylesheet. @default false
+ * @param opts.ifStale With force: skip Tailwind when nothing the sheet depends on changed since this process compiled it (no new class, no changed .css, same module set). @default false
  */
 export default async function (ctx: Context, _session: Session | null, opts: {
     /** Absolute path of the `$style_<name>.css` source file to compile. */
@@ -139,6 +239,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     key: string;
     /** Rebuild even when this process already compiled the stylesheet. @default false */
     force?: boolean;
+    /** With force: skip Tailwind when nothing the sheet depends on changed since this process compiled it (no new class, no changed .css, same module set). @default false */
+    ifStale?: boolean;
 }): Promise<string> {
     // hyper-code2: builds of one stylesheet run one at a time. Every dev.sync forces a rebuild of
     // every sheet, and each build is a Tailwind process scanning the whole workspace: a burst of

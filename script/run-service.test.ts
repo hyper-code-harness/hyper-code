@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { libpqUrl } from "./run-service";
+import { backupEnabled, libpqUrl } from "./run-service";
 
 describe("run-service libpqUrl", () => {
     test("socket ?path= becomes libpq host=<dir> with the port from the socket name", () => {
@@ -21,5 +21,15 @@ describe("run-service libpqUrl", () => {
         const err = r.stderr.toString();
         expect(err).not.toContain("invalid URI query parameter");
         expect(err).toContain("/nonexistent-hyper-test/.s.PGSQL.1");
+    });
+});
+
+describe("run-service backupEnabled", () => {
+    test("off unless HYPER_UPDATE_BACKUP says so", () => {
+        expect(backupEnabled({})).toBe(false);
+        expect(backupEnabled({ HYPER_UPDATE_BACKUP: "0" })).toBe(false);
+        expect(backupEnabled({ HYPER_UPDATE_BACKUP: "" })).toBe(false);
+        expect(backupEnabled({ HYPER_UPDATE_BACKUP: "1" })).toBe(true);
+        expect(backupEnabled({ HYPER_UPDATE_BACKUP: "true" })).toBe(true);
     });
 });

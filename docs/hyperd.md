@@ -182,7 +182,7 @@ bun hyperd/cli.ts status | reload | start|stop|restart <u> | logs <u> [-f] [--of
 
 A Hyper unit must use `cmd: ["/opt/homebrew/bin/bun", "script/run-service.ts"]`, not `src/$main.ts`. The UI button
 "Update and restart" only stages `.runtime/update-pending.json` and exits 75; `script/run-service.ts` is what applies it
-(clean-tree check, `pg_dump` backup when migrations changed, `git reset --hard <target>`, `bun install`, start, health
+(clean-tree check, `pg_dump` backup when migrations changed and `HYPER_UPDATE_BACKUP=1` — off by default, `git reset --hard <target>`, `bun install`, start, health
 check, rollback on failure). hyperd knows nothing about updates and simply restarts the same old code, so with
 `src/$main.ts` as the command the instance stays down after an update (crm, 2026-11-12). run-service.ts sets
 `HYPER_UPDATE_SUPERVISOR` for its child; without it `/update` hides the button and `POST /update/apply` answers 409

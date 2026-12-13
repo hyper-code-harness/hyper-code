@@ -65,24 +65,29 @@ script/repl.ts        external REPL client (reads .runtime/port + .runtime/repl-
 
 ## Server, REPL, hot reload
 
-Long-running server on **PORT 3010** (:3000 is a different project), supervised by **launchd**, not tmux:
+Long-running server on **PORT 3010** (:3000 is a different project), supervised by **hyperd** (unit `hyper`,
+`~/.hyper/units/hyper.yaml`), not launchd directly and not tmux. hyperd itself is the launchd agent
+`com.hyper.niquola-hyperd` (`docs/hyperd.md`); the old `com.niquola.hyper` plist is gone.
 
 ```bash
-launchctl list | grep com.niquola.hyper   # pid of script/run-service.ts, which spawns src/$main.ts
-launchctl kickstart -k gui/$(id -u)/com.niquola.hyper   # restart the supervisor and its child
+bun hyperd/cli.ts status                 # units: state, pid (hyper, hyper-db, …)
+bun hyperd/cli.ts restart hyper          # restart the supervisor and its child
 ```
 
-`~/Library/LaunchAgents/com.niquola.hyper.plist` runs `bun script/run-service.ts` with `KeepAlive`, so an
-ordinary crash is restarted automatically (`ThrottleInterval` 10s). `run-service.ts` is also the updater: it
-applies a staged fast-forward from `.runtime/update-pending.json`, health-checks the new child and rolls the
-checkout (and the database) back if it fails.
+The unit runs `bun script/run-service.ts` (`restart: always`), which spawns `src/$main.ts`. `run-service.ts` is
+also the updater: before it starts the child it applies a staged fast-forward from `.runtime/update-pending.json`
+(refuses on a dirty tree; `git reset --hard`, `bun install`), health-checks the new child and rolls the checkout
+back if it fails. Outcome in `.runtime/update-result.json`. The database is NOT backed up by default: a `pg_dump`
+of the whole database (21 GB in 2026-12) kept port 3010 down for many minutes. `HYPER_UPDATE_BACKUP=1` in the
+unit's `env` turns it on (dump before migrations, `pg_restore` on rollback); without it a rollback leaves the new
+migrations applied — which is why migrations must be additive (see below).
 
 - A restart boots whatever is in the **working tree**, not at HEAD — check `git status` before restarting on
   someone else's uncommitted work.
-- `launchctl kickstart -k` kills the supervisor but **not an orphaned child**: if `src/$main.ts` outlives its
-  parent it keeps the port, every relaunch dies with `EADDRINUSE`, and launchd loops on that forever while the
+- A restart kills the supervisor but **not an orphaned child**: if `src/$main.ts` outlives its
+  parent it keeps the port, every relaunch dies with `EADDRINUSE`, and the supervisor loops on that forever while the
   stale process still answers requests. When a restart seems to have no effect, check for it:
-  `lsof -nP -iTCP:3010 -sTCP:LISTEN` and `ps -o ppid= -p <pid>` — `ppid=1` means orphaned, `kill` it and launchd
+  `lsof -nP -iTCP:3010 -sTCP:LISTEN` and `ps -o ppid= -p <pid>` — `ppid=1` means orphaned, `kill` it and hyperd
   gets the port on its next try. `grep -c EADDRINUSE .runtime/server.error.log` counts how long this has been
   going on.
 - Logs: `.runtime/server.log` and `.runtime/server.error.log` (the child, rotated), `.runtime/service.*.log`

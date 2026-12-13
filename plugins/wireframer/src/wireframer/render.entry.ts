@@ -34,16 +34,41 @@ const inner: any = { state: {}, env: process.env, session: null };
 // being run are kept here, and a widget whose nearest frame is not the running part is put down as written
 // somewhere in that part (line 0: the server looks the id up in the part's text).
 Error.stackTraceLimit = 40;
-let drawing: { sources: string[]; running: string[]; where: Map<string, [file: string, line: number, column: number]> } | null = null;
-const note = (id: string) => {
+let drawing: { sources: string[]; running: string[]; where: Map<string, [file: string, line: number, column: number]>; board: string; parts: Record<string, string>; sites: Map<string, number> } | null = null;
+const siteOf = (): [file: string, line: number, column: number] | null => {
     const part = drawing!.running.at(-1);
     for (const frame of String(new Error().stack ?? "").split("\n")) for (const file of drawing!.sources) {
         const at = frame.indexOf(file + ":");
         const m = at < 0 ? null : /^(\d+):(\d+)/.exec(frame.slice(at + file.length + 1));
         if (!m) continue;
-        drawing!.where.set(id, part && part !== file ? [part, 0, 0] : [file, Number(m[1]), Number(m[2])]);
-        return;
+        return part && part !== file ? [part, 0, 0] : [file, Number(m[1]), Number(m[2])];
     }
+    return null;
+};
+const note = (id: string) => { const at = siteOf(); if (at) drawing!.where.set(id, at); };
+// Every widget is selectable, an id given or not. A call made by the board's (or a part's) own code without a
+// `widgetId` is named by where it is: `<board>.L<line>c<column>`, or `<board>.<part>.L…` in a part, and `.2`, `.3`…
+// when the same line draws again (a .map). The id goes on the first tag of what the call returned, unless that tag
+// already has one. Only calls of the design's own code are named — what a widget draws inside itself is selected
+// with it (a widget passed as another's body is named too, and nests) — and only a synchronous result. Such an id lasts until an edit moves the line; give `widgetId` where a selection must
+// survive edits (a row of data, a node of a diagram).
+let depth = 0;
+const autoId = (): string | null => {
+    const at = siteOf();
+    if (!at || !at[1]) return null;
+    const partName = Object.entries(drawing!.parts).find(([, abs]) => abs === at[0])?.[0];
+    const base = `${drawing!.board}.${partName ? partName.replace(/[^A-Za-z0-9_-]/g, "_") + "." : ""}L${at[1]}c${at[2]}`;
+    const n = (drawing!.sites.get(base) ?? 0) + 1;
+    drawing!.sites.set(base, n);
+    const id = n > 1 ? `${base}.${n}` : base;
+    drawing!.where.set(id, at);
+    return id;
+};
+const named = (html: string, id: string) => {
+    const m = /^\s*<([a-zA-Z][\w:-]*)\b[^>]*>/.exec(html);
+    if (!m || /\sdata-widget-id=/.test(m[0])) return html;
+    const at = m[0].indexOf("<") + 1 + m[1]!.length;
+    return html.slice(0, at) + ` data-widget-id="${id}"` + html.slice(at);
 };
 // Every function name the board being drawn asked for, found or not, its widgets' own calls included: the server
 // keeps the list with the drawing, and a name that is another file later — or exists at last — makes it stale.
@@ -51,6 +76,7 @@ let asked: Set<string> | null = null;
 const call = (name: string, opts: any) => {
     asked?.add(name);
     if (drawing && typeof opts?.widgetId === "string" && !drawing.where.has(opts.widgetId)) note(opts.widgetId);
+    const auto = drawing && depth === 0 && !(typeof opts?.widgetId === "string" && opts.widgetId) && name !== "wireframer.board" ? autoId() : null;
     const kit = kitOf(name);
     let fn = loaded.get(name);
     if (!fn) {
@@ -60,7 +86,10 @@ const call = (name: string, opts: any) => {
         if (typeof fn !== "function") throw new Error(`ctx.fns.${name} is not a function`);
         loaded.set(name, fn);
     }
-    return fn(kit ? outer : inner, null, opts ?? {});
+    depth++;
+    let out: any;
+    try { out = fn(kit ? outer : inner, null, opts ?? {}); } finally { depth--; }
+    return auto && typeof out === "string" ? named(out, auto) : out;
 };
 const fns = () => {
     const at = (name: string): any => new Proxy(function () {}, {
@@ -107,7 +136,7 @@ self.onmessage = async (event: MessageEvent<Job>) => {
         };
         const board = (await import(job.file)).default;
         if (typeof board !== "function") throw new Error("The file must default-export a function");
-        const seen = drawing = { sources: [job.file, ...Object.values(job.parts)], running: [], where: new Map() };
+        const seen = drawing = { sources: [job.file, ...Object.values(job.parts)], running: [], where: new Map(), board: job.board, parts: job.parts, sites: new Map() };
         const used = asked = new Set<string>();
         const html = await board(outer, scope);
         drawing = null; asked = null;

@@ -13,7 +13,7 @@ describe("wireframer.document", () => {
         const doc = await f.ctx.fns.wireframer.document({ project: f.project, file: f.file });
         expect(doc).toMatchObject({ title: "People", folder: "designs/people", lang: "ru", columns: 2, boardWidth: 600, problems: [] });
         expect(doc.boards.map(({ html, where, ...b }: any) => b)).toEqual([
-            { id: "list", file: "designs/people/boards/list.ts", caption: "01 / People", widgets: 5, ids: ["screen.list", "list.card", "list.card.ann", "list.card.bob", "list.blank"] },
+            { id: "list", file: "designs/people/boards/list.ts", caption: "01 / People", widgets: 6, ids: ["screen.list", "list.card", "list.L3c119", "list.card.ann", "list.card.bob", "list.blank"] },
             { id: "detail", file: "designs/people/boards/detail.ts", caption: "02 / Ann", widgets: 2, ids: ["screen.detail", "detail.title"] },
         ]);
         expect(doc.boards.map((b: any) => b.html).join("")).toBe(doc.html);
@@ -100,7 +100,7 @@ describe("wireframer.document", () => {
         writeFileSync(join(f.folder, "boards", "huge.ts"), `export default async function (): Promise<string> { return "x".repeat(2_000_001); }\n`);
         writeFileSync(join(f.folder, "boards", "odd.ts"), `export default async function (_ctx: Context, d: types.wireframer.Scope): Promise<string> { return d.board({ title: "Odd", body: '<b data-widget-id="odd one">x</b><b data-widget-id="odd.fine">y</b><b data-widget-id="">z</b>' }); }\n`);
         const doc = await f.ctx.fns.wireframer.document({ project: f.project, file: f.file });
-        expect(doc.boards.map((b: any) => [b.id, !!b.error, b.ids.length])).toEqual([["list", false, 5], ["huge", true, 1], ["odd", false, 2], ["detail", false, 2]]);
+        expect(doc.boards.map((b: any) => [b.id, !!b.error, b.ids.length])).toEqual([["list", false, 6], ["huge", true, 1], ["odd", false, 2], ["detail", false, 2]]);
         expect(doc.problems).toEqual([
             { boardId: "huge", kind: "render", message: "The board returned 2000 KB of HTML; the limit is 2000 KB" },
             { boardId: "odd", kind: "id", message: 'Widget ids may hold only letters, digits, ".", "_" and "-" (up to 160): "odd one", ""' },
@@ -236,7 +236,7 @@ describe("wireframer.document", () => {
     test("boards share the design's parts; a missing part fails only the board that calls it", async () => {
         const f = await fixture({ boards: ["shared", "lost", "list"], parts: ["frame"] });
         const doc = await f.ctx.fns.wireframer.document({ project: f.project, file: f.file });
-        expect(doc.boards.map((b: any) => [b.id, b.caption, b.widgets])).toEqual([["shared", "01 / Shared", 3], ["lost", "02 / lost", 0], ["list", "03 / People", 5]]);
+        expect(doc.boards.map((b: any) => [b.id, b.caption, b.widgets])).toEqual([["shared", "01 / Shared", 3], ["lost", "02 / lost", 0], ["list", "03 / People", 6]]);
         expect(doc.problems).toEqual([{ boardId: "lost", kind: "render", message: 'No part "nothing" in designs/people/parts' }]);
         // the part was called with the scope of the board that called it
         expect(doc.html).toContain('data-widget-id="shared.head"');
@@ -358,7 +358,7 @@ describe("wireframer.document", () => {
         expect(list.html).toMatch(/^<section class="wf-board"[^>]*data-widget-id="screen\.list"[^>]*><button class="wf-caption"[^>]*>01 \/ People<\/button><div class="wf-page" data-wf-isolate><template shadowrootmode="open">/);
         expect(list.html.endsWith("</template></div></section>")).toBe(true);
         // its widgets are still found, with their lines
-        expect(list.ids).toEqual(["screen.list", "list.card", "list.card.ann", "list.card.bob", "list.blank"]);
+        expect(list.ids).toEqual(["screen.list", "list.card", "list.L3c119", "list.card.ann", "list.card.bob", "list.blank"]);
         expect(list.where["list.card.ann"]).toEqual({ file: "designs/people/boards/list.ts", line: 3 });
         // a board may opt out (one drawn with the widget library in a design that is otherwise a kit's)
         expect(detail.html).not.toContain("data-wf-isolate");
@@ -597,7 +597,7 @@ describe("wireframer tab", () => {
         expect(b.id).not.toBe(a.id);
         expect(await f.as.fns.wireframer.tab({})).toMatchObject({ itemId: b.id, active: true });
         // B is active; the message was about A
-        expect(await f.as.fns.wireframer.refresh({ itemId: a.id })).toMatchObject({ itemId: a.id, file: "designs/people/studio.json", boards: [{ id: "list", widgets: 5 }, { id: "detail", widgets: 2 }] });
+        expect(await f.as.fns.wireframer.refresh({ itemId: a.id })).toMatchObject({ itemId: a.id, file: "designs/people/studio.json", boards: [{ id: "list", widgets: 6 }, { id: "detail", widgets: 2 }] });
         expect(await f.as.fns.wireframer.focus({ board: "list", itemId: a.id })).toMatchObject({ itemId: a.id, id: "screen.list" });
         const tabs = await f.ctx.fns.canvas.list({ agentId: f.agent.id });
         expect(tabs.find((t: any) => t.id === a.id).state.focus.id).toBe("screen.list");
@@ -634,7 +634,7 @@ describe("wireframer tab", () => {
         const block = () => f.ctx.fns.procs.hooks.run({ name: "agent.promptAugment", opts: { agentId: f.agent.id, text: "" } }).then((parts: any) => [].concat(parts).join("\n"));
         const boom = { boardId: "broken", kind: "render", message: "boom in <board>" };
         // nobody has the tab on screen yet: nothing is "on the tab", the current drawing is still reported
-        expect(await f.as.fns.wireframer.problems({})).toMatchObject({ itemId: opened.id, file: "designs/people/studio.json", onTab: null, problems: [boom], boards: [{ id: "list", widgets: 5 }, { id: "broken", widgets: 0, error: "boom in <board>" }] });
+        expect(await f.as.fns.wireframer.problems({})).toMatchObject({ itemId: opened.id, file: "designs/people/studio.json", onTab: null, problems: [boom], boards: [{ id: "list", widgets: 6 }, { id: "broken", widgets: 0, error: "boom in <board>" }] });
         expect(await block()).not.toContain("ON THE TAB");
         // the tab draws itself (the person looks at it)
         await f.ctx.fns.canvas.htmlFrame({ agentId: f.agent.id, itemId: opened.id });
@@ -689,7 +689,7 @@ describe("wireframer tab", () => {
         await expect(f.as.fns.wireframer.focus({})).rejects.toThrow("Pass board or widget");
         const before = await f.ctx.fns.canvas.revision({ agentId: f.agent.id });
         const report = await f.as.fns.wireframer.refresh({});
-        expect(report.boards).toEqual([{ id: "list", widgets: 5 }, { id: "broken", widgets: 0, error: "boom in <board>" }]);
+        expect(report.boards).toEqual([{ id: "list", widgets: 6 }, { id: "broken", widgets: 0, error: "boom in <board>" }]);
         expect(report.problems).toEqual([{ boardId: "broken", kind: "render", message: "boom in <board>" }]);
         expect((await f.ctx.fns.canvas.revision({ agentId: f.agent.id })).body).not.toBe(before.body);
     });
@@ -745,8 +745,9 @@ describe("Ask agent", () => {
         const events = (await f.ctx.fns.session.getEvents({ id: f.agent.id })).filter((e: any) => e.type === "user");
         expect(events).toHaveLength(1);
         expect(events[0]).toMatchObject({ text: "make it bold", caption: "People › 01 / People › Ann <Lee>", captionTitle: `designs/people/boards/list.ts · list.card.ann` });
-        expect(events[0].html).toContain('<div class="w-msg-caption" data-no-copy title="designs/people/boards/list.ts · list.card.ann">People › 01 / People › Ann &lt;Lee&gt;</div>');
-        expect(events[0].html).not.toContain("design-target");
+        const bubble = await f.ctx.fns.agent.renderEventHtml({ event: events[0], agentId: f.agent.id });
+        expect(bubble).toContain('<div class="w-msg-caption" data-no-copy title="designs/people/boards/list.ts · list.card.ann">People › 01 / People › Ann &lt;Lee&gt;</div>');
+        expect(bubble).not.toContain("design-target");
         // the agent is scheduled
         const row = (await f.ctx.fns.procs.db.select({ sql: "SELECT next_run_at FROM agents WHERE id = ?", params: [f.agent.id] }))[0];
         expect(Number(row.next_run_at)).toBeGreaterThan(0);

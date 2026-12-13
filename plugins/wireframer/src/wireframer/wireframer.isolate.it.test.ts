@@ -86,6 +86,8 @@ test.skipIf(!hasTestChrome())("an isolated board: its stylesheet stays inside it
         expect((await until(state, s => s.also.length === 1)).also).toEqual(["list.card.bob"]);
         // Parent climbs inside the root, then out of it to the board
         await evaluate(`document.getElementById('wf-parent').click()`);
+        expect((await until(state, s => s.picked === "list.L3c119")).picked).toBe("list.L3c119");
+        await evaluate(`document.getElementById('wf-parent').click()`);
         expect((await until(state, s => s.picked === "list.card")).picked).toBe("list.card");
         await evaluate(`document.getElementById('wf-parent').click()`);
         expect((await until(state, s => s.picked === "screen.list")).picked).toBe("screen.list");

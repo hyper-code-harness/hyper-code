@@ -34,7 +34,7 @@ export default async function (
     const kept = new Map<string, string>();
     const prefer = [".w-heading-title", ".w-card-head > span", ".w-row-label", ".w-tab-label"];
     let rewriter = new HTMLRewriter()
-        .on(sel, { element(el) { if (found) return; found = true; inside++; own = el.getAttribute("data-selection-label") ?? ""; title = el.getAttribute("title") ?? ""; el.onEndTag(() => { inside--; }); }, text(t) { if (inside > 0) text += t.text; } });
+        .on(sel, { element(el) { if (found) return; found = true; own = el.getAttribute("data-selection-label") ?? ""; title = el.getAttribute("title") ?? el.getAttribute("aria-label") ?? el.getAttribute("placeholder") ?? el.getAttribute("name") ?? ""; if (!el.canHaveContent) return; inside++; el.onEndTag(() => { inside--; }); }, text(t) { if (inside > 0) text += t.text; } });
     for (const part of prefer) rewriter = rewriter.on(sel + " " + part, { text(t) { if (!kept.has(part) || !kept.get(part)!.endsWith("\u0000")) kept.set(part, (kept.get(part) ?? "") + t.text + (t.lastInTextNode ? "\u0000" : "")); } });
     await rewriter.transform(new Response(board.html)).text();
     const first = prefer.map(part => (kept.get(part) ?? "").split("\u0000")[0]!.trim()).find(Boolean);

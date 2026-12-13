@@ -25,6 +25,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const action = { popup: { method: "agent.planPopup", params: { agentId: opts.agentId } } };
     const marks = { action: "plan", entity: "agent", id: opts.agentId, status: opts.status };
     return opts.count
-        ? ctx.fns.w.badge({ text: opts.count, tone: opts.tone, action, title: opts.title, marks })
+        // The same shape as every other meter of the message box (the alarm with its time): an icon and a short
+        // text, no frame; the state only tints the icon.
+        ? ctx.fns.w.button({ label: opts.count, icon: "list-checks", tone: "ghost", title: opts.title, action, marks, attrs: { "aria-label": opts.title, "data-meter": "", ...(opts.tone && opts.tone !== "neutral" ? { "data-tint": opts.tone } : {}) } })
         : ctx.fns.w.iconButton({ icon: "list-checks", label: opts.title, action, marks });
 }

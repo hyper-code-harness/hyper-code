@@ -22,7 +22,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const popup = { popup: { method: "jobs.wakePopup", params: { agentId: opts.agentId } } };
     const marks = { action: "wakeups", entity: "agent", id: opts.agentId };
     const wake = !opts.wake ? ""
-        : opts.wake.text ? ctx.fns.w.button({ label: opts.wake.text, icon: opts.wake.icon, tone: "ghost", size: "sm", title: opts.wake.label, action: popup, marks, attrs: { "aria-label": opts.wake.label, "data-wake": "" } })
+        : opts.wake.text ? ctx.fns.w.button({ label: opts.wake.text, icon: opts.wake.icon, tone: "ghost", title: opts.wake.label, action: popup, marks, attrs: { "aria-label": opts.wake.label, "data-wake": "", "data-meter": "" } })
         : ctx.fns.w.iconButton({ icon: opts.wake.icon, label: opts.wake.label, action: popup, marks, ...(opts.wake.idle ? { attrs: { "data-idle": "" } } : {}) });
     if (!opts.count) return wake;
     return wake + ctx.fns.w.iconButton({

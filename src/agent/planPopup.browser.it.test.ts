@@ -50,7 +50,7 @@ test.skipIf(!CDP)("the plan count opens a to-do list: type tasks, drag them into
     const listIs = async (want: string[]) => { await until(`JSON.stringify(${list}) === ${JSON.stringify(JSON.stringify(want))}`); return await evaluate(list); };
     const stored = async () => ((await ctx.fns.session.load({ id: agent.id })).scratchpad.plan?.tasks ?? []).map((t: any) => `${t.status}:${t.title}`);
     const focus = `(() => { const el = document.activeElement; return el?.closest('[data-todo-add]') ? 'add' : el?.matches('[data-todo-grip]') ? 'grip:' + el.closest('[data-todo-id]').dataset.todoId : el?.matches('.w-todo-edit') ? 'edit' : el?.matches('[data-todo-title]') ? 'title' : el?.tagName; })()`;
-    const badge = `(() => { const b = document.querySelector('#chat-plan-badge button'); if (!b) return null; const box = b.getBoundingClientRect(); return { text: b.textContent.trim(), status: b.dataset.status, badge: b.classList.contains('w-badge'), width: Math.round(box.width) }; })()`;
+    const badge = `(() => { const b = document.querySelector('#chat-plan-badge button'); if (!b) return null; const box = b.getBoundingClientRect(); return { text: b.textContent.trim(), status: b.dataset.status, badge: b.hasAttribute('data-meter') && !!b.querySelector('span'), width: Math.round(box.width) }; })()`;
     const shot = async (name: string, selector = "#app-popup") => {
         if (!SHOTS) return;
         const b = await evaluate(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width, height: b.height }; })()`);

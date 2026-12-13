@@ -195,13 +195,14 @@ test("GET /issues is the Issues screen: list by default, board with view=board, 
     expect(await (await get(`/issues?open=${i.key}`)).text()).toContain("is-drawer");
 });
 
-test("the Dock popover lists open issues with links to the screen", async () => {
-    const i = await ctx.fns.issues.create({ title: "In the dock", status: "In Progress" });
-    const html = ctx.fns.issues.dockPopup({ issues: [await ctx.fns.issues.get({ key: i.key })] });
-    expect(html).toContain("In the dock");
-    expect(html).toContain(`/issues?assignee=me&amp;open=${i.key}`);
-    expect(html).toContain("1 open");
-    expect(ctx.fns.issues.dockPopup({ issues: [] })).toContain("Nothing assigned to you");
+test("the Dock popover: All issues, My issues and projects with active counts, each a filter link", async () => {
+    const html = ctx.fns.issues.dockPopup({ projects: [{ key: "HYP", title: "Hyper", open: 3 }, { key: "FHIR", title: "FHIR Studio", open: 0 }], mine: 2 });
+    expect(html).toContain("All issues");
+    expect(html).toContain('href="/issues"');
+    expect(html).toContain("/issues?assignee=me");
+    expect(html).toContain("/issues?project=HYP");
+    expect(html).toContain("FHIR Studio");
+    expect(html).toMatch(/All issues[\s\S]*3/);
 });
 
 test("list rows drag between status groups only when grouped by status; the drop moves the issue", async () => {

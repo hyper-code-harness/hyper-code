@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/hyper-code-logo-512.png" alt="hyper-code logo" width="160"></p>
+
 # Hyper
 
 [![test](https://github.com/hyper-code-harness/hyper-code/actions/workflows/test.yml/badge.svg)](https://github.com/hyper-code-harness/hyper-code/actions/workflows/test.yml)

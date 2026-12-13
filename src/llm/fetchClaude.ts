@@ -1,7 +1,7 @@
 /**
  * Send a Claude request through the shared managed subscription pool with quota-only failover
  *
- * Use for local streaming, nonstreaming, compaction and inbound Hyper Claude requests. Outside the pool, Claude Code retries one 401 only when refreshing the rejected bearer returns a different token and the body is replayable. Other providers perform one ordinary connectFetch. With the pool enabled, overrides only authorization, keeps body and headers, records actual account usage, and retries only confirmed exhausted quota before handing out a response. A 429 whose Retry-After exceeds 15 minutes on an account that still has quota is the model's own limit: that model is walled on that account until then and the request moves to the next account; with every account walled the pool raises a model-scoped usage limit. Never replays a successful stream, rotates on auth/format errors, changes model, or sends managed tokens to a non-Anthropic URL.
+ * Use for local streaming, nonstreaming, compaction and inbound Hyper Claude requests. Outside the pool, Claude Code retries one 401 only when refreshing the rejected bearer returns a different token and the body is replayable. Other providers perform one ordinary connectFetch. With the pool enabled, overrides only authorization, keeps body and headers, records actual account usage, and retries only confirmed exhausted quota before handing out a response. A 429 whose Retry-After exceeds 15 minutes on an account that still has quota is the model's own limit: that model is walled on that account until then and the request moves to the next account; with every account walled the pool raises a model-scoped usage limit. A refused login (token refresh rejected by Anthropic, or a 401 before any answer) marks that account for a new sign-in and sends the request to the next account; every account needing a sign-in raises an auth failure. Never replays a successful stream, rotates on format errors or outages, changes model, or sends managed tokens to a non-Anthropic URL.
  * @param opts.provider Resolved provider; only claude-code and anthropic-oauth may enter the pool.
  * @param opts.account Original credential slot, used only when the pool is disabled. @default default
  * @param opts.url Provider endpoint; pooled credentials are restricted to https://api.anthropic.com/v1/messages.
@@ -79,7 +79,7 @@ export default async function (
     const tried = new Set<string>();
     while (pool.enabled) {
         opts.init.signal?.throwIfAborted();
-        if (!pool.account) return await ctx.fns.llm.claudePoolExhausted({ resetsAt: pool.resetsAt });
+        if (!pool.account) return await ctx.fns.llm.claudePoolExhausted({ resetsAt: pool.resetsAt, accounts: pool.accounts });
         let account = pool.account;
         // The shared current account serves every model. Only a wall of this model
         // on it sends the request to another account; the current one stays.
@@ -89,7 +89,7 @@ export default async function (
             if (!other) {
                 // The model returns on an account once both its quota and its wall are clear.
                 const back = pool.accounts.map(a => Math.max(a.resetsAt ?? 0, a.modelBlockedUntil ?? 0)).filter(at => at > Date.now());
-                return await ctx.fns.llm.claudePoolExhausted({ resetsAt: back.length ? Math.min(...back) : null, model: wallModel });
+                return await ctx.fns.llm.claudePoolExhausted({ resetsAt: back.length ? Math.min(...back) : null, model: wallModel, accounts: pool.accounts });
             }
             account = other.account;
         }
@@ -97,7 +97,18 @@ export default async function (
         tried.add(account);
         const headers = new Headers(opts.init.headers);
         headers.delete("x-api-key");
-        headers.set("authorization", `Bearer ${await ctx.fns.llm.getAnthropicOAuthToken({ account })}`);
+        let token: string;
+        try { token = await ctx.fns.llm.getAnthropicOAuthToken({ account }); }
+        catch (error) {
+            // A refused login (getAnthropicOAuthToken marked it for a new sign-in) is
+            // not this request's fault: nothing was sent yet, so the next account
+            // takes it. Outages of the token service still fail the request as is.
+            if ((error as { failure?: types.llm.FailureInfo })?.failure?.kind !== "auth") throw error;
+            ctx.fns.procs.log.warn({ event: "llm.claude-pool.auth-lost", account, stage: "refresh" });
+            pool = await ctx.fns.llm.claudePoolSelect({ model: wallModel });
+            continue;
+        }
+        headers.set("authorization", `Bearer ${token}`);
         opts.init.signal?.throwIfAborted();
         const response = await send("anthropic-oauth", account, { ...opts.init, headers, redirect: "error" });
         // Observability failure must never turn an accepted response into a replay.
@@ -105,6 +116,15 @@ export default async function (
         catch (error) { console.error("Claude pool quota recording failed:", error instanceof Error ? error.message : "unknown error"); }
         if (response.ok) return { response, provider: "anthropic-oauth", account, pooled: true };
         const info = ctx.fns.llm.classifyError({ provider: "anthropic-oauth", account, kind: "subscription", status: response.status, body: await response.clone().text(), headers: response.headers });
+        if (info.kind === "auth" && response.status === 401) {
+            // Anthropic rejected this account's bearer before any answer began: mark it
+            // for a new sign-in and send the same request to the next account.
+            await response.body?.cancel();
+            await ctx.fns.llm.accountAuthHealth({ action: "mark", provider: "anthropic-oauth", account });
+            ctx.fns.procs.log.warn({ event: "llm.claude-pool.auth-lost", account, stage: "request", status: response.status });
+            pool = await ctx.fns.llm.claudePoolSelect({ model: wallModel });
+            continue;
+        }
         let exhausted = info.kind === "usage_limit";
         let resetsAt = info.resetsAt ?? null;
         if (info.kind === "rate_limit") {

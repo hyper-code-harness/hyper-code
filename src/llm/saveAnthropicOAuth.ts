@@ -36,6 +36,8 @@ export default async function (
               version=oauth_credentials.version+1, updated_at=excluded.updated_at`,
         params: [provider, account, opts.label ?? null, accessEnc, refreshEnc, opts.expiresAt, opts.scopes ?? null, now, now],
     });
+    // A fresh sign-in is exactly what a refused login waited for.
+    await ctx.fns.llm.accountAuthHealth({ action: "clear", provider, account });
     const state = (ctx.state as typeof ctx.state & { llm?: { accountInventoryCache?: Map<string, unknown> } }).llm;
     if (state) delete state.accountInventoryCache;
     return { ok: true };

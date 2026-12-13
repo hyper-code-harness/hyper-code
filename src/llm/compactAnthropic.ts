@@ -33,11 +33,13 @@ export default async function (
         if (ep.api !== "anthropic" || !["anthropic", "claude-code", "anthropic-oauth"].includes(upstream)) throw new Error(`server compaction is not supported for ${ep.provider}`);
         let apiKey = ep.apiKey;
         if (ep.provider === "claude-code") apiKey = (await ctx.fns.llm.refreshClaudeCode({ account: ep.account })) ?? apiKey;
-        else if (ep.provider === "anthropic-oauth") apiKey = await ctx.fns.llm.getAnthropicOAuthToken({ account: ep.account });
-        if (!apiKey) throw new Error(`${ep.provider}: no credentials`);
+        // Pooled: llm.fetchClaude sets the bearer and skips accounts whose login was refused.
+        else if (ep.provider === "anthropic-oauth" && !ep.pooled) apiKey = await ctx.fns.llm.getAnthropicOAuthToken({ account: ep.account });
+        if (!apiKey && !ep.pooled) throw new Error(`${ep.provider}: no credentials`);
         const subscription = upstream === "claude-code" || upstream === "anthropic-oauth";
         const headers: Record<string, string> = { "content-type": "application/json", "anthropic-version": "2023-06-01" };
-        if (subscription || ep.provider === "hyper") headers.authorization = `Bearer ${apiKey}`; else headers["x-api-key"] = apiKey;
+        // Pooled calls carry no bearer yet: llm.fetchClaude sets the chosen account's.
+        if (subscription || ep.provider === "hyper") headers.authorization = `Bearer ${apiKey ?? ""}`; else headers["x-api-key"] = apiKey ?? "";
         headers["anthropic-beta"] = [...(subscription ? ["claude-code-20250219", "oauth-2025-04-20"] : []), "compact-2026-09-04"].join(",");
         if (subscription) {
             headers["user-agent"] = ctx.env.CLAUDE_CODE_USER_AGENT ?? `claude-cli/${await ctx.fns.llm.claudeCodeCliVersion({})} (external, sdk-cli)`;

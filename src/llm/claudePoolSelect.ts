@@ -1,7 +1,7 @@
 /**
  * Choose the shared current managed Claude subscription and skip exhausted accounts
  *
- * When llm.claudeSubscriptionPool is enabled, preserve one current account in Postgres for every local and relayed Claude subscription call. Compare-and-swap keeps concurrent selectors aligned. Record a failed-account cooldown separately from usage snapshots so late successful responses cannot erase it. Does not read tokens or perform inference; expired access tokens remain refreshable. All accounts blocked returns the earliest eligible reset time.
+ * When llm.claudeSubscriptionPool is enabled, preserve one current account in Postgres for every local and relayed Claude subscription call. Compare-and-swap keeps concurrent selectors aligned. Record a failed-account cooldown separately from usage snapshots so late successful responses cannot erase it. Does not read tokens or perform inference; expired access tokens remain refreshable. An account whose OAuth login Anthropic refused (llm.accountAuthHealth needsReconnect) is unavailable and reported with needsReconnect until it is signed in again. All accounts blocked returns the earliest eligible reset time.
  * @param opts.preferredAccount Explicit manual choice of a connected, unspent managed account; becomes current for all local chats and inbound relay calls.
  * @param opts.failedAccount Account whose subscription quota was just confirmed exhausted; do not use for generic HTTP throttling or authentication failures.
  * @param opts.resetsAt Confirmed quota reset time in epoch milliseconds for failedAccount; absent or past uses a one-hour cooldown.
@@ -29,7 +29,7 @@ export default async function (
         /** Validate and preview without changing the shared current account; cannot report a failure. @default false */
         readOnly?: boolean;
     },
-): Promise<{ enabled: boolean; account: string | null; resetsAt: number | null; accounts: Array<{ account: string; available: boolean; resetsAt: number | null; modelBlockedUntil?: number | null }> }> {
+): Promise<{ enabled: boolean; account: string | null; resetsAt: number | null; accounts: Array<{ account: string; available: boolean; resetsAt: number | null; modelBlockedUntil?: number | null; needsReconnect?: boolean }> }> {
     if (opts.readOnly && opts.failedAccount) throw new Error("A read-only Claude selection cannot report a failure");
     if (opts.failedModel !== undefined && (!opts.failedAccount || !opts.failedModel.trim())) throw new Error("A Claude model limit needs a nonempty model and its failed account");
     const enabled = await ctx.fns.settings.get({ module: "llm", scopeType: "global", key: "claudeSubscriptionPool" }) === true;
@@ -56,6 +56,10 @@ export default async function (
     for (let retry = 0; retry < 12; retry++) {
         // Read current BEFORE inventory: compare-and-swap below rejects concurrent switches.
         const previous = (await ctx.fns.procs.db.select({ sql: "SELECT value FROM kv WHERE key=?", params: [currentKey] }))[0]?.value as string | undefined;
+        // An account whose login Anthropic refused needs a new sign-in, not a quota
+        // reset: skip it until llm.saveAnthropicOAuth or a good usage read clears it.
+        const reconnect = new Set((await ctx.fns.llm.accountAuthHealth({ action: "list" }))
+            .filter(h => h.provider === "anthropic-oauth" && h.needsReconnect).map(h => h.account));
         const rows = await ctx.fns.procs.db.select({
             sql: "SELECT c.account, u.value AS usage, b.value AS blocked, w.value AS walled FROM oauth_credentials c LEFT JOIN kv u ON u.key = 'llm:usage:anthropic-oauth:' || c.account LEFT JOIN kv b ON b.key = 'llm:claude-pool:blocked:' || c.account LEFT JOIN kv w ON w.key = 'llm:claude-pool:model-blocked:' || c.account || ':' || ? WHERE c.provider=? ORDER BY c.account",
             params: [opts.model ?? "", "anthropic-oauth"],
@@ -78,11 +82,14 @@ export default async function (
             if (blocked > now) deadlines.push(blocked);
             // Both weekly and five-hour quota must recover before this credential is usable.
             const resetsAt = deadlines.length ? Math.max(...deadlines) : null;
-            if (!opts.model) return { account: String(row.account), available: resetsAt === null, resetsAt };
+            const signIn = reconnect.has(String(row.account)) ? { needsReconnect: true } : {};
+            const available = resetsAt === null && !signIn.needsReconnect;
+            if (!opts.model) return { account: String(row.account), available, resetsAt, ...signIn };
             const walled = Number(row.walled) || 0;
-            return { account: String(row.account), available: resetsAt === null, resetsAt, modelBlockedUntil: walled > now ? walled : null };
+            return { account: String(row.account), available, resetsAt, modelBlockedUntil: walled > now ? walled : null, ...signIn };
         });
         const preferred = opts.preferredAccount ? accounts.find(a => a.account === opts.preferredAccount) : undefined;
+        if (opts.preferredAccount && preferred?.needsReconnect) throw new Error(`Claude account ${opts.preferredAccount} needs a new sign-in`);
         if (opts.preferredAccount && !preferred?.available) throw new Error(`Claude account ${opts.preferredAccount} is missing or its quota is exhausted`);
         const current = preferred ?? accounts.find(a => a.account === previous && a.available) ?? accounts.find(a => a.available);
         const account = current?.account ?? null;
@@ -93,7 +100,9 @@ export default async function (
                 : await ctx.fns.procs.db.run({ sql: "UPDATE kv SET value=? WHERE key=? AND value=? RETURNING key", params: [next, currentKey, previous] });
             if (!saved.changes) continue;
         }
-        return { enabled: true, account, resetsAt: account ? null : Math.min(...accounts.map(a => a.resetsAt ?? now + 3_600_000)), accounts };
+        // Accounts waiting for a sign-in have no reset time to wait for.
+        const waiting = accounts.filter(a => !a.needsReconnect);
+        return { enabled: true, account, resetsAt: account || !waiting.length ? null : Math.min(...waiting.map(a => a.resetsAt ?? now + 3_600_000)), accounts };
     }
     throw new Error("Claude pool selection changed repeatedly; retry the request");
 }

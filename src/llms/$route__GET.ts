@@ -77,7 +77,7 @@ ${addAccountForm}` : `
     const main = `<div class="min-h-full bg-base-200">
 <header class="border-b border-base-300 bg-base-100 px-6 py-5"><div class="mx-auto flex max-w-5xl items-start justify-between gap-4"><div><h1 class="text-xl font-semibold tracking-tight text-base-content">LLM connections</h1><p class="mt-1 text-sm text-subtle">Connect subscription accounts with +, or configure pay-per-token API providers.</p></div><div class="rounded-lg bg-base-200 px-3 py-2 text-right ring-1 ring-base-300"><div class="text-lg font-semibold text-base-content">${accounts.length}</div><div class="text-3xs uppercase tracking-wide text-faint">accounts</div></div></div></header>
 <div class="mx-auto max-w-5xl space-y-7 px-6 py-6">
-${ctx.fns.llms.accountsCard({ accounts, logins })}
+${ctx.fns.llms.accountsCard({ accounts, logins, claudePool: await claudePool(ctx) })}
 ${await ctx.fns.node.card({})}
 <section><div class="mb-3"><h2 class="text-xs font-semibold uppercase tracking-wider text-subtle">API providers</h2><p class="mt-1 text-xs text-faint">Pay-per-token keys are managed separately from subscription accounts.</p></div><div class="grid gap-3 md:grid-cols-2 lg:grid-cols-3">${staticCard({ icon: "ph-sparkle", name: "Anthropic API", description: "Claude models billed through an Anthropic API key.", on: status.anthropic.set, methods: [status.anthropic.set ? "Manage key in Settings" : "Add key in Settings"] })}${staticCard({ icon: "ph-circles-three-plus", name: "OpenAI", description: "OpenAI platform models and billing.", on: status.openai.set, methods: [status.openai.set ? "Manage key in Settings" : "Add key in Settings"] })}${staticCard({ icon: "ph-git-fork", name: "OpenRouter", description: "Multiple model vendors through one API.", on: status.openrouter.set, methods: [status.openrouter.set ? "Manage key in Settings" : "Add key in Settings"] })}</div></section>
 </div></div>`;
@@ -90,4 +90,10 @@ function expiryLabel(expiresAt: number | null): string {
     if (ms <= 0) return "reconnect required";
     const mins = Math.ceil(ms / 60_000);
     return mins < 120 ? `connected · ${mins}m` : `connected · ${Math.ceil(mins / 60)}h`;
+}
+
+// Which managed Claude account every pooled chat uses now; the page still renders when the pool cannot be read.
+async function claudePool(ctx: Context): Promise<{ enabled: boolean; current: string | null }> {
+    try { const pool = await ctx.fns.llm.claudePoolSelect({ readOnly: true }); return { enabled: pool.enabled, current: pool.account }; }
+    catch { return { enabled: false, current: null }; }
 }

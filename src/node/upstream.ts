@@ -35,15 +35,19 @@ export default async function (
     if (ep.api !== opts.api) throw new Error(`model api mismatch: ${opts.provider} speaks ${ep.api}, request is ${opts.api}`);
     let apiKey: string | null = ep.apiKey;
     if (ep.provider === "claude-code") apiKey = await ctx.fns.llm.refreshClaudeCode({ account }) ?? apiKey;
-    else if (ep.provider === "anthropic-oauth") apiKey = await ctx.fns.llm.getAnthropicOAuthToken({ account });
+    // Pooled: llm.fetchClaude sets the bearer and skips accounts whose login was refused.
+    else if (ep.provider === "anthropic-oauth" && !ep.pooled) apiKey = await ctx.fns.llm.getAnthropicOAuthToken({ account });
     else if (ep.provider === "kimi-coding") apiKey = await ctx.fns.llm.refreshKimiCode({ account }) ?? apiKey;
     else if (ep.provider === "codex") apiKey = await ctx.fns.llm.refreshCodex({ account }) ?? apiKey;
-    if (!apiKey) return null;
+    if (!apiKey && !ep.pooled) return null;
+    // Pooled Claude calls carry no bearer yet: llm.fetchClaude sets the chosen account's.
+    const key = apiKey ?? "";
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (ep.api === "anthropic") {
         headers["anthropic-version"] = "2023-06-01";
         const claude = ep.provider === "claude-code" || ep.provider === "anthropic-oauth";
-        if (claude || ep.provider === "kimi-coding") headers.authorization = `Bearer ${apiKey}`; else headers["x-api-key"] = apiKey;
+        // Pooled: no bearer here, llm.fetchClaude sets the chosen account's.
+        if (!ep.pooled) { if (claude || ep.provider === "kimi-coding") headers.authorization = `Bearer ${key}`; else headers["x-api-key"] = key; }
         if (claude) {
             const cliVersion = await ctx.fns.llm.claudeCodeCliVersion({});
             headers["anthropic-beta"] = ctx.env.CLAUDE_CODE_ANTHROPIC_BETA ?? ["claude-code-20250219", "oauth-2025-04-20", "fine-grained-tool-streaming-2025-05-14", "interleaved-thinking-2025-05-14"].join(",");
@@ -53,15 +57,15 @@ export default async function (
             headers["x-client-request-id"] = Bun.randomUUIDv7();
         }
     } else if (ep.api === "responses" && ep.provider === "codex") {
-        headers.authorization = `Bearer ${apiKey}`;
-        headers["chatgpt-account-id"] = accountIdOf(apiKey);
+        headers.authorization = `Bearer ${key}`;
+        headers["chatgpt-account-id"] = accountIdOf(key);
         headers.originator = "codex_cli_rs";
         headers.version = await ctx.fns.llm.codexCliVersion({});
         headers["OpenAI-Beta"] = "responses=experimental";
         headers.accept = "text/event-stream";
         if (opts.sessionId) headers.session_id = opts.sessionId;
     } else {
-        headers.authorization = `Bearer ${apiKey}`;
+        headers.authorization = `Bearer ${key}`;
     }
     return { url: ep.url, headers, kind: ep.kind, provider: ep.provider, account };
 }

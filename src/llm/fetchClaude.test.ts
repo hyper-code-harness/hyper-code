@@ -161,14 +161,14 @@ describe("fetchClaude unpooled Claude Code 401 recovery", () => {
         expect(calls).toBe(1);
     });
 
-    test("managed pool 401 never reads or recovers a CLI credential", async () => {
+    test("managed pool auth error never reads or recovers a CLI credential", async () => {
         const ctx = mkTestCtx();
         let calls = 0;
         ctx.fns.llm.claudePoolSelect = async () => ({ enabled: true, account: "managed" });
         ctx.fns.llm.getAnthropicOAuthToken = async () => "managed-token";
         ctx.fns.llm.recordUsage = async () => {};
         ctx.fns.llm.classifyError = () => ({ kind: "auth" });
-        ctx.fns.llm.connectFetch = async (opts: any) => { calls++; expect(new Headers(opts.init.headers).get("authorization")).toBe("Bearer managed-token"); return new Response("pool auth error", { status: 401 }); };
+        ctx.fns.llm.connectFetch = async (opts: any) => { calls++; expect(new Headers(opts.init.headers).get("authorization")).toBe("Bearer managed-token"); return new Response("pool auth error", { status: 403 }); };
         const result = await request(ctx);
         expect(result.pooled).toBe(true);
         expect(await result.response.text()).toBe("pool auth error");

@@ -37,7 +37,16 @@ export default async function (
             body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
         });
     } catch { throw new Error("Anthropic OAuth connection unavailable"); }
-    if (!res.ok) { await res.text().catch(() => ""); throw new Error("Anthropic OAuth token exchange rejected"); }
+    if (!res.ok) {
+        await res.text().catch(() => "");
+        // 400/401/403 is Anthropic refusing this grant (invalid_grant: a revoked or
+        // expired refresh token) — only a new sign-in helps. Throttling and outages
+        // of the token service are temporary and must not cost the account its login.
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+            throw Object.assign(new Error("Anthropic OAuth token exchange rejected"), { oauthRejected: true });
+        }
+        throw new Error(`Anthropic OAuth token service unavailable (HTTP ${res.status})`);
+    }
     let data: any;
     try { data = await res.json(); } catch { throw new Error("Anthropic OAuth token exchange returned an invalid response"); }
     if (typeof data.access_token !== "string" || !data.access_token || typeof data.expires_in !== "number") {

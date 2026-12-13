@@ -22,6 +22,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     api: "openai" | "anthropic" | "responses" | "cursor" | "mock";
     /** For hyper/<node> models: the provider the node uses upstream (e.g. claude-code). */
     upstream?: string;
+    /** True when the shared Claude pool serves this call: llm.fetchClaude chooses the account and its bearer, so callers must not fetch a token first. */
+    pooled?: boolean;
 }> {
     const model = opts.model;
     const m = /^([a-z][\w\-]*)(?:\/([\w\-.]+))?:(.+)$/.exec(model);
@@ -40,12 +42,14 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         return { url: `${node.url}/${path}`, apiKey: await ctx.fns.node.token({ name: account }), modelId, provider, account, kind: entry.kind, api: entry.api, upstream: entry.provider };
     }
     // Explicit account names also follow the shared pool when opted in.
+    let pooled = false;
     if (provider === "claude-code" || provider === "anthropic-oauth") {
         const pool = await ctx.fns.llm.claudePoolSelect({});
         if (pool.enabled) {
-            if (!pool.account) return await ctx.fns.llm.claudePoolExhausted({ resetsAt: pool.resetsAt });
+            if (!pool.account) return await ctx.fns.llm.claudePoolExhausted({ resetsAt: pool.resetsAt, accounts: pool.accounts });
             provider = "anthropic-oauth";
             account = pool.account;
+            pooled = true;
         }
     }
     const p = PROVIDERS[provider];
@@ -61,7 +65,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const url = api === "anthropic" ? `${baseUrl}/v1/messages`
         : api === "responses" ? `${baseUrl}/responses`
             : `${baseUrl}/chat/completions`;
-    return { url, apiKey, modelId, provider, account, kind: p.kind, api };
+    return { url, apiKey, modelId, provider, account, kind: p.kind, api, ...(pooled ? { pooled } : {}) };
 }
 
 type ProviderConfig = {

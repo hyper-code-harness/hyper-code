@@ -190,7 +190,8 @@ describe("shared managed Claude subscription pool (isolated Postgres)", () => {
         expect((await c.fns.procs.db.select({ sql: "SELECT model FROM agents WHERE id = ?", params: [ids.opus] }))[0].model).toBe("claude-code:claude-opus-5-5");
     });
 
-    for (const status of [400, 401, 403, 500, 529]) test(`HTTP ${status} is returned unchanged, not hidden by rotation`, async () => {
+    // 401 is a refused login: it moves to the next account (claudePoolAuth.test.ts).
+    for (const status of [400, 403, 500, 529]) test(`HTTP ${status} is returned unchanged, not hidden by rotation`, async () => {
         responseFor(() => new Response("original error", { status }));
         const result = await request();
         expect(result.response.status).toBe(status);
@@ -252,8 +253,10 @@ describe("shared managed Claude subscription pool (isolated Postgres)", () => {
         };
         const compacted = await c.fns.llm.compactAnthropic({ model: "claude-code/work:claude-fable-5-1", messages: [{ role: "user", content: "hi" }] });
         expect(compacted.block.signature).toBe("signed");
+        // Pooled relay headers carry no bearer: llm.fetchClaude sets the chosen account's.
         const up = await c.fns.node.upstream({ provider: "claude-code", account: "work", api: "anthropic" });
-        expect(up?.headers.authorization).toBe("Bearer token-adam");
+        expect(up?.provider).toBe("anthropic-oauth");
+        expect(up?.headers.authorization).toBeUndefined();
     });
 
     test("real streaming transport rotates before first delta and attributes quota to the used account", async () => {

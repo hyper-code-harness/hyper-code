@@ -3,6 +3,9 @@
 /** Returns a fresh Anthropic OAuth access token for one credential slot. */
 /**
  * Fetch a valid Anthropic OAuth access token, refreshing it when expired.
+ * When Anthropic refuses the refresh (revoked or expired login), the account is marked as needing a new
+ * sign-in (llm.accountAuthHealth) and the error carries an auth failure, so the Claude pool skips it and
+ * moves on; an outage or throttling of the token service marks nothing.
  * @param opts.account Credential slot within the provider; "default" is the single-login case.
  */
 export default async function (ctx: Context, _session: Session | null, opts?: {
@@ -34,6 +37,12 @@ export default async function (ctx: Context, _session: Session | null, opts?: {
         });
     } catch (e: any) {
         const msg = String(e?.message ?? e);
+        if (e?.oauthRejected) {
+            // Only a new sign-in helps: the pool must stop choosing this account.
+            await ctx.fns.llm.accountAuthHealth({ action: "mark", provider, account });
+            const message = `Anthropic OAuth token exchange rejected for account "${account}"; sign in again in LLM settings`;
+            throw Object.assign(new Error(message), { failure: { kind: "auth", provider, account, retryable: false, message } satisfies types.llm.FailureInfo });
+        }
         if (msg.startsWith("Anthropic OAuth ")) throw e;
         throw new Error("Anthropic OAuth refresh failed; reconnect in LLM settings");
     }

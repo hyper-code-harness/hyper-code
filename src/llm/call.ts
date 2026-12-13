@@ -238,7 +238,8 @@ async function anthropic(ctx: Context, endpoint: any, opts: any) {
         apiKey = await ctx.fns.llm.refreshKimiCode({ account: endpoint.account }) ?? apiKey;
     } else if (endpoint.provider === "claude-code") {
         apiKey = await ctx.fns.llm.refreshClaudeCode({ account: endpoint.account }) ?? apiKey;
-    } else if (endpoint.provider === "anthropic-oauth") {
+    } else if (endpoint.provider === "anthropic-oauth" && !endpoint.pooled) {
+        // Pooled: llm.fetchClaude sets the bearer and skips accounts whose login was refused.
         apiKey = await ctx.fns.llm.getAnthropicOAuthToken({ account: endpoint.account });
     }
     const upstream = endpoint.provider === "hyper" ? (endpoint.upstream ?? "") : endpoint.provider;
@@ -254,7 +255,7 @@ async function anthropic(ctx: Context, endpoint: any, opts: any) {
         headers["x-app"] = "cli";
         headers["anthropic-dangerous-direct-browser-access"] = "true";
     }
-    if (!apiKey) throw new Error(`${endpoint.provider}: no credentials`);
+    if (!apiKey && !endpoint.pooled) throw new Error(`${endpoint.provider}: no credentials`);
     const body: any = { model: endpoint.modelId, max_tokens: opts.max_tokens ?? 2048, messages: [{ role: "user", content: opts.user }] };
     if (subscription) {
         // Match the identity required by the working agent transport. Omitting

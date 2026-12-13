@@ -9,5 +9,11 @@ export default async function (ctx: Context, _session: Session | null, _opts: { 
         Promise.resolve(ctx.fns.llm.accountLoginStatus({})),
     ]);
     const accounts = await ctx.fns.llm.listAccounts({});
-    return new Response(ctx.fns.llms.accountsCard({ accounts, logins }), { headers: { "content-type": "text/html; charset=utf-8" } });
+    return new Response(ctx.fns.llms.accountsCard({ accounts, logins, claudePool: await claudePool(ctx) }), { headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
+// Which managed Claude account every pooled chat uses now; the page still renders when the pool cannot be read.
+async function claudePool(ctx: Context): Promise<{ enabled: boolean; current: string | null }> {
+    try { const pool = await ctx.fns.llm.claudePoolSelect({ readOnly: true }); return { enabled: pool.enabled, current: pool.account }; }
+    catch { return { enabled: false, current: null }; }
 }

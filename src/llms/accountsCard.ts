@@ -10,11 +10,13 @@
  * @param opts.accounts Credential rows from llm.listAccounts.
  * @param opts.logins Safe progress state from llm.accountLoginStatus.
  * @param opts.now Current time in ms, for testing.
+ * @param opts.claudePool Shared Claude pool state from llm.claudePoolSelect({ readOnly: true }); when enabled, the current managed account is marked and every other usable managed account offers "Use for all Claude chats".
  */
 export default function (ctx: Context, _session: Session | null, opts: {
     /** Rows produced by llm.listAccounts. */ accounts: Array<{ provider: string; account: string; label: string; model: string; source: "file" | "oauth" | "keychain" | "node"; available: boolean; usedPercent: number | null; planType: string | null; resetsAt: number | null; resetCredits?: types.llm.UsageSnapshot["resetCredits"]; parkedAgents: number; needsReconnect?: boolean }>;
     /** Login flows currently pending or recently completed. */ logins?: Array<{ provider: string; account: string; status: "pending" | "connected" | "failed"; verificationUri: string | null; userCode: string | null; error: string | null }>;
     /** Current timestamp in ms. */ now?: number;
+    /** Shared Claude pool state: whether it is on and which managed account all Claude chats use now. */ claudePool?: { enabled: boolean; current: string | null };
 }): string {
     const now = opts.now ?? Date.now();
     const esc = (x: any) => ctx.fns.w.escape({ text: String(x ?? "") });
@@ -50,7 +52,16 @@ export default function (ctx: Context, _session: Session | null, opts: {
                 ? ctx.fns.w.button({ label: "Reset limit", size: "sm", action: { popup: { method: "llms.claudeResetPopup", params: { provider: a.provider, account: a.account } } }, marks: { action: "open-claude-reset" } }) : "";
             return `<div data-claude-resets class="flex items-center gap-1" title="${esc(`${checkedText}. ${reason}`)}"><span class="text-3xs text-subtle">${esc(label)}</span>${details}${resetButton}<a href="https://claude.ai/settings/usage" target="_blank" rel="noopener noreferrer" class="text-3xs underline" aria-label="Open Claude usage for the matching account ${esc(a.account)}">View on Claude</a></div>`;
         })();
-        const actions = `${reset}${claudeReset}${reconnect}${remove(a)}`;
+        // One shared pointer for every Claude chat (llm.claudePoolSwitch): the current
+        // managed account is named, any other usable one can take over for all of them.
+        const pooled = opts.claudePool?.enabled && a.provider === "anthropic-oauth" && a.source === "oauth";
+        const poolChoice = !pooled ? ""
+            : opts.claudePool!.current === a.account
+                ? ctx.fns.w.badge({ text: "current for all Claude chats", tone: "success" })
+                : a.available && !a.needsReconnect
+                    ? `<form method="POST" action="/llms/claude/switch" hx-post="/llms/claude/switch" hx-target="find .switch-result" hx-swap="innerHTML" class="flex items-center gap-1" onsubmit="return confirm('Switch every Claude chat to ${esc(a.account)}? Models and chat settings stay the same.')"><input type="hidden" name="account" value="${esc(a.account)}"><span class="switch-result text-3xs text-subtle"></span>${ctx.fns.w.button({ label: "Use for all Claude chats", size: "sm", submit: true, marks: { action: "switch-claude-account" }, title: "Make this the account every Claude chat and relay request uses; waiting chats continue now" })}</form>`
+                    : "";
+        const actions = `${poolChoice}${reset}${claudeReset}${reconnect}${remove(a)}`;
         return ctx.fns.w.record({ entity: "llm-account", id: `${a.provider}/${a.account}`, status: a.needsReconnect ? "error" : status, cells: [
             { role: "account", text: a.account === "default" ? "main" : a.account, width: "label", mix: { mono: true, weight: "strong" } },
             ...(a.planType ? [{ role: "plan", html: ctx.fns.w.badge({ text: planName(a.provider, a.planType) }), title: `Subscription plan: ${a.planType}` }] : []),

@@ -82,7 +82,9 @@ export default async function (
     } else if (ep.provider === "claude-code") {
         const fresh = await ctx.fns.llm.refreshClaudeCode({ account: ep.account });
         if (fresh) apiKey = fresh;
-    } else if (ep.provider === "anthropic-oauth") {
+    } else if (ep.provider === "anthropic-oauth" && !ep.pooled) {
+        // A pooled call gets its bearer inside llm.fetchClaude, which moves on to the
+        // next account when this one's login was refused.
         apiKey = await ctx.fns.llm.getAnthropicOAuthToken({ account: ep.account });
     }
 

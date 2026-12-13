@@ -18,6 +18,7 @@ export default async function (
     },
 ): Promise<string> {
     const w: any = (ctx.fns as any).w;
+    const now = Date.now();
     const esc = (v: unknown) => ctx.fns.w.escape({ text: String(v ?? "") });
     const theme = opts.theme === "dark" || opts.theme === "contrast" ? opts.theme : "light";
     const themeTabs = w.tabs({ variant: "underline", active: theme, items: [
@@ -129,8 +130,8 @@ export default async function (
             () => w.toast({ message: "Pushed to main", level: "success", body: "a8d89626 — chat header" }),
             () => [part(w.icon({ name: "check-circle", size: 16, tone: "success" }), "w.icon", "tone = level"), part(box({ text: "ui" }, "Pushed to main"), "message", "text ui"), part(box({ text: "small", ink: "muted" }, "a8d89626 — …"), "body", "text small, muted"), part(box({ raised: true, radius: "item", line: "around", pad: "inside" }, "&nbsp;"), "surface", "raised · width popup")]),
         molecule("keyValue",
-            () => w.keyValue({ items: [{ key: "Model", value: "opus-5.5" }, { key: "Started", html: w.time({ ts: Date.now() - 7200e3, format: "ago" }) }] }),
-            () => [part(box({ text: "ui", ink: "faint" }, "Model"), "key", "faint, width label"), part(box({ text: "ui" }, "opus-5.5"), "value", "text ui"), part(w.time({ ts: Date.now() - 7200e3, format: "ago" }), "w.time", "or any atom as html")]),
+            () => w.keyValue({ items: [{ key: "Model", value: "opus-5.5" }, { key: "Started", html: w.time({ ts: now - 7200e3, format: "ago", now }) }] }),
+            () => [part(box({ text: "ui", ink: "faint" }, "Model"), "key", "faint, width label"), part(box({ text: "ui" }, "opus-5.5"), "value", "text ui"), part(w.time({ ts: now - 7200e3, format: "ago", now }), "w.time", "or any atom as html")]),
     ])).join("");
 
     const style = `<style>

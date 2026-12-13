@@ -67,14 +67,11 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
             const ownerName = am.onBehalfOf ? await (ctx as any).fns.auth?.getUser?.({ id: String(am.onBehalfOf) }).then((u: any) => u?.name ?? null).catch(() => null) : null;
             const meta = ['agent', am.hop ? 'hop ' + am.hop : '', ownerName ? 'for ' + ownerName : ''].filter(Boolean).join(' · ');
             const href = '/agent/' + encodeURIComponent(fromId);
-            // The sender's face: its chat icon (a sender nobody knows any more, or no database, is a robot). Two
-            // contracts of w.avatar are in use: the one that reads the agent row itself by `agentId`, and the one that
-            // reads nothing and takes the icon and model agent.brief read. Whichever is loaded, the result is awaited —
-            // without it the face was the text "[object Promise]".
+            // The sender's face: its icon and model are read here — w.avatar reads nothing (a sender nobody knows any
+            // more, or no database, is a robot).
             const brief = (ctx as any).fns.agent?.brief;
             const face = brief ? await brief({ id: fromId }).catch(() => null) : null;
-            const who = brief ? { agent: face ? { icon: face.icon, model: face.model } : {} } : { agentId: fromId };
-            const avatar = '<a href="' + esc(href) + '" title="' + esc(name) + '" data-author="agent:' + esc(fromId) + '">' + await (ctx as any).fns.w.avatar({ ...who, name, size: 32 }) + '</a>';
+            const avatar = '<a href="' + esc(href) + '" title="' + esc(name) + '" data-author="agent:' + esc(fromId) + '">' + ctx.fns.w.avatar({ agent: face ? { icon: face.icon, model: face.model } : {}, name, size: 32 }) + '</a>';
             return ctx.fns.w.message({ role: 'peer', id, author: name, authorHref: href, meta, avatar, html: esc(body), ts, actions, marks: { 'agent-message': fromId } });
         }
         // Function RAG for this turn: the gate's state and one dot per injected function, the details on hover.

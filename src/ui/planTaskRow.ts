@@ -1,18 +1,22 @@
-/** Performs the ui.planTaskRow runtime operation. */
 /**
  * Render an editable plan task row with status and elapsed time.
+ *
+ * Reads nothing: the task and the clock come in as opts, so a test or a design board draws a row as it was at any
+ * moment (docs/draw-functions.md).
  * @param opts.task Plan task data to render.
  * @param opts.autofocus Whether to focus the task editor.
+ * @param opts.now Current time in ms since epoch — the running time of an active task is counted to it. @default Date.now()
  */
 export default function (ctx: Context, _session: Session | null, opts: {
         /** Plan task to render. */ task: any;
-        /** Whether the task input should receive focus. */ autofocus?: boolean }): string {
+        /** Whether the task input should receive focus. */ autofocus?: boolean;
+        /** Current time in ms since epoch — the running time of an active task is counted to it. @default Date.now() */ now?: number }): string {
     const esc = (s: any) => ctx.fns.w.escape({ text: s });
     const task = opts.task ?? {};
     const status = String(task.status ?? 'pending');
     const active = status === 'active';
     const icon = status === 'done' ? 'ph-check-circle text-success' : active ? 'ph-circle-notch text-primary' : 'ph-circle text-faint';
-    const elapsed = Math.max(0, Number(task.elapsedMs ?? 0)) + (active && task.activeSince ? Math.max(0, Date.now() - Number(task.activeSince)) : 0);
+    const elapsed = Math.max(0, Number(task.elapsedMs ?? 0)) + (active && task.activeSince ? Math.max(0, (opts.now ?? Date.now()) - Number(task.activeSince)) : 0);
     const seconds = Math.floor(elapsed / 1000);
     const time = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
     return `<div data-plan-task data-task-id="${esc(task.id)}" data-task-status="${esc(status)}" class="rounded-lg ${active ? 'border border-ui-border bg-base-100/35 p-2' : 'px-2 py-1'}">

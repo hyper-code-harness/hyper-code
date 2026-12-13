@@ -7,21 +7,21 @@ test("a chat's plan is one count in its message box; the popup is a to-do list: 
     const ctx: any = await mkTestCtx();
     const agent = await ctx.fns.agent.start({ model: "mock:test" });
     const id = agent.id;
-    // The element as its model (docs/draw-functions.md): the words, the count and the colour, not the markup.
+    // Both as their models (docs/draw-functions.md): the words, the counts and the states, not the markup.
     const badge = () => ctx.fns.agent.planBadge({ agentId: id, onlyModel: true });
-    const popup = async (change: Record<string, unknown> = {}) => await (await ctx.fns.agent.planPopup({ agentId: id, ...change })).text();
-    const column = () => ctx.fns.ui.chatColumn({ agentId: id });
-    // The tasks of the popup as "status:title", in the order they are drawn.
-    const steps = (html: string) => [...html.matchAll(/<li class="w-todo-item" data-status="(\w+)"[\s\S]*?<span class="w-todo-text"[^>]*>([^<]*)<\/span>/g)].map(m => `${m[1]}:${m[2]}`);
-    const summary = (html: string) => /data-todo-summary>([^<]*)/.exec(html)?.[1];
+    const popup = (change: Record<string, unknown> = {}) => ctx.fns.agent.planPopup({ agentId: id, onlyModel: true, ...change });
+    // The message box the element sits in, as its model (chat.composer gathers its parts' models).
+    const box = () => ctx.fns.chat.composer({ agentId: id, onlyModel: true });
+    // The tasks of the list as "status:title", in the plan's order (w.todo draws the finished ones folded at the bottom).
+    const steps = (model: any) => model.todo.items.map((t: any) => `${t.status}:${t.title}`);
 
     // No plan: a quiet list icon that opens an empty list, and the popup invites to write the first task.
     expect(await badge()).toEqual({ agentId: id, status: "none", title: "No plan — click to add tasks" });
-    expect(await column()).toMatch(/id="chat-plan-badge"[^>]*hx-get="\/agent\/[^"]+\/plan-badge"/);
-    let html = await popup();
-        expect(html).toContain("This chat has no plan yet.");
-    expect(html).toContain('placeholder="Add the first task…"');
-    expect(steps(html)).toEqual([]);
+    expect((await box())!.plan).toEqual(await badge());
+    expect(await popup()).toMatchObject({ title: "Plan", todo: {
+        items: [], state: "waiting", summary: "", start: undefined, edit: undefined, placeholder: "Add the first task…",
+        empty: "This chat has no plan yet. Write the tasks, then press Start — the agent takes them one by one.",
+    } });
 
     await ctx.fns.session.plan({ agent, title: "Release", tasks: [
         { id: "build", title: "Build it", instructions: "Run the build and fix what breaks." },
@@ -32,81 +32,76 @@ test("a chat's plan is one count in its message box; the popup is a to-do list: 
     const working = await badge();
     expect(working).toEqual({ agentId: id, count: "0/3", tone: "info", status: "working", title: "Release · 0 of 3 tasks done · now: Build it — click to open" });
     // What the chat shows is exactly that model, drawn — nothing is added past it.
-    const drawn = await ctx.fns.agent.planBadge({ agentId: id });
-    expect(drawn).toBe(ctx.fns.agent.planBadgeDraw(working!));
-    expect(await column()).toContain(drawn);
+    expect(await ctx.fns.agent.planBadge({ agentId: id })).toBe(ctx.fns.agent.planBadgeDraw(working!));
+    expect((await box())!.plan).toEqual(working);
 
-    html = await popup();
-    expect(html).toContain('data-popup-title="Release"');
-    expect(html).toContain('data-state="working"');
-    expect(steps(html)).toEqual(["active:Build it", "pending:Test it", "pending:Ship it"]);
-    // The current task carries its instructions and a running clock; the list re-reads itself on the chat's topic
-    // and sends its changes back to this function.
-    expect(html).toContain("Run the build and fix what breaks.");
-    expect(html).toMatch(/class="w-timer"[^>]*data-since="\d+"/);
-    expect(html).toContain(`data-todo-rpc="agent.planPopup" data-todo-params="{&quot;agentId&quot;:&quot;${id}&quot;}" data-todo-attach="/agent/${id}/plan/attach" data-live-topic="agent:${id}"`);
-    expect(summary(html)).toBe("0 of 3 done");
-    // Working: no Start button.
-    expect(html).not.toContain('data-todo-act="start"');
+    // The list: the current task carries its instructions and a running clock; it re-reads itself on the chat's
+    // topic and sends its changes back to this function. Working: no Start button.
+    const now = Date.now() + 5_000;
+    let list = await popup({ now });
+    expect(list).toMatchObject({ title: "Release", todo: {
+        state: "working", summary: "0 of 3 done", start: undefined, edit: "Details", placeholder: "Add a task…", error: "", now,
+        rpc: { method: "agent.planPopup", params: { agentId: id } }, topic: `agent:${id}`, attach: `/agent/${id}/plan/attach`,
+    } });
+    expect(list.todo.items).toEqual([
+        { id: "build", title: "Build it", status: "active", note: "Run the build and fix what breaks.", since: expect.any(Number), time: undefined, files: [] },
+        { id: "test", title: "Test it", status: "pending", note: undefined, since: undefined, time: undefined, files: [] },
+        { id: "ship", title: "Ship it", status: "pending", note: undefined, since: undefined, time: undefined, files: [] },
+    ]);
+    // What the popup shows is exactly that model, drawn.
+    expect(await (await ctx.fns.agent.planPopup({ agentId: id, now })).text()).toBe(ctx.fns.agent.planPopupDraw(list));
 
-    // A task done: the count moves, and the finished task goes under the folded "Done · 1" line at the bottom.
+    // A task done: the count moves; the finished task keeps no instructions in the list.
     await ctx.fns.session.done({ agent, id: "build" });
     expect(await badge()).toMatchObject({ count: "1/3", tone: "info", title: "Release · 1 of 3 tasks done · now: Test it — click to open" });
-    html = await popup();
-    expect(steps(html)).toEqual(["active:Test it", "pending:Ship it", "done:Build it"]);
-    expect(html).toMatch(/data-todo-add[\s\S]*<details class="w-todo-done" data-todo-done-box><summary>[\s\S]*Done · 1[\s\S]*Build it/);
-    expect(html).not.toContain("Run the build and fix what breaks.");
-    expect(summary(html)).toMatch(/^1 of 3 done/);
+    list = await popup();
+    expect(steps(list)).toEqual(["done:Build it", "active:Test it", "pending:Ship it"]);
+    expect(list.todo.items[0].note).toBeUndefined();
+    expect(list.todo.summary).toMatch(/^1 of 3 done/);
 
-    // The popup applies a change and answers with the new list: add, reorder, tick, rename, remove.
-    html = await popup({ action: "add", title: "Announce it" });
-    expect(steps(html)).toEqual(["active:Test it", "pending:Ship it", "pending:Announce it", "done:Build it"]);
+    // The popup applies a change and answers with the new list: add, reorder, rename, remove.
+    expect(steps(await popup({ action: "add", title: "Announce it" }))).toEqual(["done:Build it", "active:Test it", "pending:Ship it", "pending:Announce it"]);
     expect(await badge()).toMatchObject({ count: "1/4" });
-    html = await popup({ action: "move", order: ["task-4", "ship"] });
-    expect(steps(html)).toEqual(["active:Test it", "pending:Announce it", "pending:Ship it", "done:Build it"]);
-    html = await popup({ action: "rename", id: "task-4", title: "Announce <it>" });
-    expect(steps(html)).toEqual(["active:Test it", "pending:Announce &lt;it&gt;", "pending:Ship it", "done:Build it"]);
-    html = await popup({ action: "remove", id: "task-4" });
-    expect(steps(html)).toEqual(["active:Test it", "pending:Ship it", "done:Build it"]);
+    expect(steps(await popup({ action: "move", order: ["task-4", "ship"] }))).toEqual(["done:Build it", "active:Test it", "pending:Announce it", "pending:Ship it"]);
+    expect(steps(await popup({ action: "rename", id: "task-4", title: "Announce <it>" }))).toEqual(["done:Build it", "active:Test it", "pending:Announce <it>", "pending:Ship it"]);
+    expect(steps(await popup({ action: "remove", id: "task-4" }))).toEqual(["done:Build it", "active:Test it", "pending:Ship it"]);
     // A change that cannot be made is said in the list, which stays as it was.
-    html = await popup({ action: "remove", id: "test" });
-    expect(/data-todo-error role="alert">([^<]*)/.exec(html)?.[1]).toBe("Only a task that has not started can be removed");
-    expect(steps(html)).toEqual(["active:Test it", "pending:Ship it", "done:Build it"]);
+    list = await popup({ action: "remove", id: "test" });
+    expect(list.todo.error).toBe("Only a task that has not started can be removed");
+    expect(steps(list)).toEqual(["done:Build it", "active:Test it", "pending:Ship it"]);
 
     // The current task ticked by hand while the agent is idle: the next one waits — a grey count, "Paused", and a
     // Continue button that tells the agent to take it.
-    html = await popup({ action: "done", id: "test" });
-    expect(steps(html)).toEqual(["active:Ship it", "done:Build it", "done:Test it"]);
-    expect(html).toContain('data-state="waiting"');
-    expect(summary(html)).toMatch(/^Paused · 2 of 3 done/);
-    expect(html).toMatch(/data-todo-act="start"[^>]*>.*Continue/);
+    list = await popup({ action: "done", id: "test" });
+    expect(steps(list)).toEqual(["done:Build it", "done:Test it", "active:Ship it"]);
+    expect(list.todo).toMatchObject({ state: "waiting", start: "Continue" });
+    expect(list.todo.summary).toMatch(/^Paused · 2 of 3 done/);
     expect(await badge()).toMatchObject({ count: "2/3", tone: "neutral", status: "paused", title: "Release · 2 of 3 tasks done · paused at: Ship it — click to open" });
-    html = await popup({ action: "start" });
-    expect(html).toContain('data-state="working"');
-    expect(html).not.toContain('data-todo-act="start"');
+    expect((await popup({ action: "start" })).todo).toMatchObject({ state: "working", start: undefined });
     expect(await badge()).toMatchObject({ count: "2/3", tone: "info", status: "working" });
 
     // All done: a green count.
     await ctx.fns.session.done({ agent, id: "ship" });
     expect(await badge()).toMatchObject({ count: "3/3", tone: "success", status: "done", title: "Release · 3 of 3 tasks done · all done — click to open" });
-    html = await popup();
-    expect(html).toContain('data-state="done"');
-    expect(steps(html)).toEqual(["done:Build it", "done:Test it", "done:Ship it"]);
-    expect(summary(html)).toMatch(/^All done/);
+    list = await popup();
+    expect(steps(list)).toEqual(["done:Build it", "done:Test it", "done:Ship it"]);
+    expect(list.todo.state).toBe("done");
+    expect(list.todo.summary).toMatch(/^All done/);
     // A finished task can be reopened: it becomes the current one and waits.
-    html = await popup({ action: "reopen", id: "test" });
-    expect(steps(html)).toEqual(["active:Test it", "done:Build it", "done:Ship it"]);
+    expect(steps(await popup({ action: "reopen", id: "test" }))).toEqual(["done:Build it", "done:Ship it", "active:Test it"]);
 
-    // Details opens the full plan editor (the agent inspector) on the canvas and closes the popup (an empty answer).
-    expect(html).toMatch(/data-todo-act="edit"[^>]*>.*Details/);
-    expect(await popup({ action: "edit" })).toBe("");
+    // Details opens the full plan editor (the agent inspector) on the canvas and closes the popup: no model, an
+    // empty answer.
+    expect(await popup({ action: "edit" })).toBeNull();
+    expect(await (await ctx.fns.agent.planPopup({ agentId: id, action: "edit" })).text()).toBe("");
     expect(await ctx.fns.canvas.get({ agentId: id })).toMatchObject({ open: true });
     expect((await ctx.fns.canvas.list({ agentId: id })).map((t: any) => t.title)).toEqual(["Agent"]);
 
     // Removed: back to the quiet icon.
     await ctx.fns.session.removePlan({ agent, archive: true });
     expect(await badge()).toMatchObject({ status: "none" });
-    // A chat that does not exist has nothing.
+    // A chat that does not exist has no element, and its popup says so.
     expect(await ctx.fns.agent.planBadge({ agentId: "no-such-chat", onlyModel: true })).toBeNull();
     expect(await ctx.fns.agent.planBadge({ agentId: "no-such-chat" })).toBe("");
+    expect(await ctx.fns.agent.planPopup({ agentId: "no-such-chat", onlyModel: true })).toEqual({ title: "Plan", problem: "No chat no-such-chat" });
 });

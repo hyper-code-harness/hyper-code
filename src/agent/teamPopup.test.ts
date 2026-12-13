@@ -10,7 +10,6 @@ test("robot badge counts working subagents; popup lists them and Stop marks the 
     ctx.fns.agent.wakeWorker = () => {};
     const parent = await ctx.fns.agent.start({ model: "mock:test" });
     expect(await ctx.fns.agent.teamBadge({ agentId: parent.id, onlyModel: true })).toBeNull();
-    expect(await ctx.fns.agent.teamBadge({ agentId: parent.id })).toBe("");
     const m = await ctx.fns.agent.delegate({ agent: parent, title: "Inspect logs", tasks: [{ id: "a", title: "Read the log" }, { id: "b", title: "Report" }] });
     // The badge as its model (docs/draw-functions.md), and once that the chat shows exactly that model, drawn.
     const badge = await ctx.fns.agent.teamBadge({ agentId: parent.id, onlyModel: true });
@@ -36,5 +35,4 @@ test("robot badge counts working subagents; popup lists them and Stop marks the 
     const bob = Object.create(ctx); bob.session = { kind: "http", user: { id: "bob", role: "member" } };
     expect(await text(await bob.fns.agent.teamPopup({ agentId: parent.id }))).toContain("Not your chat");
     expect(await bob.fns.agent.teamBadge({ agentId: parent.id, onlyModel: true })).toBeNull();
-    expect(await bob.fns.agent.teamBadge({ agentId: parent.id })).toBe("");
 });

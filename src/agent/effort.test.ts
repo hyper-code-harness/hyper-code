@@ -20,18 +20,27 @@ describe("agent reasoning effort", () => {
         expect((await ctx.fns.session.load({ id: two.id })).reasoningEffort).toBe("auto");
     });
 
-    test("picker shows only model-supported levels", async () => {
+    test("picker offers only the levels the model supports, each in words, with the one asked for marked", async () => {
         const ctx:any = await mkTestCtx();
         const agent = await ctx.fns.agent.start({ model: "anthropic-oauth:claude-sonnet-4-6" });
-        const html = await (await ctx.fns.agent.effortPicker({ agentId: agent.id })).text();
-        expect(html).toContain("Reasoning effort");
-        expect(html).toContain('&quot;effort&quot;:&quot;high&quot;');
-        expect(html).not.toContain('&quot;effort&quot;:&quot;xhigh&quot;');
-        expect(html).toContain(`/agent/${agent.id}/effort`);
-        const selected = /<button\b[^>]*aria-current="page"[^>]*>/.exec(html)?.[0];
-        expect(selected).toBeDefined();
-        expect(selected).toContain('class="w-row"');
-        expect(selected).not.toContain("disabled");
+        // The picker as its model (docs/draw-functions.md): the words, not the markup.
+        const picker = () => ctx.fns.agent.effortPicker({ agentId: agent.id, onlyModel: true });
+        expect(await picker()).toEqual({ agentId: agent.id, model: "anthropic-oauth:claude-sonnet-4-6", levels: [
+            { effort: "auto", label: "Auto", detail: "Model recommendation · medium", icon: "magic-wand", current: true },
+            { effort: "off", label: "Off", detail: "Fastest; no deliberate reasoning", icon: "lightning", current: false },
+            { effort: "low", label: "Low", detail: "Fast and quota-conscious", icon: "leaf", current: false },
+            { effort: "medium", label: "Medium", detail: "Balanced for most work", icon: "scales", current: false },
+            { effort: "high", label: "High", detail: "Hard debugging and planning", icon: "brain", current: false },
+        ] });
+        // A level the model does not have is said so: it applies the nearest one it has.
+        agent.reasoningEffort = "xhigh";
+        const downgraded = await picker();
+        expect(downgraded.levels.filter((l: any) => l.current)).toEqual([]);
+        expect(downgraded.note).toBe("Requested xhigh; this model applies high.");
+        // What the popup shows is exactly that model, drawn; an unknown agent has no picker.
+        expect(await (await ctx.fns.agent.effortPicker({ agentId: agent.id })).text()).toBe(ctx.fns.agent.effortPickerDraw(downgraded));
+        expect(await ctx.fns.agent.effortPicker({ agentId: "nobody", onlyModel: true })).toBeNull();
+        expect((await ctx.fns.agent.effortPicker({ agentId: "nobody" })).status).toBe(404);
     });
 
     test("Claude 5 offers low…max without off; auto keeps the model's own thinking", async () => {

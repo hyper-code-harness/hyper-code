@@ -18,6 +18,7 @@
  * @param opts.placeholder Hint in the add field. @default "Add a task…"
  * @param opts.error Message of a change that failed, shown above the list.
  * @param opts.empty Words shown while there are no items (what the list is for and how to begin).
+ * @param opts.now Current time in ms since epoch — required when an item runs a clock (`since`): its first reading is counted from it, the widget takes no clock of its own.
  * @param opts.attach URL that takes uploaded files (multipart `files`, with `id` of an item or `title` of a new one) and answers with the new list; omit for a list without attachments.
  */
 export default function (ctx: Context, _session: Session | null, opts: {
@@ -58,6 +59,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
     empty?: string;
     /** URL that takes uploaded files (multipart `files`, with `id` of an item or `title` of a new one) and answers with the new list; omit for a list without attachments. */
     attach?: string;
+    /** Current time in ms since epoch — required when an item runs a clock (`since`): its first reading is counted from it, the widget takes no clock of its own. */
+    now?: number;
 }): string {
     const w = ctx.fns.w;
     const esc = (v: unknown) => w.escape({ text: String(v ?? "") });
@@ -93,7 +96,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
             : "";
         // The running clock starts with the server's reading, so a list swapped in mid-second does not blink "…"
         // until the page script (/ui/tool-timer.js) ticks; the script then keeps it going.
-        const secs = Math.max(0, Math.round((Date.now() - Number(item.since ?? 0)) / 1000));
+        if (item.since && opts.now == null) throw new Error("w.todo: an item with `since` needs `now` — the widget takes no clock of its own");
+        const secs = Math.max(0, Math.round((Number(opts.now ?? 0) - Number(item.since ?? 0)) / 1000));
         const reading = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s`;
         const clock = item.since ? w.timer({ since: item.since }).replace(">…<", `>${reading}<`) : item.time ? `<span class="w-todo-time">${esc(item.time)}</span>` : "";
         // An open item is renamed in place: a click (or Enter) on its text turns it into a field.

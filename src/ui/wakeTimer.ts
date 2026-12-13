@@ -1,14 +1,18 @@
-/** Performs the ui.wakeTimer runtime operation. */
 /**
- * Render the wake-up timer controls for an agent.
- * @param opts.agent Agent associated with the operation.
+ * Render the countdown to an agent's next wake-up, or "not scheduled".
+ *
+ * Reads nothing: the wake time and the clock come in as opts, so a test or a design board draws the countdown as it
+ * was at any moment (docs/draw-functions.md). The browser keeps it ticking from `data-wake-at` (ui/wake-timer.js).
+ * @param opts.agent Agent whose timer is drawn: its id, and `wakeAt` in ms since epoch when a wake-up is scheduled.
+ * @param opts.now Current time in ms since epoch — the countdown is counted from it. @default Date.now()
  */
 export default function (ctx: Context, _session: Session | null, opts: {
-        /** Agent associated with the operation. */ agent: types.agent.Agent }): string {
+        /** Agent whose timer is drawn: its id, and `wakeAt` in ms since epoch when a wake-up is scheduled. */ agent: types.agent.Agent;
+        /** Current time in ms since epoch — the countdown is counted from it. @default Date.now() */ now?: number }): string {
     const esc = (s: any) => ctx.fns.w.escape({ text: s });
     const wakeAt = Number(opts.agent.wakeAt ?? 0);
     if (!wakeAt) return `<span id="wake-timer-${esc(opts.agent.id)}" class="text-3xs text-faint">not scheduled</span>`;
-    const remaining = Math.max(0, wakeAt - Date.now());
+    const remaining = Math.max(0, wakeAt - (opts.now ?? Date.now()));
     const totalSeconds = Math.ceil(remaining / 1000);
     const days = Math.floor(totalSeconds / 86400);
     const hours = Math.floor((totalSeconds % 86400) / 3600);

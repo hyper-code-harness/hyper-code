@@ -85,7 +85,10 @@ test does. A board fills it by calling that component's `Draw`.
 
 The model depends only on the record and the opts. **Time comes in as an opt** (`now`, ms since epoch,
 `@default Date.now()`), and one `now` goes into everything that depends on it, so a test sets it and does not
-depend on the machine's clock. Who is signed in comes through the session, as everywhere in Hyper; the check
+depend on the machine's clock. A function that reads nothing but the clock needs no second function: with
+`now` as an opt it is already pure (`ui.wakeTimer`, `ui.planTaskRow`, `ui.parkedCard`, `ui.usageDial`), and the
+one that composes such parts hands its own `now` down (`ui.agentMetaPanel` → `ui.agentMetaSection`). Who is
+signed in comes through the session, as everywhere in Hyper; the check
 ("may this person see the chat") is made by the main function, and its answer is in the model.
 
 ## The draw only places
@@ -117,8 +120,10 @@ export default function (ctx: Context, _session: Session | null, opts: {
 
 A draw may not touch `procs.db.*`, `ctx.state`, `ctx.env`, the session, files or the network; it may not call
 `Date.now()`, `new Date()` without an argument or `Math.random()`; and it may not call a function that does
-any of these. A few `w.*` widgets still read (`w.time` with `format: "ago"`, `w.avatar` with `agentId`,
-`w.agentRow`, `w.personChip`, `w.markdown`) — do not call those from a draw.
+any of these. The widgets hold to the same: `w.time` counts "ago" from the `now` it is given, `w.avatar`,
+`w.agentRow` and `w.personChip` take the agent or the person as opts (`agent.brief` reads an agent's title,
+icon, model and state for them), `w.todo` reads a running item's clock from `now`. One still reads —
+`w.markdown` (through `markdown.render`) — do not call it from a draw.
 
 What a widget does with its opts is the widget's business: `ui.modelLogo` picks the provider's logo from the
 route, `w.ring` draws an arc from a number. The model gives them the value; it does not hold the SVG.
@@ -158,6 +163,11 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
 }
 ```
 
+A function the app popup opens answers a `Response`, not a string: its draw returns the popup's HTML
+(`ui.popupContent` of the body), the main function wraps it — and answers 404 for a model that is `null`
+(`chat.renamePopup`, `agent.effortPicker`). One that also applies a change does it first and then says the model
+(`agent.planPopup`: `onlyModel` gives the list after the change, `null` where the popup closes instead).
+
 The flag only stops the function one step early. After the draw the main function adds nothing to the result,
 so everything seen on the screen went through the model. A route (`$route_`) takes a request and returns a
 `Response`, so the flag is not on it: it is on the main function the route calls. `@view` pages are main
@@ -173,20 +183,29 @@ page's draw calls only the parts' pure `Draw`s and never their main functions, w
 draws on a board from one model.
 
 ```ts
-// ui/chatColumn.ts — the page's main function (not moved yet; this is where it goes)
-const model = {
-    chip: await ctx.fns.chat.modelChip({ agentId, onlyModel: true }),
-    plan: await ctx.fns.agent.planBadge({ agentId, onlyModel: true }),
+// chat/composer.ts — the main function of the chat's message box
+const part = { agentId, onlyModel: true } as const;
+const chip = await ctx.fns.chat.modelChip(part);
+if (!chip) return null;                      // no such agent: no box
+return {
+    agentId, chip,
+    goal: await ctx.fns.agent.goalBadge(part),
+    plan: await ctx.fns.agent.planBadge(part),
+    // … team, jobs, ring, stop …
 };
-return opts.onlyModel ? model : ctx.fns.ui.chatColumnDraw(model);
 
-// ui/chatColumnDraw.ts — pure
-return `${opts.chip ? ctx.fns.chat.modelChipDraw(opts.chip) : ""}${opts.plan ? ctx.fns.agent.planBadgeDraw(opts.plan) : ""}`;
+// chat/composerDraw.ts — pure
+metersHtml: region("goal-badge", `/agent/${id}/goal-badge`, opts.goal ? f.agent.goalBadgeDraw(opts.goal) : "")
+          + region("plan-badge", `/agent/${id}/plan-badge`, opts.plan ? f.agent.planBadgeDraw(opts.plan) : "")
 ```
 
-A part that refreshes itself is a live region (`ui.live`, itself pure): the draw that owns the region emits
-it, and its `url`, `topic` and pace are fields of that model (`agent.statusBarDraw`). The region's route calls
-the part's main function. What is already pure and reads nothing needs no second function.
+A part that refreshes itself is a live region (`ui.live`, itself pure). The page's draw emits the region
+around the part's `Draw` (`chat.composerDraw`), also when the part's model is `null` — that is where the part
+appears later; the region's route calls the part's main function. A part that is its own region carries the
+`url`, `topic` and pace in its model (`agent.statusBarDraw`).
+
+A part that is not a model yet may ride along as markup in a field (`inject.trigger` in `chat.composerDraw`),
+until it gets its own pair. What is already pure and reads nothing needs no second function.
 
 ## Tests
 
@@ -224,7 +243,8 @@ expect(await ctx.fns.agent.planBadge({ agentId: agent.id })).toBe(ctx.fns.agent.
   picked to cover its states, with `now` fixed. After it, the output must match byte for byte. Where the data
   moved between the two calls (a running agent), the old code is called again beside the new one.
 
-Done so far — the chat's message box. Each was compared byte for byte on 359 live agents, old code against new:
+Done so far — the chat's message box and its first popups. Each was compared byte for byte on live agents (272
+to 359 of them), old code against new:
 
 | main function | draw |
 |---|---|
@@ -235,6 +255,11 @@ Done so far — the chat's message box. Each was compared byte for byte on 359 l
 | `agent.teamBadge` | `agent.teamBadgeDraw` |
 | `jobs.badge` | `jobs.badgeDraw` |
 | `agent.renderStatusBar` (takes `now`) | `agent.statusBarDraw` |
+| `chat.composer` — the box itself, a page of the seven parts above | `chat.composerDraw` |
+| `agent.effortPicker` | `agent.effortPickerDraw` |
+| `chat.renamePopup` | `chat.renamePopupDraw` |
+| `chat.iconPopup` | `chat.iconPopupDraw` |
+| `agent.planPopup` (takes `now`) | `agent.planPopupDraw` |
 
 ## Not checked by a rule yet
 

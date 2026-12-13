@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkTestCtx } from "../_testCtx.entry";
+import { mkDrawCtx, mkTestCtx } from "../_testCtx.entry";
 
 test("Action: exactly one kind, explicit request semantics, confirm on every kind", async () => {
     const ctx: any = await mkTestCtx();
@@ -47,6 +47,51 @@ test("avatar: online is a mark the theme draws, not a different size", async () 
     expect(on).toContain("data-online");
     expect(off).not.toContain("data-online");
     expect(on).toContain('data-size="24"');
+});
+
+// The four widgets that used to read — the database, the session, the clock — draw from their opts alone, on the
+// ctx a design board has (docs/draw-functions.md).
+test("time, avatar, agentRow and personChip read nothing: they draw from opts on a board's ctx, and say so when given an id to look up", async () => {
+    const ctx = await mkDrawCtx();
+    const w = ctx.fns.w;
+    const now = Date.UTC(2026, 10, 29, 12, 0, 0);
+    const said = (html: string) => />([^<]*)<\/time>$/.exec(html)?.[1];
+    expect([0, 59e3, 61e3, 3599e3, 3600e3, 86399e3, 3 * 86400e3, -5e3].map(ago => said(w.time({ ts: now - ago, format: "ago", now }))))
+        .toEqual(["just now", "just now", "1 min ago", "59 min ago", "1 h ago", "23 h ago", "3 d ago", "just now"]);
+    expect(() => w.time({ ts: now, format: "ago" })).toThrow(/needs `now`/);
+
+    // An agent's face is its own icon or its model's logo; an agent nobody knows is a robot.
+    const face = w.avatar({ agent: { icon: "", model: "anthropic:claude-opus-4-5" }, name: "Release <chat>", size: 32 });
+    expect(face).toContain('data-kind="agent" title="Release &lt;chat&gt;"');
+    expect(face).toContain('class="w-chat-icon" data-size="md"');
+    expect(w.avatar({ agent: {}, name: "ab" })).toContain("ph-robot");
+
+    const row = w.agentRow({ id: "ab", title: "Release <chat>", model: "anthropic:claude-opus-4-5", project: "Hyper", running: true });
+    for (const part of ['href="/agent/ab"', "Release &lt;chat&gt;", "Hyper", "w-chat-icon-ring"]) expect(row).toContain(part);
+    // Without a title or a project the id stands in.
+    const bare = w.agentRow({ id: "ab", model: "mock:test" });
+    expect(bare.match(/>ab</g)?.length).toBe(2);
+    expect(w.agentRow({ id: "ab", title: "T", model: "anthropic:claude-opus-4-5", project: "Hyper", variant: "card" })).toContain("ab · Hyper · claude-opus-4-5");
+
+    const chip = w.personChip({ name: "Roman <P>", online: true });
+    expect(chip).toContain("<span>Roman &lt;P&gt;</span>");
+    expect(chip).toContain('class="w-dot"');
+    expect(w.personChip({ name: "Roman" })).not.toContain('class="w-dot"');
+
+    // The options that made them read are refused, not ignored.
+    expect(() => w.avatar({ agentId: "ab" })).toThrow(/agent\.brief/);
+    expect(() => w.agentRow({ agentId: "ab" })).toThrow(/agent\.brief/);
+    expect(() => w.personChip({ userId: "roman" })).toThrow(/reads nothing/);
+});
+
+test("agent.brief reads what an agent's face and row are drawn from; the row of a real agent is the widget on exactly that", async () => {
+    const ctx: any = await mkTestCtx();
+    const a = await ctx.fns.agent.start({ model: "mock:test" });
+    await ctx.fns.procs.db.run({ sql: "UPDATE agents SET title = ?, icon = ?, run_state = 'running' WHERE id = ?", params: ["Release", "<svg/>", a.id] });
+    const brief = await ctx.fns.agent.brief({ id: a.id });
+    expect(brief).toEqual({ id: a.id, title: "Release", icon: "<svg/>", model: "mock:test", running: true, project: null });
+    expect(ctx.fns.w.agentRow(brief)).toContain(`href="/agent/${a.id}"`);
+    expect(await ctx.fns.agent.brief({ id: "no-such-agent" })).toBeNull();
 });
 
 test("toolGroup: a folded run draws each call once", async () => {
@@ -443,7 +488,10 @@ test("todo: current item, queue with grips, add field, finished at the bottom; c
     expect(html).toMatch(/data-todo-act="edit"[^>]*>.*Details/);
     expect(html).not.toContain("style=");
     // A running item shows a clock with the server's reading, kept going by the page script.
-    expect(ctx.fns.w.todo({ rpc: { method: "x.y" }, state: "working", items: [{ id: "a", title: "A", status: "active", since: Date.now() - 65_000 }] })).toMatch(/class="w-timer" data-since="\d+" data-format="short">1m 0[45]s</);
+    const now = Date.UTC(2026, 10, 29, 12, 0, 0);
+    expect(ctx.fns.w.todo({ rpc: { method: "x.y" }, state: "working", now, items: [{ id: "a", title: "A", status: "active", since: now - 65_000 }] })).toContain(`class="w-timer" data-since="${now - 65_000}" data-format="short">1m 05s<`);
+    // The widget takes no clock of its own: a running item without `now` is refused, not guessed.
+    expect(() => ctx.fns.w.todo({ rpc: { method: "x.y" }, items: [{ id: "a", title: "A", status: "active", since: now }] })).toThrow(/needs `now`/);
     // With an upload address items take files: a paperclip on the field and on every open item, a hidden picker, a
     // tray for picked files; attached ones are drawn as under a chat message, an open item's with a cross.
     const withFiles = ctx.fns.w.todo({ rpc: { method: "x.y" }, attach: "/agent/ab/plan/attach", items: [

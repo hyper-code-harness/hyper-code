@@ -10,7 +10,8 @@ test("the message box always has the goal's target button — grey without an ac
     // The button as its model (docs/draw-functions.md): the words, the state and the colour, not the markup.
     const badge = () => ctx.fns.agent.goalBadge({ agentId: id, onlyModel: true });
     const popup = async (params: Record<string, unknown> = {}) => await (await ctx.fns.agent.goalPopup({ agentId: id, ...params })).text();
-    const column = () => ctx.fns.ui.chatColumn({ agentId: id });
+    // The message box the button sits in, as its model (chat.composer gathers its parts' models).
+    const box = () => ctx.fns.chat.composer({ agentId: id, onlyModel: true });
     // The colour of the icon is its tone: absent = grey (the plain icon button colour), info = blue, an active goal.
     // The buttons of the form, in order, as "action:label"; and its one-line state.
     const buttons = (html: string) => [...html.matchAll(/<button[^>]*name="action" value="(\w+)"[^>]*>(?:<i[^>]*><\/i>)?<span>([^<]*)/g)].map(m => `${m[1]}:${m[2]}`);
@@ -18,7 +19,7 @@ test("the message box always has the goal's target button — grey without an ac
 
     // No goal: the icon is there all the same, grey, and opens the form — one field and Start.
     expect(await badge()).toEqual({ agentId: id, status: "none", label: "No goal — click to set one" });
-    expect(await column()).toMatch(/id="chat-goal-badge"[^>]*hx-get="\/agent\/[^"]+\/goal-badge"/);
+    expect((await box())!.goal).toEqual(await badge());
     let html = await popup();
     expect(html).toContain('data-goal-state="new"');
     expect(html).toContain("Done when…");
@@ -38,12 +39,7 @@ test("the message box always has the goal's target button — grey without an ac
     // What the chat shows is exactly that model, drawn — nothing is added past it.
     const icon = await ctx.fns.agent.goalBadge({ agentId: id });
     expect(icon).toBe(ctx.fns.agent.goalBadgeDraw(active!));
-    // It sits before the subagents and jobs badges, left of the context ring.
-    const page = await column();
-    expect(page).toContain("Goal active: ship the release");
-    expect(page.indexOf('id="chat-goal-badge"')).toBeGreaterThan(-1);
-    expect(page.indexOf('id="chat-goal-badge"')).toBeLessThan(page.indexOf('id="chat-team-badge"'));
-    expect(page.indexOf('id="chat-team-badge"')).toBeLessThan(page.indexOf('id="chat-context-ring"'));
+    expect((await box())!.goal).toEqual(active);
     // The route its live region polls.
     const res = await ctx.fns.procs.http.dispatch({ method: "GET", url: `http://localhost/agent/${id}/goal-badge` });
     expect(await res.text()).toBe(icon);

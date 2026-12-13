@@ -67,5 +67,4 @@ test("a member sees the jobs of their own chats (and its team children), not som
     expect(await bob.fns.jobs.canSee({ agentId: "nope" })).toBe(false);
     expect(await text(await bob.fns.jobs.popup({ agentId: a.id }))).toContain("Not your chat");
     expect(await bob.fns.jobs.badge({ agentId: a.id, onlyModel: true })).toBeNull();
-    expect(await bob.fns.jobs.badge({ agentId: a.id })).toBe("");
 });

@@ -38,68 +38,6 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const eventsHtml = activeSleepForView
         ? await ctx.fns.agent.renderSleepContextHtml({ sleepContext: agent.sleepContext!, events, agentId: id })
         : await ctx.fns.agent.renderEventsHtml({ events, agentId: id, live: true });
-    const stopControlHtml = await ctx.fns.agent.renderStatusBar({ agentId: id, part: 'stop' });
-    const stopControlRegion = ctx.fns.ui.live({
-        id: 'chat-stop-control',
-        url: `/agent/${encodeURIComponent(id)}/statusbar?part=stop`,
-        topic: `agent:${id}`,
-        // The agent topic signals start/stop; the interval is only a watchdog.
-        every: 30,
-        swap: 'innerHTML',
-        attrs: 'class="w-composer-send"',
-        html: stopControlHtml,
-    });
-    // Background jobs of this chat: a badge before the context ring while any runs (also after the turn ended); a click opens
-    // the list with logs and Stop (jobs.popup). jobs.start / jobs.finish refresh the agent topic.
-    const jobsRegion = ctx.fns.ui.live({
-        id: 'chat-jobs-badge',
-        url: `/jobs/${encodeURIComponent(id)}/badge`,
-        topic: `agent:${id}`,
-        every: 30,
-        swap: 'innerHTML',
-        attrs: 'class="w-composer-jobs"',
-        html: await ctx.fns.jobs.badge({ agentId: id }),
-    });
-    // Subagents of this chat (agent.delegate children still working): a robot badge beside the jobs one; a click
-    // opens agent.teamPopup. events.refreshAgentMeta({ section: "team" }) refreshes the agent topic.
-    const teamRegion = ctx.fns.ui.live({
-        id: 'chat-team-badge',
-        url: `/agent/${encodeURIComponent(id)}/team-badge`,
-        topic: `agent:${id}`,
-        every: 30,
-        swap: 'innerHTML',
-        attrs: 'class="w-composer-jobs"',
-        html: await ctx.fns.agent.teamBadge({ agentId: id }),
-    });
-
-    // The chat's goal (agent.setGoal): a target icon beside the subagents and jobs badges — always there, grey
-    // without a goal or with one that is off, coloured while it is active; a click opens agent.goalPopup to set,
-    // edit, pause or remove it. agent.setGoal and the goal checker refresh the topic.
-    const goalRegion = ctx.fns.ui.live({
-        id: 'chat-goal-badge',
-        url: `/agent/${encodeURIComponent(id)}/goal-badge`,
-        topic: `agent:${id}`,
-        every: 30,
-        swap: 'innerHTML',
-        attrs: 'class="w-composer-jobs"',
-        html: await ctx.fns.agent.goalBadge({ agentId: id }),
-    });
-
-    // The chat's plan (session.plan): one small count ("2/4") after the goal's icon, or a quiet list icon while there
-    // is none; a click opens agent.planPopup — the to-do list where tasks are added, ticked and reordered.
-    // session.plan / done / updatePlan / editPlanTask / removePlan refresh the topic.
-    const planRegion = ctx.fns.ui.live({
-        id: 'chat-plan-badge',
-        url: `/agent/${encodeURIComponent(id)}/plan-badge`,
-        topic: `agent:${id}`,
-        every: 30,
-        swap: 'innerHTML',
-        attrs: 'class="w-composer-jobs"',
-        html: await ctx.fns.agent.planBadge({ agentId: id }),
-    });
-
-    const inject = await ctx.fns.chat.promptInject({ agentId: id });
-
     // The header — avatar, name, $chatbadge_ / $chatbutton_ parts and the ⋯ panel of $chatcard_ — is chat.header.
     const view = await ctx.fns.chat.buildRenderContext({ agentId: id });
     const headerHtml = view ? await ctx.fns.chat.header({ context: view }) : '';
@@ -113,18 +51,7 @@ ${agent.sleepContext?.active === true
   : `<div id="msg-tail" hx-get="/agent/${encodeURIComponent(id)}/events.html?offset=${maxIdx + 1}" hx-trigger="load" hx-target="this" hx-swap="outerHTML"></div>`}
 
 </div>
-${await ctx.fns.ui.chatComposer({
-  action: `/agent/${encodeURIComponent(id)}?debounceSeconds=0.1`,
-  controlsHtml: stopControlRegion,
-  // The prompt inject takes a line above the text only when it differs from the instance default;
-  // otherwise it is a quiet icon among the meters.
-  aboveHtml: inject.mode === "global" ? "" : inject.trigger,
-  statusHtml: inject.mode === "global" ? inject.trigger : "",
-  toolsHtml: await ctx.fns.chat.modelChip({ agentId: id }),
-  metersHtml: goalRegion + planRegion + teamRegion + jobsRegion + ctx.fns.ui.live({ id: 'chat-context-ring', url: `/chat/${encodeURIComponent(id)}/ring`, topic: `agent:${id}`, every: 60, swap: 'innerHTML', attrs: 'class="w-composer-meters"', html: await ctx.fns.chat.contextRing({ agentId: id }) }),
-})}
-
-${inject.panel}
+${await ctx.fns.chat.composer({ agentId: id })}
 
 `;
 }

@@ -170,3 +170,11 @@ test("migration converges an older, stricter users table and is idempotent", asy
     // A lone user without email/password is accepted after convergence.
     expect((await ctx.fns.auth.createUser({ name: "Solo" })).id).toBe("solo");
 });
+
+test("a person added for hn sign-in who never signed in does not block adding the next one", async () => {
+    const ctx: any = await mkTestCtx();
+    await ctx.fns.auth.createUser({ name: "Owner", email: "owner@example.com", password: "password-123" });
+    await ctx.fns.auth.createUser({ name: "Pavel", email: "pavel@example.com", allowNoPassword: true });
+    const stas = await ctx.fns.auth.createUser({ name: "Stas", email: "stas@example.com", allowNoPassword: true });
+    expect(stas.email).toBe("stas@example.com");
+});

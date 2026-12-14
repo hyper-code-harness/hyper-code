@@ -2,7 +2,7 @@
  * Adds a person who can sign in; email and password are optional only for a lone first user.
  *
  * Stores an Argon2id hash, never the password. Once the instance has another user, a new user must
- * have both email and password, and so must the existing ones before anyone can tell them apart at sign-in.
+ * have both email and password (or allowNoPassword); existing users need an email so they can be told apart at sign-in.
  * The first user becomes owner unless a role is given.
  * @param opts.name Display name.
  * @param opts.email Sign-in email; unique regardless of case.
@@ -37,8 +37,11 @@ export default async function (
     const existing = await ctx.fns.auth.listUsers({});
     if (existing.length > 0) {
         if (!email || (!opts.password && !opts.allowNoPassword)) throw new Error("auth.createUser: with more than one user, email and password are required");
-        const unnamed = existing.filter((u) => !u.email || !u.canSignIn);
-        if (unnamed.length) throw new Error(`auth.createUser: set email and password for ${unnamed.map((u) => u.name).join(", ")} first`);
+        // Only a user without an email cannot be told apart at sign-in (the lone first user of a fresh setup).
+        // A person added for hn/Google sign-in who has not signed in yet has an email and no password: that is
+        // normal on OIDC servers and must not block adding someone else.
+        const unnamed = existing.filter((u) => !u.email);
+        if (unnamed.length) throw new Error(`auth.createUser: set an email for ${unnamed.map((u) => u.name).join(", ")} first`);
     }
     if (email) {
         const taken = await ctx.fns.procs.db.select({ sql: "SELECT 1 FROM users WHERE lower(email) = ?", params: [email] }) as any[];

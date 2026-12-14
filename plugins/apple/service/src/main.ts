@@ -55,8 +55,9 @@ function guard(fn: () => Health): Health {
 
 /** Status of every source, without reading any content. */
 export function health() {
-    // FDA probe: TCC.db is readable only with Full Disk Access
-    const fda = probe(join(home(), "Library", "Application Support", "com.apple.TCC", "TCC.db")) === "ok";
+    // TCC.db stays unreadable on newer macOS even with Full Disk Access, so a readable FDA-only source counts too
+    // (Photos lives in ~/Pictures and may be readable without FDA, so it does not count).
+    const tcc = probe(join(home(), "Library", "Application Support", "com.apple.TCC", "TCC.db")) === "ok";
     const sources: Record<string, Health> = {
         messages: guard(() => fileHealth(messages.chatDb())),
         contacts: guard(() => { const f = contactDbs(); return fileHealth(f[0]!); }),
@@ -84,6 +85,7 @@ export function health() {
         }),
         findmy: guard(() => { const f = src.findMy(); return { status: f.status as Status, detail: f.detail }; }),
     };
+    const fda = tcc || ["messages", "calls", "safari", "notes", "contacts"].some(k => sources[k]?.status === "ok");
     return { ok: true, service: "apple-bridge", version: VERSION, pid: process.pid, fullDiskAccess: fda, sources };
 }
 

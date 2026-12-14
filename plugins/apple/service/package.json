@@ -1,0 +1,9 @@
+{
+  "name": "apple-bridge",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build --compile --minify src/main.ts --outfile ${HOME}/.hyper/bin/apple-bridge",
+    "test": "bun test ./test"
+  }
+}

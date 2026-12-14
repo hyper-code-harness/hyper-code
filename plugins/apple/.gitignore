@@ -1,0 +1,3 @@
+# compiled binary lives in ~/.hyper/bin, never here
+*.bin
+apple-bridge

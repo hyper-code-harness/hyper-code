@@ -132,6 +132,9 @@
       "whisper": {
         "path": "plugins/whisper"
       },
+      "apple": {
+        "path": "plugins/apple"
+      },
       "hyperlet": {
         "path": "plugins/hyperlet"
       },

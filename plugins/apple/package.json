@@ -1,0 +1,13 @@
+{
+  "name": "apple",
+  "private": true,
+  "type": "module",
+  "procs": {
+    "configuration": { "settings": ["apple.baseUrl"] },
+    "src": "src",
+    "label": "Apple (local Mac data)",
+    "icon": "ph-apple-logo",
+    "optional": true,
+    "description": "Read local Apple data on this Mac through the loopback apple-bridge service: Messages and one-time codes, Contacts, call history, Calendar, Reminders, Notes, Safari history, Photos metadata, Voice Memos, Screen Time and Apple Mail envelopes. Read-only."
+  }
+}

@@ -54,6 +54,8 @@ export default async function (
                 else {
                     if(cached!==null) set("cacheReadTokens",cached);
                     if(total!==null && cached!==null) set("inputTokens",total-cached);
+                    // Codex (ChatGPT backend) often omits input_tokens_details: the whole prompt is fresh input then.
+                    else if(total!==null && cached===null) set("inputTokens",total);
                 }
                 set("outputTokens",a.api==="openai"?usage.completion_tokens:usage.output_tokens);
                 // No zero is inferred for cache writes or missing cache read details.

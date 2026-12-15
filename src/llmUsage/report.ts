@@ -34,7 +34,7 @@ export default async function (
         /** Exact terminal model; null selects unknown. Omit or empty string for all. */
         model?: string | null;
         /** Ranked dimension. Accounts are qualified by provider. @default provider */
-        groupBy?: "provider" | "model" | "account" | "client" | "agent";
+        groupBy?: "provider" | "model" | "account" | "client" | "agent" | "who";
         /** Maximum ranked groups; totals and trend are never truncated. @default 50 @minimum 1 @maximum 100 */
         limit?: number;
     },
@@ -50,7 +50,7 @@ export default async function (
     if (from < 0 || from >= to || to - from > 366 * 86_400_000) throw new Error("Reporting period must be positive and at most 366 days");
     if (opts.source !== undefined && opts.source !== "local" && opts.source !== "node") throw new Error("Invalid accounting source");
     const groupBy = opts.groupBy ?? "provider";
-    if (!["provider", "model", "account", "client", "agent"].includes(groupBy)) throw new Error("Invalid accounting group");
+    if (!["provider", "model", "account", "client", "agent", "who"].includes(groupBy)) throw new Error("Invalid accounting group");
     const limit = Number(opts.limit ?? 50);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Group limit must be 1..100");
     const filters: types.llmUsage.AccountingReport["filters"] = { from, to, groupBy, ...(opts.source ? { source: opts.source } : {}) };
@@ -79,8 +79,18 @@ export default async function (
     if (!schema[0]?.ready) return { ...empty, enabled: true, reason: "not-migrated" };
     const bucket = to - from <= 2 * 86_400_000 ? 3_600_000 : 86_400_000;
     const tokens = (alias: string) => [ ["input_tokens", "inputTokens"], ["output_tokens", "outputTokens"], ["cache_read_tokens", "cacheReadTokens"], ["cache_write_tokens", "cacheWriteTokens"] ].map(([column, field]) => "'" + field + "', sum(" + alias + "." + column + ") FILTER (WHERE " + alias + ".status <> 'pending')").join(", ");
-    const groupKey = groupBy === "client" ? "c.client_id" : groupBy === "agent" ? "c.agent_id" : groupBy === "account" ? "a.provider || '/' || a.account" : "a." + groupBy;
-    const groupLabel = groupBy === "client" ? "coalesce(max(c.client_name), c.client_id, 'local / unknown')" : "coalesce(" + groupKey + ", 'unknown')";
+    // "who" — the one who spends: an outside Hyper (node client) or the person who owns the local agent.
+    const groupKey = groupBy === "client" ? "c.client_id" : groupBy === "agent" ? "c.agent_id"
+        : groupBy === "who" ? "coalesce('client:' || c.client_id, 'user:' || ag.created_by, 'agent:' || c.agent_id)"
+        : groupBy === "account" ? "a.provider || '/' || a.account" : "a." + groupBy;
+    // Client labels come from the client registry (names with spaces are not stored in the ledger itself).
+    const clientName = "coalesce(max(c.client_name), max(nc.name), max(c.client_id))";
+    const groupLabel = groupBy === "client" ? `coalesce(${clientName}, 'local / unknown')`
+        : groupBy === "agent" ? "coalesce(max(ag.title) || ' (' || c.agent_id || ')', c.agent_id, 'no agent')"
+        : groupBy === "who" ? `CASE WHEN max(c.client_id) IS NOT NULL THEN 'Hyper ' || ${clientName} WHEN max(ag.created_by) IS NOT NULL THEN coalesce(max(u.name), max(ag.created_by)) ELSE 'no owner' END`
+        : "coalesce(" + groupKey + ", 'unknown')";
+    const groupJoins = groupBy === "client" || groupBy === "agent" || groupBy === "who"
+        ? "LEFT JOIN llm_node_clients nc ON nc.id::text = c.client_id LEFT JOIN agents ag ON ag.id = c.agent_id LEFT JOIN users u ON u.id = ag.created_by" : "";
     const rows = await ctx.fns.procs.db.select({ sql: `
     WITH base AS MATERIALIZED (SELECT * FROM llm_usage_calls WHERE ${cw.join(" AND ")}),
     ma AS MATERIALIZED (SELECT a.* FROM llm_usage_attempts a JOIN base c ON c.id = a.call_id WHERE ${aw.join(" AND ")}),
@@ -89,7 +99,7 @@ export default async function (
     at AS (SELECT json_build_object('attempts', count(*), 'completedAttempts', count(*) FILTER(WHERE a.status <> 'pending'), 'extraAttempts', count(*) - count(DISTINCT call_id), ${tokens("a")}, 'known', count(*) FILTER(WHERE a.status <> 'pending' AND usage_state='known'), 'partial', count(*) FILTER(WHERE a.status <> 'pending' AND usage_state='partial'), 'unknown', count(*) FILTER(WHERE a.status <> 'pending' AND usage_state='unknown'))::jsonb AS value FROM ma a),
     buckets AS (SELECT g AS bucket FROM generate_series((?::bigint / ?::bigint) * ?::bigint, ((?::bigint - 1) / ?::bigint) * ?::bigint, ?::bigint) g),
     trend AS (SELECT b.bucket, json_build_object('at', b.bucket, 'calls', count(DISTINCT c.id), 'attempts', count(a.id), ${tokens("a")}) AS value FROM buckets b LEFT JOIN calls c ON (c.started_at / ${bucket}) * ${bucket} = b.bucket LEFT JOIN ma a ON a.call_id = c.id GROUP BY b.bucket),
-    groups AS (SELECT json_build_object('key', coalesce(${groupKey}, ''), 'label', ${groupLabel}, 'calls', count(DISTINCT c.id), 'attempts', count(a.id), ${tokens("a")}) AS value, count(a.id) AS n FROM calls c ${groupBy === "client" || groupBy === "agent" ? "LEFT JOIN" : "JOIN"} ma a ON a.call_id = c.id GROUP BY ${groupKey} ORDER BY n DESC, ${groupKey} NULLS LAST LIMIT ?)
+    groups AS (SELECT json_build_object('key', coalesce(${groupKey}, ''), 'label', ${groupLabel}, 'calls', count(DISTINCT c.id), 'attempts', count(a.id), ${tokens("a")}) AS value, count(a.id) AS n FROM calls c ${groupBy === "client" || groupBy === "agent" || groupBy === "who" ? "LEFT JOIN" : "JOIN"} ma a ON a.call_id = c.id ${groupJoins} GROUP BY ${groupKey} ORDER BY n DESC, ${groupKey} NULLS LAST LIMIT ?)
     SELECT (SELECT value FROM ct) || (SELECT value FROM at) AS totals,
            (SELECT coalesce(json_agg(value ORDER BY bucket), '[]'::json) FROM trend) AS trend,
            (SELECT coalesce(json_agg(value), '[]'::json) FROM groups) AS groups`, params: [...cp, ...ap, from, bucket, bucket, to, bucket, bucket, bucket, limit] });

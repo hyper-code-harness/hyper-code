@@ -164,6 +164,10 @@ describe("accounting aggregation", () => {
         const grouped = await owner.fns.llmUsage.report({ from, to, groupBy: "agent" });
         expect(grouped.groups.find((g: any) => g.key === "a1").calls).toBe(1);
         expect(grouped.groups.find((g: any) => g.key === "").calls).toBe(3);
+        // "who": outside Hyper clients by name, local agents by the person who started them.
+        const who = await owner.fns.llmUsage.report({ from, to, groupBy: "who" });
+        expect(who.groups.find((g: any) => g.key === "client:c1")?.label).toMatch(/^Hyper /);
+        expect(who.groups.find((g: any) => g.key === "agent:a1")?.calls).toBe(1);
     });
     test("Canvas page is discoverable, escaped, filterable, includes totals/trend and no raw content", async () => {
         expect(ctx.fns.runtime.docs.get({ name: "llmUsage.page" }).view).toBe(true);

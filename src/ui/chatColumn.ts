@@ -18,14 +18,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     // zero unread — no badge lingering for a refresh cycle. The events.html
     // poll keeps moving it while the chat stays open.
     await ctx.fns.auth.markSeen({ agentId: id }).catch(() => { /* a lingering badge, not a broken page */ });
-    let agent = (ctx.state as any).agent?.[id];
-    if (!agent) {
-        agent = (await ctx.fns.session?.load?.({ id })) ?? null;
-        if (agent) {
-            (ctx.state as any).agent ??= {};
-            (ctx.state as any).agent[id] = agent;
-        }
-    }
+    const agent: any = await ctx.fns.agent.getLive({ id });
     if (!agent) return `<div class="p-4 text-sm text-faint">agent ${esc(id)} not found</div>`;
 
     const maxIdx = await ctx.fns.session.getMaxEventIdx({ id });

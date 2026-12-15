@@ -41,11 +41,7 @@ export default async function (
 
     // Writing to an archived agent brings it back: it is on the rail again and the worker runs this turn.
     await ctx.fns.agent.unarchiveOnMessage({ id });
-    let agent = (ctx.state as any).agent?.[id];
-    if (!agent) {
-        agent = (await ctx.fns.session.load({ id })) ?? null;
-        if (agent) { (ctx.state as any).agent ??= {}; (ctx.state as any).agent[id] = agent; }
-    }
+    const agent: any = await ctx.fns.agent.getLive({ id });
     if (!agent) throw Object.assign(new Error("agent not found"), { code: "not_found" });
     const requestId = String(opts.requestId ?? "").trim();
     // `/selfcompact on|off|default` is a switch for the harness, not a message: it never reaches the model.

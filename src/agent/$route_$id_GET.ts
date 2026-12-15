@@ -10,14 +10,7 @@ req: Request;
         /** Values bound to the operation. */
 params: Record<string, string> }) {
     const id = opts.params.id!;
-    let agent = (ctx.state as any).agent?.[id];
-    if (!agent) {
-        agent = (await ctx.fns.session?.load?.({ id })) ?? null;
-        if (agent) {
-            (ctx.state as any).agent ??= {};
-            (ctx.state as any).agent[id] = agent;
-        }
-    }
+    const agent: any = await ctx.fns.agent.getLive({ id });
     if (!agent) return new Response("Not Found", { status: 404 });
 
     await ctx.fns.procs.db.run({

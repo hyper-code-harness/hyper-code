@@ -7,7 +7,7 @@ test("native multipart message commits attachments", async () => {
     const ctx: any = { state: { agent: { ab: agent } }, fns: {
         attachments: { saveUploads: async () => [{ ref: { type: "image", source: { type: "url", url: "x" } }, meta: { id: "f", name: "photo.jpg" } }], commitUploads: async (opts: any) => calls.push(["commit", opts]) },
         session: { appendMessage: async () => ({ idx: 4 }), appendEvent: async (o: any) => { events.push(o.event); return { idx: 7 }; }, syncAgentState: async () => {} },
-        agent: { renderEventHtml: async () => "<p>x</p>", wakeWorker: () => {}, unarchiveOnMessage: async (o: any) => { calls.push(["unarchive", o]); return { unarchived: false }; } },
+        agent: { getLive: async (o: any) => ctx.state.agent[o.id] ?? null, renderEventHtml: async () => "<p>x</p>", wakeWorker: () => {}, unarchiveOnMessage: async (o: any) => { calls.push(["unarchive", o]); return { unarchived: false }; } },
         auth: { actorId: async () => "u1" },
         procs: { db: { run: async () => ({ changes: 1 }) } },
     } };

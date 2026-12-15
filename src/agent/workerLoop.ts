@@ -22,14 +22,7 @@ function isAbortError(error: any) {
 }
 
 async function loadAgent(ctx: Context, id: string): Promise<any> {
-    let a = (ctx.state as any).agent?.[id];
-    if (a) return a;
-    a = (await ctx.fns.session?.load?.({ id })) ?? null;
-    if (a) {
-        (ctx.state as any).agent ??= {};
-        (ctx.state as any).agent[id] = a;
-    }
-    return a;
+    return (await ctx.fns.agent.getLive({ id })) ?? null;
 }
 
 function waitForWork(ctx: Context, timeoutMs: number): Promise<void> {

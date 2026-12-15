@@ -11,11 +11,7 @@ export default async function (ctx: Context, _session: Session | null, _opts?: {
     (ctx.state as any).agent ??= {};
     let n = 0;
     for (const { id } of ids) {
-        const agent = await ctx.fns.session.load({ id });
-        if (agent) {
-            (ctx.state as any).agent[id] = agent;
-            n++;
-        }
+        if (await ctx.fns.agent.getLive({ id })) n++;
     }
     return { loaded: n };
 }

@@ -85,8 +85,10 @@ export default async function (
         goal: null,
         drainPromise: null,
     };
-    (ctx.state as any).agent ??= {};
-    (ctx.state as any).agent[id] = agent;
+    // The one cache writer is agent.getLive: it registers the new object and records the first use, so
+    // agent.evictIdle sees a fresh agent as just used. A bare ctx without the agent module writes directly.
+    if (ctx.fns.agent?.getLive) await ctx.fns.agent.getLive({ id, agent });
+    else ((ctx.state as any).agent ??= {})[id] = agent;
     await ctx.fns.session?.save?.({ agent });
     if (project) await ctx.fns.procs.db.run({ sql: "UPDATE agents SET project_id = ? WHERE id = ?", params: [project.id, id] });
     ctx.fns.events?.emitAgentsChanged?.({ agentId: agent.id, reason: "create" });

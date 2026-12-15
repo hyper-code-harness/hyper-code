@@ -7,14 +7,8 @@ req: Request;
         /** Values bound to the operation. */
 params: Record<string, string> }) {
     const id = opts.params.id!;
-    let agent = (ctx.state as any).agent?.[id];
-    if (!agent) {
-        agent = (await ctx.fns.session?.load?.({ id })) ?? null;
-        if (agent) {
-            (ctx.state as any).agent ??= {};
-            (ctx.state as any).agent[id] = agent;
-        }
-    }
+    // A poll, not a use: it must not keep the agent in memory by itself.
+    const agent: any = await ctx.fns.agent.getLive({ id, touch: false });
     if (!agent) return Response.json({ error: 'not found' }, { status: 404 });
 
     const url = new URL(opts.req.url);

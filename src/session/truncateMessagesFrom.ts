@@ -63,6 +63,5 @@ from: number }): Promise<{ ok: boolean; from?: number; reason?: string }> {
         await ctx.fns.session.markChanged({ id, events: boundaryEventIdx });
     }
 
-    await ctx.fns.attachments.gc({});
     return { ok: true, from: effectiveFrom };
 }

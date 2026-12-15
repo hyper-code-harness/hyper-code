@@ -4,6 +4,10 @@
  * Garbage-collects metadata no longer referenced by a transcript or by a plan task, then removes
  * content-addressed blobs with no metadata owner. Also cleans crash-orphaned
  * blob files older than one hour.
+ *
+ * Run by hand only: nothing calls it automatically. It scans the whole messages table once per
+ * attachment, and run after every history rewrite it held a pool connection for minutes and slowed
+ * every page (2026-12-15).
  */
 export default async function (ctx: Context, _session: Session | null, _opts: {}): Promise<{ rows: number; blobs: number }> {
     const { readdir, stat, unlink } = await import("node:fs/promises");

@@ -12,7 +12,6 @@ id: string }): Promise<{ ok: boolean }> {
         await ctx.fns.procs.db.run({ sql: "DELETE FROM events WHERE agent_id = ?", params: [id] });
         await ctx.fns.session.markChanged({ id, messages: 0, events: 0 });
         await ctx.fns.events.emitAgentsChanged({ agentId: id, reason: "delete" });
-        await ctx.fns.attachments.gc({});
     }
     return { ok: removed };
 }

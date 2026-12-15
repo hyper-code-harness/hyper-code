@@ -3,7 +3,10 @@
 // The quota belongs to a credential, not to an agent — when one agent hits it,
 // every other agent on the same provider+account is already out of quota too.
 // Discovering that one failure at a time costs a wasted request and a red toast
-// per agent, so the first failure parks the whole group at once.
+// per agent, so the first failure parks every agent of the group that has work
+// in hand (a queued or running turn). Idle agents are left alone: a wake-up
+// would start them at the reset with nothing to continue. A repeat failure
+// until the same reset changes nothing but the caller's pending run.
 //
 // Parked is deliberately NOT an error state: nothing is broken, and there is
 // nothing for the user to fix. The agent keeps its unread messages (the run
@@ -15,7 +18,7 @@
 /**
  * Park all agents that share an exhausted subscription credential.
  *
- * Marks each agent as parked, schedules a durable wake-up at the reset moment
+ * Marks each agent with a queued or running turn as parked (plus the caller), schedules a durable wake-up at the reset moment
  * with per-agent jitter, clears the pending run and emits one toast for the
  * whole group. Call it from the worker loop when llm.classifyError returns
  * kind "usage_limit". A synthetic "claude-pool" failure parks every local
@@ -52,8 +55,16 @@ export default async function (
     const resetsAt = info.resetsAt && info.resetsAt > now + 30_000 ? info.resetsAt : now + fallbackMs;
 
     const rows = (await ctx.fns.procs.db.select({
-        sql: "SELECT id, model FROM agents WHERE archived_at IS NULL AND model IS NOT NULL",
-        params: [],
+        // Only agents with work in hand: an idle agent has nothing to interrupt,
+        // and a wake-up would hand it "continue the interrupted work" for no
+        // reason (2026-12-15: 1700 idle agents woke at the reset and burned the
+        // new window in an hour). An idle agent that gets a message later hits
+        // the limit itself and is parked then.
+        sql: `SELECT id, model, (scratchpad::jsonb->'parked'->>'resetsAt')::bigint AS "parkedResetsAt"
+                FROM agents
+               WHERE archived_at IS NULL AND model IS NOT NULL
+                 AND (next_run_at IS NOT NULL OR run_state = 'running' OR id = ?)`,
+        params: [opts.originAgentId ?? ""],
     })) as any[];
 
     // A model's own cap (Fable weekly limit, 2026-12) leaves every other model of the pool running.
@@ -73,6 +84,19 @@ export default async function (
 
     for (const row of targets) {
         const id = String(row.id);
+        // Already parked until the same reset: a repeat 429 (an agent woken by a
+        // message while its group waits) must not re-park the whole group — on
+        // 2026-12-15 that rewrote 1700 agents every few seconds. The caller only
+        // loses its pending run; its wake-up stays.
+        if (row.parkedResetsAt != null && Number(row.parkedResetsAt) === resetsAt) {
+            if (id === opts.originAgentId) {
+                await ctx.fns.procs.db.run({
+                    sql: "UPDATE agents SET next_run_at = NULL, last_error = NULL, updated_at = ? WHERE id = ? AND archived_at IS NULL",
+                    params: [now, id],
+                });
+            }
+            continue;
+        }
         // Jitter: without it every agent of the group wakes in the same second
         // and hits the API simultaneously. A minute of slack also absorbs clock
         // skew and an imprecise resets_at.

@@ -33,6 +33,11 @@ function limitInfo(over: Partial<types.llm.FailureInfo> = {}): types.llm.Failure
     } as types.llm.FailureInfo;
 }
 
+// Work in hand: a queued run. Parking leaves idle agents alone.
+const queue = async (ctx: any, ...ids: string[]) => {
+    for (const id of ids) await ctx.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = ? WHERE id = ?", params: [Date.now() + 3_600_000, id] });
+};
+
 const parkWake = async (ctx: any, id: string) => {
     const parked = (await ctx.fns.session.load({ id })).scratchpad.parked;
     const job = parked?.wakeJobId ? (await ctx.fns.procs.db.select({ sql: "SELECT id, status, next_at, prompt FROM jobs WHERE id = ?", params: [parked.wakeJobId] }))[0] : null;
@@ -46,6 +51,7 @@ describe("usage-limit parking", () => {
         // Its call went through another credential (a compaction or helper call). The
         // worker neither retries nor reports a usage limit, so unparked it would stall.
         const origin = await ctx.fns.agent.start({ model: "mock/second:test" });
+        await queue(ctx, a.id);
 
         const result = await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo(), originAgentId: origin.id });
 
@@ -59,11 +65,16 @@ describe("usage-limit parking", () => {
         const a = await ctx.fns.agent.start({ model: "mock:test" });
         const b = await ctx.fns.agent.start({ model: "mock:test" });
         const other = await ctx.fns.agent.start({ model: "mock/second:test" });
+        const idle = await ctx.fns.agent.start({ model: "mock:test" });
+        await queue(ctx, b.id, other.id);
 
         const result = await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo(), originAgentId: a.id });
 
         expect(result.parked.sort()).toEqual([a.id, b.id].sort());
         expect(result.parked).not.toContain(other.id);
+        // Nothing to interrupt: an idle agent gets no wake-up that would start it at the reset.
+        expect(result.parked).not.toContain(idle.id);
+        expect((await ctx.fns.session.load({ id: idle.id })).scratchpad.parked).toBeUndefined();
 
         const rows = await ctx.fns.procs.db.select({
             sql: "SELECT id, next_run_at, last_error FROM agents WHERE id IN (?, ?) ORDER BY id",
@@ -92,6 +103,7 @@ describe("usage-limit parking", () => {
     test("an unknown reset time parks for the fallback window instead of failing", async () => {
         const ctx: any = await mkTestCtx();
         const a = await ctx.fns.agent.start({ model: "mock:test" });
+        await queue(ctx, a.id);
         const now = Date.now();
         const result = await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo({ resetsAt: null }), fallbackMs: 600_000, now });
         expect(result.parked).toEqual([a.id]);
@@ -111,6 +123,7 @@ describe("usage-limit parking", () => {
         const a = await ctx.fns.agent.start({ model: "mock:test" });
         const mine = Date.now() + 30 * 60_000;
         const own = await ctx.fns.agent.wake({ id: a.id, at: mine, prompt: "my own reminder" });
+        await queue(ctx, a.id);
 
         await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo() });
         const park = (await parkWake(ctx, a.id))!;
@@ -129,21 +142,45 @@ describe("usage-limit parking", () => {
         expect(after.find((t: any) => t.id === own.id).status).toBe("active");
     });
 
-    test("a repeat limit replaces the parking wake-up instead of adding one", async () => {
+    test("a repeat limit with a new reset replaces the parking wake-up instead of adding one", async () => {
         const ctx: any = await mkTestCtx();
         const a = await ctx.fns.agent.start({ model: "mock:test" });
+        await queue(ctx, a.id);
         await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo() });
         const first = (await parkWake(ctx, a.id))!;
-        await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo() });
+        await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo({ resetsAt: RESETS_AT + 3_600_000 }), originAgentId: a.id });
         const second = (await parkWake(ctx, a.id))!;
         expect(second.id).not.toBe(first.id);
         expect((await ctx.fns.ui.automationRows({ id: a.id })).map((t: any) => t.id)).toEqual([second.id]);
+    });
+
+    test("a repeat limit with the same reset leaves the group as it is", async () => {
+        const ctx: any = await mkTestCtx();
+        const a = await ctx.fns.agent.start({ model: "mock:test" });
+        const b = await ctx.fns.agent.start({ model: "mock:test" });
+        await queue(ctx, a.id, b.id);
+        await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo() });
+        const wakeA = (await parkWake(ctx, a.id))!;
+        const wakeB = (await parkWake(ctx, b.id))!;
+        const eventsB = (await ctx.fns.session.getEvents({ id: b.id })).length;
+
+        // a is woken by a message while the group waits and hits the limit again.
+        await queue(ctx, a.id);
+        const again = await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo(), originAgentId: a.id });
+
+        expect(again.parked).toEqual([]);
+        expect((await parkWake(ctx, a.id))!.id).toBe(wakeA.id);
+        expect((await parkWake(ctx, b.id))!.id).toBe(wakeB.id);
+        expect((await ctx.fns.session.getEvents({ id: b.id })).length).toBe(eventsB);
+        // The caller loses its pending run: it waits for the wake-up it already has.
+        expect((await ctx.fns.procs.db.select({ sql: "SELECT next_run_at FROM agents WHERE id = ?", params: [a.id] }))[0].next_run_at).toBeNull();
     });
 
     test("unpark resumes an agent whose messages went unanswered", async () => {
         const ctx: any = await mkTestCtx();
         const a = await ctx.fns.agent.start({ model: "mock:test" });
         await ctx.fns.session.appendMessage({ id: a.id, message: { role: "user", content: "do the thing" } });
+        await queue(ctx, a.id);
         await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo() });
         expect((await ctx.fns.procs.db.select({ sql: "SELECT next_run_at FROM agents WHERE id = ?", params: [a.id] }))[0].next_run_at).toBeNull();
 
@@ -156,6 +193,7 @@ describe("usage-limit parking", () => {
         const ctx: any = await mkTestCtx();
         const a = await ctx.fns.agent.start({ model: "mock:test" });
         await ctx.fns.session.appendMessage({ id: a.id, message: { role: "user", content: "do the thing" } });
+        await queue(ctx, a.id);
         const now = Date.now();
         const parked = await ctx.fns.agent.parkOnUsageLimit({ info: limitInfo({ resetsAt: null }), fallbackMs: 60_000, now });
         expect(parked.parked).toEqual([a.id]);

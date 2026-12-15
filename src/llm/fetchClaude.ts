@@ -150,8 +150,25 @@ export default async function (
             continue;
         }
         if (!exhausted) return { response, provider: "anthropic-oauth", account, pooled: true };
+        // The 429 names one reset moment from its headers, and when the five-hour one is
+        // missing that is the weekly one: an account with 85% of its week left was blocked
+        // for four days (2026-12-15). Ask the provider which window is actually full.
+        let live = false;
+        if (info.kind === "usage_limit") {
+            // A failed read leaves the 429's own reset moment in charge, as before.
+            try {
+                const read = await ctx.fns.llm.refreshUsage({ provider: "anthropic-oauth", account, accounts: [{ provider: "anthropic-oauth", account }], maxAgeMs: 0, timeoutMs: 2000, preserveOnFailure: true });
+                live = read.some(r => r.provider === "anthropic-oauth" && r.account === account && r.status === "refreshed");
+            } catch { live = false; }
+        }
         const snapshot = (await ctx.fns.llm.claudePoolSelect({})).accounts.find(a => a.account === account);
-        if (snapshot?.resetsAt != null) resetsAt = Math.max(resetsAt ?? 0, snapshot.resetsAt);
+        if (live) {
+            // A full window decides; none full means the 429 contradicts the provider's own
+            // numbers: wait a short while and try the account again.
+            const classified = resetsAt;
+            resetsAt = snapshot?.resetsAt ?? Date.now() + CONTRADICTED_LIMIT_MS;
+            ctx.fns.procs.log.warn({ event: "llm.claude-pool.limit-checked", account, status: response.status, classified: classified ? new Date(classified).toISOString() : null, until: new Date(resetsAt).toISOString(), windowFull: snapshot?.resetsAt != null });
+        } else if (snapshot?.resetsAt != null) resetsAt = Math.max(resetsAt ?? 0, snapshot.resetsAt);
         // Close only the failed, not-yet-forwarded response. A successful stream is never replayed.
         await response.body?.cancel();
         pool = await ctx.fns.llm.claudePoolSelect({ failedAccount: account, resetsAt, model: wallModel });
@@ -163,3 +180,6 @@ export default async function (
 // Longer than the worker's longest automatic backoff (workerLoop MAX_RETRY_DELAY_MS):
 // such a Retry-After is a limit to route around, not throttling to wait out.
 const MODEL_LIMIT_MS = 15 * 60_000;
+
+/** How long an account waits after a usage-limit 429 that its live quota contradicts, ms. */
+const CONTRADICTED_LIMIT_MS = 15 * 60_000;

@@ -77,9 +77,13 @@ export default async function (
             // A paid reset may clear a model's own cap too (Fable reset credits, 2026-12): lift this
             // account's pool walls; a model still at its limit walls itself again on its next 429.
             if (outcome==='reset' && attempt.provider==='anthropic-oauth') await ctx.fns.procs.db.run({sql:'DELETE FROM kv WHERE starts_with(key, ?)',params:['llm:claude-pool:model-blocked:'+attempt.account+':']});
+            // The account's own pool cooldown goes with it: left in place, a reset account stayed blocked until the old date.
+            if (outcome==='reset' && attempt.provider==='anthropic-oauth') await ctx.fns.procs.db.run({sql:'DELETE FROM kv WHERE key IN (?, ?)',params:['llm:claude-pool:blocked:'+attempt.account,'llm:claude-pool:blocked-at:'+attempt.account]});
             const refreshed = await ctx.fns.llm.refreshUsage({provider:attempt.provider,account:attempt.account,maxAgeMs:0,preserveOnFailure:true});
             attempt.usageRefreshed = refreshed.some(row=>row.provider===attempt.provider && row.account===attempt.account && row.status==='refreshed');
             await ctx.fns.procs.db.run({sql:'UPDATE kv SET value=? WHERE key=?',params:[JSON.stringify(attempt),key]});
+            // Agents parked on the pool continue now instead of at the old reset moment.
+            if (outcome==='reset' && attempt.provider==='anthropic-oauth') await ctx.fns.llm.claudePoolRecheck({refresh:false}).catch(()=>undefined);
             ctx.fns.procs.events.refresh({topic:'llm-usage',reason:'Claude reset checked'});
             ctx.fns.procs.events.refresh({topic:'llm-accounts',reason:'Claude reset checked'});
         } catch {

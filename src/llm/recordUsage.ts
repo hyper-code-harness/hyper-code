@@ -19,6 +19,7 @@
  * @param opts.spent Force the snapshot to 100% — the quota just ran out.
  * @param opts.resetsAt Known reset moment in ms, used with spent.
  * @param opts.planType Subscription plan name reported by the provider.
+ * @param opts.authoritative The headers come from an explicit read of the provider's usage endpoint: stored as source "usage", which may replace a spent snapshot before its reset.
  * @param opts.now Current time in ms, for testing.
  */
 export default async function (
@@ -39,6 +40,8 @@ export default async function (
         resetsAt?: number | null;
         /** Plan name reported by the provider, e.g. "prolite". */
         planType?: string | null;
+        /** Headers built from an explicit usage-endpoint read; may replace a spent snapshot. @default false */
+        authoritative?: boolean;
         /** One-shot reset availability from an explicit Codex or Claude usage read; omitted preserves the last checked value. */
         resetCredits?: types.llm.UsageSnapshot["resetCredits"];
         /** Current timestamp in ms; defaults to Date.now(). */
@@ -117,6 +120,8 @@ export default async function (
         source = "error";
     }
 
+    if (opts.authoritative && !opts.spent && (windows.primary || windows.secondary)) source = "usage";
+
     if (!windows.primary && !windows.secondary && opts.resetCredits === undefined) return null;
 
     const key = `llm:usage:${provider}:${account}`;
@@ -143,6 +148,10 @@ export default async function (
         // A late successful response must never erase a 100%-spent snapshot
         // written by parking. Keep the existing error snapshot until its reset
         // moment passes; after that a fresh success may replace it normally.
+        // An explicit usage-endpoint read ("usage") is the provider's own answer:
+        // it replaces an error snapshot older than 15 minutes. A reset moment
+        // misread from a 429 kept an account "spent" for four days (2026-12-15);
+        // a fresh failure (one written during a reset) still stands.
         sql: `INSERT INTO kv (key, value) VALUES (?, ?)
               ON CONFLICT (key) DO UPDATE SET value = CASE
                 WHEN ? OR COALESCE((kv.value::jsonb->'resetCredits'->>'checkedAt')::bigint,0)
@@ -153,8 +162,10 @@ export default async function (
                 (kv.value::jsonb->>'source') = 'error'
                 AND COALESCE((kv.value::jsonb->'windows'->'primary'->>'resetsAt')::bigint, 0) > ?
                 AND (EXCLUDED.value::jsonb->>'source') <> 'error'
+                AND NOT ((EXCLUDED.value::jsonb->>'source') = 'usage'
+                         AND COALESCE((kv.value::jsonb->>'updatedAt')::bigint, 0) < ?)
               )`,
-        params: [key, JSON.stringify(snapshot), opts.resetCredits === undefined, now],
+        params: [key, JSON.stringify(snapshot), opts.resetCredits === undefined, now, now - 15 * 60_000],
     });
     if (opts.resetCredits !== undefined) {
         // Parking protects quota windows, not independent reset availability.

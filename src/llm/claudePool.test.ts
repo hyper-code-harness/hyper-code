@@ -107,7 +107,103 @@ describe("shared managed Claude subscription pool (isolated Postgres)", () => {
         expect(await result.response.text()).toBe("stream");
         expect(sent).toEqual([{ token: "Bearer token-adam", body }, { token: "Bearer token-hs", body }]);
         expect((await c.fns.llm.claudePoolSelect({})).account).toBe("hs");
+        // One live quota read decides how long the spent account waits.
+        expect(usageFetches).toBe(1);
+    });
+
+    // 2026-12-15: a usage-limit 429 carried only the weekly reset; the account kept 15% of
+    // its week and was blocked for four days.
+    const liveUsage = (windows: Record<string, { used: number; reset: number }>) => {
+        c.state.registry.llm.refreshUsage = async (_: any, __: any, o: any) => {
+            usageFetches++;
+            const headers: Record<string, string> = {};
+            for (const [abbrev, w] of Object.entries(windows)) {
+                headers[`anthropic-ratelimit-unified-${abbrev}-utilization`] = String(w.used / 100);
+                headers[`anthropic-ratelimit-unified-${abbrev}-reset`] = String(w.reset / 1000);
+            }
+            await c.fns.llm.recordUsage({ provider: "anthropic-oauth", account: o.account, headers, authoritative: true });
+            return [{ provider: "anthropic-oauth", account: o.account, status: "refreshed", error: null }];
+        };
+    };
+    const blockedUntil = async (account: string) => Number((await c.fns.procs.db.select({ sql: "SELECT value FROM kv WHERE key = ?", params: [`llm:claude-pool:blocked:${account}`] }))[0]?.value ?? 0);
+
+    test("a usage-limit 429 that live quota contradicts blocks the account for minutes, not until the weekly reset", async () => {
+        await current("adam");
+        const week = Date.now() + 4 * 86_400_000;
+        liveUsage({ "7d": { used: 85, reset: week } });
+        responseFor(account => account === "adam" ? exhausted(week) : new Response("ok"));
+        expect((await request()).account).toBe("hs");
+        const until = await blockedUntil("adam");
+        expect(until).toBeGreaterThan(Date.now());
+        expect(until).toBeLessThan(Date.now() + 20 * 60_000);
+    });
+
+    test("a usage-limit 429 on a full window blocks the account until that window resets", async () => {
+        await current("adam");
+        const fiveHours = Date.now() + 2 * 3_600_000;
+        liveUsage({ "5h": { used: 100, reset: fiveHours }, "7d": { used: 40, reset: Date.now() + 4 * 86_400_000 } });
+        responseFor(account => account === "adam" ? exhausted(Date.now() + 4 * 86_400_000) : new Response("ok"));
+        expect((await request()).account).toBe("hs");
+        expect(Math.abs(await blockedUntil("adam") - fiveHours)).toBeLessThan(2_000);
+    });
+
+    const parkedAgent = async () => {
+        const a = await c.fns.agent.start({ model: "mock:echo", title: "waits" });
+        await c.fns.procs.db.run({ sql: "UPDATE agents SET model = ?, next_run_at = ? WHERE id = ?", params: ["claude-code:claude-opus-5-5", Date.now() + 3_600_000, a.id] });
+        await c.fns.session.appendMessage({ id: a.id, message: { role: "user", content: "do the thing" } });
+        await c.fns.agent.parkOnUsageLimit({ info: { kind: "usage_limit", provider: "claude-pool", account: "default", resetsAt: Date.now() + 4 * 86_400_000, retryable: false, message: "spent" }, originAgentId: a.id });
+        return a.id;
+    };
+    const blockAll = async (at: number) => {
+        for (const account of ["adam", "hs", "work"]) await c.fns.llm.claudePoolSelect({ failedAccount: account, resetsAt: Date.now() + 4 * 86_400_000, now: at });
+    };
+
+    test("recheck: a reset done outside Hyper lifts the cooldown and resumes the parked agent", async () => {
+        await blockAll(Date.now() - 20 * 60_000);
+        const id = await parkedAgent();
+        expect((await c.fns.llm.claudePoolSelect({})).account).toBeNull();
+        liveUsage({ "5h": { used: 0, reset: Date.now() + 5 * 3_600_000 }, "7d": { used: 10, reset: Date.now() + 4 * 86_400_000 } });
+
+        const result = await c.fns.llm.claudePoolRecheck({});
+
+        expect(result.checked.sort()).toEqual(["adam", "hs", "work"]);
+        expect(result.unblocked.sort()).toEqual(["adam", "hs", "work"]);
+        expect(result.released).toEqual([id]);
+        expect((await c.fns.session.load({ id })).scratchpad.parked).toBeUndefined();
+        expect((await c.fns.procs.db.select({ sql: "SELECT next_run_at FROM agents WHERE id = ?", params: [id] }))[0].next_run_at).not.toBeNull();
+        expect(await blockedUntil("adam")).toBe(0);
+    });
+
+    test("recheck: an account that is really spent stays blocked and its agents stay parked", async () => {
+        await blockAll(Date.now() - 20 * 60_000);
+        const id = await parkedAgent();
+        liveUsage({ "5h": { used: 100, reset: Date.now() + 2 * 3_600_000 } });
+
+        const result = await c.fns.llm.claudePoolRecheck({});
+
+        expect(result.unblocked).toEqual([]);
+        expect(result.released).toEqual([]);
+        expect((await c.fns.session.load({ id })).scratchpad.parked).toBeDefined();
+    });
+
+    test("recheck is a no-op while the pool is disabled", async () => {
+        await c.fns.settings.set({ module: "llm", scopeType: "global", key: "claudeSubscriptionPool", value: false });
+        expect(await c.fns.llm.claudePoolRecheck({})).toEqual({ checked: [], unblocked: [], released: [] });
         expect(usageFetches).toBe(0);
+    });
+
+    test("a later usage read with nothing spent ends a long cooldown 15 minutes after it began", async () => {
+        const t = Date.now();
+        await c.fns.llm.claudePoolSelect({ failedAccount: "adam", resetsAt: t + 4 * 86_400_000, now: t });
+        expect((await c.fns.llm.claudePoolSelect({ now: t + 60_000 })).accounts.find((a: any) => a.account === "adam").available).toBe(false);
+        // Response headers say nothing about it: a late success must not erase a failure.
+        await quota("adam", 1);
+        expect((await c.fns.llm.claudePoolSelect({ now: t + 20 * 60_000 })).accounts.find((a: any) => a.account === "adam").available).toBe(false);
+        // The provider's own usage read, taken after the cooldown began, does.
+        await c.fns.llm.recordUsage({ provider: "anthropic-oauth", account: "adam", authoritative: true, now: t + 120_000, headers: {
+            "anthropic-ratelimit-unified-7d-utilization": "0.85", "anthropic-ratelimit-unified-7d-reset": String((t + 4 * 86_400_000) / 1000) } });
+        expect((await c.fns.llm.claudePoolSelect({ now: t + 10 * 60_000 })).accounts.find((a: any) => a.account === "adam").available).toBe(false);
+        expect((await c.fns.llm.claudePoolSelect({ now: t + 16 * 60_000 })).accounts.find((a: any) => a.account === "adam").available).toBe(true);
     });
 
     test("all fail: bounded attempts and parkable pool error, no fallback to CLI or API key", async () => {
@@ -179,6 +275,8 @@ describe("shared managed Claude subscription pool (isolated Postgres)", () => {
             await c.fns.procs.db.run({ sql: "UPDATE agents SET model = ? WHERE id = ?", params: [model, a.id] });
             ids[name] = a.id;
         }
+        // Parking takes agents with work in hand: give the others a queued turn.
+        await c.fns.procs.db.run({ sql: "UPDATE agents SET next_run_at = ? WHERE id IN (?, ?)", params: [Date.now() + 3_600_000, ids.fable2, ids.opus] });
         const parked = await c.fns.agent.parkOnUsageLimit({ info: error.failure, originAgentId: ids.fable });
         expect(parked.parked.sort()).toEqual([ids.fable, ids.fable2].sort());
         expect((await c.fns.session.load({ id: ids.fable })).scratchpad.parked).toMatchObject({ provider: "claude-pool", limitModel: "claude-fable-5-1" });

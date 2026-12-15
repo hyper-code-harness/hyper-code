@@ -38,8 +38,8 @@ export type UsageSnapshot = {
     } | null;
     /** When this snapshot was taken, ms epoch. */
     updatedAt: number;
-    /** Where the numbers came from. */
-    source: "headers" | "stream" | "error";
+    /** Where the numbers came from; "usage" is an explicit read of the provider's usage endpoint, the authoritative one. */
+    source: "headers" | "stream" | "error" | "usage";
     /** When a threshold warning last fired for the current window, ms epoch. */
     warnedAt?: number | null;
 };

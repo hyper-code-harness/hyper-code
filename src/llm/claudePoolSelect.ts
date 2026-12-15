@@ -1,7 +1,7 @@
 /**
  * Choose the shared current managed Claude subscription and skip exhausted accounts
  *
- * When llm.claudeSubscriptionPool is enabled, preserve one current account in Postgres for every local and relayed Claude subscription call. Compare-and-swap keeps concurrent selectors aligned. Record a failed-account cooldown separately from usage snapshots so late successful responses cannot erase it. Does not read tokens or perform inference; expired access tokens remain refreshable. An account whose OAuth login Anthropic refused (llm.accountAuthHealth needsReconnect) is unavailable and reported with needsReconnect until it is signed in again. All accounts blocked returns the earliest eligible reset time.
+ * When llm.claudeSubscriptionPool is enabled, preserve one current account in Postgres for every local and relayed Claude subscription call. Compare-and-swap keeps concurrent selectors aligned. Record a failed-account cooldown separately from usage snapshots so late successful responses cannot erase it. Only an explicit usage-endpoint read taken after the cooldown began can shorten it: when that read shows no spent window, the cooldown ends 15 minutes after it began. Does not read tokens or perform inference; expired access tokens remain refreshable. An account whose OAuth login Anthropic refused (llm.accountAuthHealth needsReconnect) is unavailable and reported with needsReconnect until it is signed in again. All accounts blocked returns the earliest eligible reset time.
  * @param opts.preferredAccount Explicit manual choice of a connected, unspent managed account; becomes current for all local chats and inbound relay calls.
  * @param opts.failedAccount Account whose subscription quota was just confirmed exhausted; do not use for generic HTTP throttling or authentication failures.
  * @param opts.resetsAt Confirmed quota reset time in epoch milliseconds for failedAccount; absent or past uses a one-hour cooldown.
@@ -52,6 +52,14 @@ export default async function (
             sql: "INSERT INTO kv(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = GREATEST(kv.value::bigint, EXCLUDED.value::bigint)::text",
             params: [key, String(Math.ceil(until))],
         });
+        if (!opts.failedModel) {
+            // When the cooldown began: a usage read taken later may contradict it (see below).
+            await ctx.fns.procs.db.run({
+                sql: "INSERT INTO kv(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value",
+                params: [`llm:claude-pool:blocked-at:${opts.failedAccount}`, String(now)],
+            });
+        }
+        ctx.fns.procs.log.warn({ event: "llm.claude-pool.blocked", account: opts.failedAccount, model: opts.failedModel ?? null, until: new Date(until).toISOString() });
     }
     for (let retry = 0; retry < 12; retry++) {
         // Read current BEFORE inventory: compare-and-swap below rejects concurrent switches.
@@ -61,7 +69,7 @@ export default async function (
         const reconnect = new Set((await ctx.fns.llm.accountAuthHealth({ action: "list" }))
             .filter(h => h.provider === "anthropic-oauth" && h.needsReconnect).map(h => h.account));
         const rows = await ctx.fns.procs.db.select({
-            sql: "SELECT c.account, u.value AS usage, b.value AS blocked, w.value AS walled FROM oauth_credentials c LEFT JOIN kv u ON u.key = 'llm:usage:anthropic-oauth:' || c.account LEFT JOIN kv b ON b.key = 'llm:claude-pool:blocked:' || c.account LEFT JOIN kv w ON w.key = 'llm:claude-pool:model-blocked:' || c.account || ':' || ? WHERE c.provider=? ORDER BY c.account",
+            sql: "SELECT c.account, u.value AS usage, b.value AS blocked, ba.value AS \"blockedAt\", w.value AS walled FROM oauth_credentials c LEFT JOIN kv u ON u.key = 'llm:usage:anthropic-oauth:' || c.account LEFT JOIN kv b ON b.key = 'llm:claude-pool:blocked:' || c.account LEFT JOIN kv ba ON ba.key = 'llm:claude-pool:blocked-at:' || c.account LEFT JOIN kv w ON w.key = 'llm:claude-pool:model-blocked:' || c.account || ':' || ? WHERE c.provider=? ORDER BY c.account",
             params: [opts.model ?? "", "anthropic-oauth"],
         });
         if (!rows.length) {
@@ -70,13 +78,22 @@ export default async function (
             return { enabled: true, account: null, resetsAt: null, accounts: [] };
         }
         const accounts = rows.map(row => {
-            let snapshot: { updatedAt?: number; windows?: Record<string, { usedPercent?: number; resetsAt?: number | null }> } = {};
+            let snapshot: { updatedAt?: number; source?: string; windows?: Record<string, { usedPercent?: number; resetsAt?: number | null }> } = {};
             if (row.usage) {
                 try { snapshot = JSON.parse(row.usage); }
                 catch (cause) { throw new Error(`Invalid stored Claude quota for ${row.account}`, { cause }); }
             }
-            const blocked = Number(row.blocked) || 0;
-            const deadlines = Object.values(snapshot.windows ?? {}).filter(w => Number(w.usedPercent) >= 100).map(w =>
+            const spent = Object.values(snapshot.windows ?? {}).filter(w => Number(w.usedPercent) >= 100);
+            let blocked = Number(row.blocked) || 0;
+            // The provider's own usage read, taken after the cooldown began, shows nothing
+            // spent: the 429 that set it was misread (a 4-day block on an 85% account,
+            // 2026-12-15) or the quota was reset by hand. Hold it 15 minutes, no longer.
+            // Response headers never shorten it: a late success must not erase a failure.
+            const blockedAt = Number(row.blockedAt) || 0;
+            if (blocked > now && snapshot.source === "usage" && Number(snapshot.updatedAt) > blockedAt && !spent.length) {
+                blocked = Math.min(blocked, blockedAt + CONTRADICTED_BLOCK_MS);
+            }
+            const deadlines = spent.map(w =>
                 w.resetsAt ?? (Number(snapshot.updatedAt) || now) + 3_600_000,
             ).filter(at => at > now);
             if (blocked > now) deadlines.push(blocked);
@@ -106,3 +123,6 @@ export default async function (
     }
     throw new Error("Claude pool selection changed repeatedly; retry the request");
 }
+
+/** How long a cooldown outlives a usage read that contradicts it, ms. */
+const CONTRADICTED_BLOCK_MS = 15 * 60_000;

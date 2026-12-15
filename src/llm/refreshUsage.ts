@@ -204,7 +204,7 @@ export default async function (
             } else await profileRes.body?.cancel();
         } catch { /* usage remains useful when profile metadata is unavailable */ }
         const resetCredits = await ctx.fns.llm.parseClaudeResetCredits({ status: data?.cedar_ember, now });
-        const snapshot = await ctx.fns.llm.recordUsage({ provider, account, headers, planType, resetCredits, now });
+        const snapshot = await ctx.fns.llm.recordUsage({ provider, account, headers, planType, resetCredits, now, authoritative: true });
         if (!snapshot) throw new Error("usage endpoint returned no quota windows");
     }
     

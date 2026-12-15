@@ -4,9 +4,17 @@ import { mkTestCtx } from "../_testCtx.entry";
 let c: any;
 beforeEach(async () => { c = await mkTestCtx(); c.state.agent ??= {}; });
 
-test("off by default: a tick evicts nothing", async () => {
+test("on by default: a tick runs a pass without any setting written", async () => {
     let calls = 0;
     c.state.registry.agent.evictIdle = async () => { calls++; return { evicted: [], estBytesCached: 0 }; };
+    expect((await c.fns.agent.evictTick({})).ran).toBe(true);
+    expect(calls).toBe(1);
+});
+
+test("an explicit false turns it off: a tick evicts nothing", async () => {
+    let calls = 0;
+    c.state.registry.agent.evictIdle = async () => { calls++; return { evicted: [], estBytesCached: 0 }; };
+    await c.fns.settings.set({ module: "agent", scopeType: "global", key: "cacheEviction", value: false });
     expect(await c.fns.agent.evictTick({})).toEqual({ ran: false, reason: "disabled" });
     expect(calls).toBe(0);
 });

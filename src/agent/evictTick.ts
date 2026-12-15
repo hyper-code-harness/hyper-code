@@ -1,5 +1,5 @@
 /**
- * Run one scheduled pass of agent.evictIdle when agent.cacheEviction is on; never two at once.
+ * Run one scheduled pass of agent.evictIdle when agent.cacheEviction is on (the default); never two at once.
  *
  * Called every minute by the declared cron task agent-cache-evict (agent/$cron_agent-cache-evict.ts); does nothing
  * while the setting is off, so turning it on or off takes effect on the next tick. The cron task itself is

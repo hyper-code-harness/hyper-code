@@ -16,7 +16,7 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
     const limit = Math.max(1, Math.min(100, Number.parseInt(url.searchParams.get("limit") ?? "", 10) || 20));
     const withFiles = url.searchParams.get("files") !== "0";
     let hits: types.session.Bm25Hit[];
-    try { hits = await ctx.fns.session.searchBm25({ q, agentId, limit: Math.min(100, limit * 3) }); }
+    try { hits = await ctx.fns.session.searchBm25({ q, agentId, limit: Math.min(100, limit * 3), roles: ["user", "assistant"] }); }
     catch { return Response.json({ error: "bad_query", message: "The search query could not be parsed" }, { status: 400 }); }
     hits = hits.filter(h => h.role === "user" || h.role === "assistant");
     const files = withFiles ? await ctx.fns.attachments.search({ q, agentId, limit }) : [];

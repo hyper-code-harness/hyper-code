@@ -12,11 +12,16 @@ export default async function (
         /** Agent id used by the operation. */
     agentId?: string;
         /** Maximum number of results to return. */
-    limit?: number },
+    limit?: number;
+        /** Only messages of these roles (e.g. user, assistant); filtered inside the query, before the limit. */
+    roles?: string[] },
 ): Promise<types.session.Bm25Hit[]> {
     const limit = Math.min(Math.max(1, opts.limit ?? 20), 100);
-    const where = opts.agentId ? "content @@@ ? AND agent_id = ?" : "content @@@ ?";
-    const params = opts.agentId ? [opts.q, opts.agentId] : [opts.q];
+    const roles = (opts.roles ?? []).filter(r => /^[a-z_]{1,20}$/.test(r));
+    let where = "content @@@ ?";
+    const params: unknown[] = [opts.q];
+    if (opts.agentId) { where += " AND agent_id = ?"; params.push(opts.agentId); }
+    if (roles.length) { where += ` AND role IN (${roles.map(() => "?").join(", ")})`; params.push(...roles); }
     const rows = await ctx.fns.procs.db.select({
         sql: `SELECT agent_id AS "agentId", idx, role, ts,
                      paradedb.score(id) AS score,

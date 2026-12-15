@@ -52,3 +52,12 @@ test("search finds files by name and by their text, and the file downloads throu
     // Another chat's id does not open this chat's file.
     expect((await ctx.fns.procs.http.dispatch({ url: `/api/mobile/v1/agents/${other.id}/attachments/${hit.attachment.id}` })).status).toBe(404);
 });
+
+test("tool output that matches more often does not crowd out person and agent messages", async () => {
+    const ctx = await mkTestCtx();
+    const a = await ctx.fns.agent.start({ model: "mock:echo", title: "Busy" });
+    for (let i = 0; i < 80; i++) await ctx.fns.session.appendMessage({ id: a.id, message: { role: "tool", content: `narwhal narwhal narwhal log line ${i}`, tool_call_id: `t${i}` } as any });
+    await ctx.fns.session.appendMessage({ id: a.id, message: { role: "user", content: "where is the narwhal report?" } });
+    const body: any = await (await get(ctx, "q=narwhal&limit=5&files=0")).json();
+    expect(body.hits.map((h: any) => h.role)).toEqual(["user"]);
+});

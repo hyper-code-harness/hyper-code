@@ -72,6 +72,10 @@ export default async function (
             item.model = `hyper/${node.name}:`;
             const worst = [...(node.usage ?? [])].sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0))[0];
             if (worst) { item.usedPercent = worst.usedPercent; item.resetsAt = worst.resetsAt; item.planType = worst.planType; }
+            // A node offers several upstreams (Claude, Codex, …): it is usable while ANY of them has quota left.
+            // One exhausted subscription must not grey out the node's other providers.
+            const usages = node.usage ?? [];
+            item.available = !usages.length || usages.some((u) => u.usedPercent == null || u.usedPercent < 100);
             if (!node.enabled || node.lastError) { item.available = false; item.needsReconnect = Boolean(node.lastError); }
             (item as any).nodeUrl = node.url; (item as any).models = node.catalog?.length ?? 0; (item as any).error = node.lastError;
             out.push(item);

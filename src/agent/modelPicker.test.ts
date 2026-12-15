@@ -69,6 +69,19 @@ describe("agent.modelPicker", () => {
         });
     });
 
+    test("an exhausted Claude on the host leaves the node's Codex models selectable", async () => {
+        const { picker } = await world({
+            models: { "hyper/anna": ["hyper/anna:gpt-x", "hyper/anna:claude-y"] },
+            accounts: [{ provider: "hyper", account: "anna", available: true, usedPercent: 100, planType: "team" }],
+            nodes: [{ name: "anna", url: "http://x", enabled: true, catalogAt: 1, usageAt: 1, lastError: null,
+                catalog: [{ id: "gpt-x", api: "responses", provider: "codex", account: "default", kind: "subscription" }, { id: "claude-y", api: "anthropic", provider: "claude-code", account: "default", kind: "subscription" }],
+                usage: [{ provider: "codex", account: "default", usedPercent: 2, resetsAt: null, planType: "pro", parkedAgents: 0 }, { provider: "claude-code", account: "default", usedPercent: 100, resetsAt: null, planType: "team", parkedAgents: 0 }] }],
+        });
+        const anna = (await picker("hyper/anna:gpt-x")).providers.find((p: any) => p.name === "anna");
+        expect(anna.models.find((m: any) => m.name === "gpt-x").accounts[0]).toMatchObject({ disabled: false, detail: "Pro · 98% left" });
+        expect(anna.models.find((m: any) => m.name === "claude-y").accounts[0]).toMatchObject({ disabled: true, status: "Quota exhausted" });
+    });
+
     test("keeps the current route visible when it is absent from the catalogue", async () => {
         const { picker } = await world({ models: {} });
         expect((await picker("mock:private")).providers).toMatchObject([{ name: "Mock", models: [{ name: "private", current: true, accounts: [{ route: "mock:private", current: true }] }] }]);

@@ -173,8 +173,11 @@ async function proxyEntries(ctx: Context, listed: Record<string, string[]>, acco
         const accounts: Account[] = [...byUpstream.values()].map(g => {
             const usage = node?.usage?.find(u => u.provider === g.provider && u.account === g.account);
             const label = g.provider === "hyper" ? "models" : `${UPSTREAM_LABELS[g.provider] ?? g.provider}${g.account !== "default" ? ` · ${g.account}` : ""}${g.via ? ` (${g.via.replace(/^hyper\//, "via ")})` : ""}`;
-            const offline = !row || row.available === false;
-            return { provider: "hyper", account: name, label, upstream: g.provider, models: g.ids.map(route), available: !offline, needsReconnect: false, usedPercent: usage?.usedPercent ?? null, planType: usage?.planType ?? null };
+            // Per upstream: the node is reachable, and THIS provider's quota on it is not exhausted
+            // (Claude at 100% on the host leaves its Codex models selectable).
+            const offline = !row || row.needsReconnect || node?.enabled === false;
+            const exhausted = usage?.usedPercent != null && usage.usedPercent >= 100;
+            return { provider: "hyper", account: name, label, upstream: g.provider, models: g.ids.map(route), available: !offline && !exhausted, needsReconnect: false, usedPercent: usage?.usedPercent ?? null, planType: usage?.planType ?? null };
         });
         if (!accounts.length) continue;
         // The current route's upstream first, so the right panel opens on it.

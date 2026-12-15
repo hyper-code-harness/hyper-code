@@ -924,3 +924,24 @@ describe("canvas kind svg.drawing", () => {
         expect(await drawing.render(ctx, { agentId: "x", item: item(ready.args) })).toContain("<text>fresh</text>");
     });
 });
+
+describe("svg.fitText readability floor", () => {
+    test("shrink stops at 9px, not below, and admits it does not fit", () => {
+        // A long label in a deliberately tiny box: the old default would have
+        // produced 8px type and the same false sense of success.
+        const r = fitText(mkCtx(), null, { text: "парсер · планировщик · исполнитель", box: { x: 0, y: 0, w: 90, h: 14 }, size: 12 });
+        expect(r.size).toBeGreaterThanOrEqual(9);
+        expect(r.fits).toBe(false);
+    });
+
+    test("a caller who really wants smaller type still gets it", () => {
+        const r = fitText(mkCtx(), null, { text: "очень длинная подпись оси", box: { x: 0, y: 0, w: 80, h: 12 }, size: 12, minSize: 6 });
+        expect(r.size).toBeLessThan(9);
+    });
+
+    test("text that fits is untouched by the floor", () => {
+        const r = fitText(mkCtx(), null, { text: "ok", box: { x: 0, y: 0, w: 200, h: 40 }, size: 12 });
+        expect(r.size).toBe(12);
+        expect(r.fits).toBe(true);
+    });
+});

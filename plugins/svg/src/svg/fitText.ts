@@ -30,7 +30,7 @@ const ELLIPSIS = "…";
  * @param opts.text The text to fit.
  * @param opts.box Target box: x, y and w/h (width/height accepted too).
  * @param opts.size Starting font size in pixels. @default 12 @minimum 1
- * @param opts.minSize Smallest font size "shrink" may use. @default 8 @minimum 1
+ * @param opts.minSize Smallest font size "shrink" may use; below ~9 a label in a diagram stops being readable. @default 9 @minimum 1
  * @param opts.maxLines Hard cap on line count; extra lines are truncated.
  * @param opts.overflow What to do when the text still does not fit. @default "shrink"
  * @param opts.pad Inset inside the box on every side, in pixels. @default 0
@@ -50,7 +50,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     box: Box;
     /** Starting font size in pixels. @default 12 @minimum 1 */
     size?: number;
-    /** Smallest font size "shrink" may use. @default 8 @minimum 1 */
+    /** Smallest font size "shrink" may use; below ~9 a label in a diagram stops being readable. @default 9 @minimum 1 */
     minSize?: number;
     /** Hard cap on line count; extra lines are truncated. */
     maxLines?: number;
@@ -82,7 +82,11 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const by = Number(opts.box?.y ?? 0) + pad;
 
     const start = Number(opts.size ?? 12);
-    const minSize = Math.min(Number(opts.minSize ?? 8), start);
+    // 9px, not 8: shrinking is meant to absorb a slightly long label, not to
+    // turn a tight box into unreadable type. A drawing where the text had to
+    // go below this is wrong in its boxes or its wording, and `fits: false`
+    // says so rather than quietly producing nonpareil.
+    const minSize = Math.min(Number(opts.minSize ?? 9), start);
     const overflow = opts.overflow ?? "shrink";
     const weight = Number(opts.weight ?? 400);
     const lineHeight = Number(opts.lineHeight ?? 1.3);

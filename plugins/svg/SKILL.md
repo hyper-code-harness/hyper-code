@@ -441,6 +441,21 @@ const header = screen.area("header"), feed = screen.area("feed");
 
 **`measureText` is an estimate; `exact: true` makes it true.** Widths come from Helvetica metrics, and anything outside ASCII — every Cyrillic label — is approximated at 0.55em per character. Passing `exact: true` to `svg.label` emits `textLength` on each line, which tells the renderer to draw it at exactly the width we computed. The estimate stops being a guess about the drawing and becomes a property of it, so a label cannot overrun the box it was measured into whatever font the reader has. `svg.fitText` does this by default, since otherwise its `fits` would only hold for the font we guessed with.
 
+**Check `fits` on every label, not just `bbox` on the drawing.** `fitText` shrinks to `minSize` (9px — below that a diagram label stops being readable) and then gives up, returning `fits: false`. Ignore that and the picture renders with type nobody can read, while `bbox` happily reports the drawing inside its canvas. Collect the misses and fail loudly instead:
+
+```ts
+const notFit = [];
+const fit = (o) => {
+  const r = fitText({ overflow: "shrink", ...o });
+  if (!r.fits) notFit.push([String(o.text).slice(0, 26), r.size]);
+  return r.node;
+};
+// ... build the drawing with fit() instead of fitText() ...
+if (notFit.length) throw new Error("не влезло: " + JSON.stringify(notFit));
+```
+
+When it fires, fix the box or the wording — not the font size. Two causes dominate: a box that is too small for the words, and `pad` eating the height (`pad: t.space(1.25)` on a 26px half-sticker leaves 6px for the text).
+
 **Call `svg.bbox` before showing a drawing, every time.** It catches real mistakes, and a preview tool will not: `qlmanage` and friends crop to their own square and report an overflow that is not there. Trust `bbox`, not the thumbnail.
 
 Three habits that make a drawing survive editing:

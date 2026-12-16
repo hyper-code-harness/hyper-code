@@ -28,6 +28,8 @@ describe("terminal relay real accounting ledger", () => {
         };
         c.state.registry.llm.getAnthropicOAuthToken = async () => "private-auth-sentinel";
         c.state.registry.llm.recordUsage = async () => null;
+        // Keep the 429 quota probe separate from the two model sends counted below.
+        c.state.registry.llm.refreshUsage = async () => [];
         c.state.registry.llm.classifyError = () => ({ kind: "usage_limit", resetsAt: Date.now() + 60000 });
         const stream = 'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":12,"cache_read_input_tokens":8,"cache_creation_input_tokens":0}}}\n\nevent: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":6}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n';
         c.state.registry.llm.connectFetch = async () => ++sends === 1

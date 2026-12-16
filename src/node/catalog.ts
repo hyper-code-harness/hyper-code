@@ -8,7 +8,7 @@
  * Lists own provider models filtered by the client's provider allow-list and,
  * unless excluded, models reachable through this host's own nodes (chained,
  * with `via`). Each entry carries the wire api and billing kind the client
- * needs to build and classify requests. Only the anthropic, responses and openai
+ * needs to build and classify requests. Only the anthropic, responses, interactions and openai
  * HTTP transports implemented by node.relay are exported. Cursor uses a local
  * SDK, not a relay endpoint, even when its model id matches a native provider.
  * Cached chained entries are subject to the same transport restriction.
@@ -27,17 +27,17 @@ export default async function (
         /** Current hop count. @default 0 */
         hops?: number;
     },
-): Promise<Array<{ id: string; api: "anthropic" | "responses" | "openai" | "cursor"; provider: string; account: string; kind: "subscription" | "api"; via?: string }>> {
+): Promise<Array<{ id: string; api: "anthropic" | "responses" | "openai" | "interactions" | "cursor"; provider: string; account: string; kind: "subscription" | "api"; via?: string }>> {
     const allow = new Set((opts.providers ?? []).filter(Boolean));
     // Own models only from listModels; node models come from the cache below.
     // listModels would refresh nodes, and a node that points back at us would
     // recurse through our own /models until the hop limit.
     const all = await ctx.fns.llm.listModels({ skipNodes: true });
-    const out: Array<{ id: string; api: "anthropic" | "responses" | "openai" | "cursor"; provider: string; account: string; kind: "subscription" | "api"; via?: string }> = [];
+    const out: Array<{ id: string; api: "anthropic" | "responses" | "openai" | "interactions" | "cursor"; provider: string; account: string; kind: "subscription" | "api"; via?: string }> = [];
     const seen = new Set<string>();
     // Match node.relay's HTTP routes, not the wider local stream dispatcher.
     // Check provider as well as api: old cached entries may mislabel Cursor.
-    const relayApis = new Set(["anthropic", "responses", "openai"]);
+    const relayApis = new Set(["anthropic", "responses", "openai", "interactions"]);
     for (const [group, models] of Object.entries(all)) {
         if (group === "lmstudio" || group === "mock" || group === "cursor") continue;
         for (const full of models) {
@@ -55,7 +55,7 @@ export default async function (
                     ep = { api: "anthropic" as const, provider, kind: "subscription" as const };
                 } else continue;
             }
-            if ((ep.api !== "anthropic" && ep.api !== "responses" && ep.api !== "openai") || ep.provider === "cursor" || ep.kind === "local" || seen.has(id)) continue;
+            if ((ep.api !== "anthropic" && ep.api !== "responses" && ep.api !== "openai" && ep.api !== "interactions") || ep.provider === "cursor" || ep.kind === "local" || seen.has(id)) continue;
             seen.add(id);
             out.push({ id, api: ep.api, provider, account, kind: ep.kind });
         }

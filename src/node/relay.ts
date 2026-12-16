@@ -1,4 +1,4 @@
-// One relay for the three wire formats. The body is the client's own provider
+// One relay for all supported wire formats. The body is the client's own provider
 // request; we look the model up in the catalogue the client is entitled to,
 // swap in our credential (node.upstream) or forward to one of our own nodes
 // (chaining), and stream the answer back untouched together with the headers
@@ -26,7 +26,7 @@ export default async function (
         /** Incoming client request. */
         req: Request;
         /** Wire api named by the route. */
-        api: "anthropic" | "responses" | "openai";
+        api: "anthropic" | "responses" | "openai" | "interactions";
     },
 ): Promise<Response> {
     const auth = await ctx.fns.node.authorize({ req: opts.req });
@@ -76,7 +76,7 @@ export default async function (
             const submit = () => fetch(up.url, init);
             // Tiny isolated test registries may not mount the optional ledger.
             return typeof ctx.state.registry?.llmUsage?.fetch === "function"
-                ? ctx.fns.llmUsage.fetch({ provider: up.provider, account: up.account, model, api: opts.api, send: submit })
+                ? ctx.fns.llmUsage.fetch({ provider: up.provider, account: up.account, model, api: opts.api === "interactions" ? "openai" : opts.api, send: submit })
                 : submit();
         };
         try {

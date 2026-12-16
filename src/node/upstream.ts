@@ -24,7 +24,7 @@ export default async function (
         /** Credential account. @default "default" */
         account?: string;
         /** Wire api of the request being relayed. */
-        api: "anthropic" | "responses" | "openai";
+        api: "anthropic" | "responses" | "openai" | "interactions";
         /** Client session id forwarded to cache-keyed providers. */
         sessionId?: string;
     },
@@ -39,11 +39,16 @@ export default async function (
     else if (ep.provider === "anthropic-oauth" && !ep.pooled) apiKey = await ctx.fns.llm.getAnthropicOAuthToken({ account });
     else if (ep.provider === "kimi-coding") apiKey = await ctx.fns.llm.refreshKimiCode({ account }) ?? apiKey;
     else if (ep.provider === "codex") apiKey = await ctx.fns.llm.refreshCodex({ account }) ?? apiKey;
+    else if (ep.provider === "google-ultra") apiKey = await ctx.fns.llm.getGoogleUltraOAuthToken({ account });
     if (!apiKey && !ep.pooled) return null;
     // Pooled Claude calls carry no bearer yet: llm.fetchClaude sets the chosen account's.
     const key = apiKey ?? "";
     const headers: Record<string, string> = { "content-type": "application/json" };
-    if (ep.api === "anthropic") {
+    if (ep.api === "interactions") {
+        headers.authorization = `Bearer ${key}`;
+        headers.accept = "text/event-stream";
+        headers["user-agent"] = (await ctx.fns.llm.googleUltraConfig({})).userAgent;
+    } else if (ep.api === "anthropic") {
         headers["anthropic-version"] = "2023-06-01";
         const claude = ep.provider === "claude-code" || ep.provider === "anthropic-oauth";
         // Pooled: no bearer here, llm.fetchClaude sets the chosen account's.

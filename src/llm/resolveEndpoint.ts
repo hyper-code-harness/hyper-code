@@ -19,7 +19,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     provider: string;
     account: string;
     kind: "subscription" | "api" | "local";
-    api: "openai" | "anthropic" | "responses" | "cursor" | "mock";
+    api: "openai" | "anthropic" | "responses" | "cursor" | "mock" | "interactions";
     /** For hyper/<node> models: the provider the node uses upstream (e.g. claude-code). */
     upstream?: string;
     /** True when the shared Claude pool serves this call: llm.fetchClaude chooses the account and its bearer, so callers must not fetch a token first. */
@@ -63,13 +63,14 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     // remain on Chat Completions for backwards compatibility.
     const api = provider === "openai" && /^gpt-6(?:\.|-|$)/i.test(modelId) ? "responses" : p.api;
     const url = api === "anthropic" ? `${baseUrl}/v1/messages`
+        : api === "interactions" ? `${baseUrl}/interactions:createPerUserQuota`
         : api === "responses" ? `${baseUrl}/responses`
             : `${baseUrl}/chat/completions`;
     return { url, apiKey, modelId, provider, account, kind: p.kind, api, ...(pooled ? { pooled } : {}) };
 }
 
 type ProviderConfig = {
-    api: "openai" | "anthropic" | "responses" | "cursor" | "mock";
+    api: "openai" | "anthropic" | "responses" | "cursor" | "mock" | "interactions";
     // subscription = fixed quota per rolling window; a 429 means "wait until it
     // resets", money cannot fix it, so agents get parked. api = pay-per-token;
     // a 429 is short throttling and stays a normal retry. local = no limits.
@@ -131,6 +132,14 @@ const PROVIDERS: Record<string, ProviderConfig> = {
         api: "anthropic",
         kind: "subscription",
         resolveBaseUrl: () => "https://api.anthropic.com",
+        resolveApiKey: () => null,
+    },
+    "google-ultra": {
+        // Google AI Ultra plan via Google OAuth + DPoP; the Interactions API on the plan's per-user quota.
+        // The access token is decrypted/refreshed lazily by streamGoogleUltra.
+        api: "interactions",
+        kind: "subscription",
+        resolveBaseUrl: async (ctx) => (await ctx.fns.llm.googleUltraConfig({})).baseUrl,
         resolveApiKey: () => null,
     },
     xai: {

@@ -113,11 +113,18 @@ async function build(ctx: Context, accounts: Account[], opts?: { skipNodes?: boo
         if (await configured("cursor:composer-2.5")) {
             const ep = await ctx.fns.llm.resolveEndpoint({ model: "cursor:composer-2.5" });
             const { Cursor } = await import("@cursor/sdk");
-            const models = await Cursor.models.list({ apiKey: ep.apiKey! });
+            // The SDK fetches without a signal of its own, and this catalogue
+            // is built while the model picker waits: a hung request would hold
+            // the whole picker, so the wait is bounded like every other
+            // provider's here.
+            const models = await Promise.race([
+                Cursor.models.list({ apiKey: ep.apiKey! }),
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error("cursor: model list timed out")), 3000)),
+            ]);
             const ids = models.map((m) => `cursor:${m.id}`);
             if (ids.length) out.cursor = ids;
         }
-    } catch { /* no key / unreachable — omit */ }
+    } catch { /* no key / unreachable / timed out — omit */ }
 
 
     // Subscription catalogues: one group per provider, one set of routes per account llm.listAccounts reports.
@@ -195,4 +202,6 @@ const SUBSCRIPTIONS: Record<string, (ctx: Context, a: Account) => Promise<string
     "anthropic-oauth": async () => CLAUDE_MODELS,
     // SuperGrok / X Premium via xAI device OAuth: the current Grok Responses models.
     xai: async () => ["grok-4.6", "grok-4.5", "grok-4.3"],
+    // Google AI Ultra plan: no model list endpoint, the ids come from the googleUltraModels setting.
+    "google-ultra": async (ctx) => (await ctx.fns.llm.googleUltraConfig({})).models,
 };

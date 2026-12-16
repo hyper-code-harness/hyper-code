@@ -32,6 +32,11 @@ export default async function (
         const xhigh = /gpt-5\.[2-9]|codex-max|5\.6/.test(modelId);
         return { supported: ["auto", "off", "minimal", "low", "medium", "high", ...(xhigh ? ["xhigh" as const] : [])], defaultEffort: "medium", mode: "openai-effort" };
     }
+    // Google AI Ultra plan (partner docs): Gemini 4 cannot turn thinking off; Flash-Lite starts at minimal.
+    if (provider === "google-ultra") {
+        const levels = /flash-lite/.test(modelId) ? ["minimal", "low", "medium", "high"] as const : /hydrogen|neon/.test(modelId) ? ["low", "medium", "high", "xhigh"] as const : ["low", "medium", "high"] as const;
+        return { supported: ["auto", ...levels], defaultEffort: "medium", mode: "openai-effort" };
+    }
     if (provider === "xai" && /^grok-4(?:\.|$)/.test(modelId)) {
         return { supported: ["auto", "off", "minimal", "low", "medium", "high", "xhigh"], defaultEffort: "medium", mode: "openai-effort" };
     }

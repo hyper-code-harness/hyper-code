@@ -132,7 +132,7 @@ async function inventory(ctx: Context, filter?: string): Promise<Credential[]> {
             if (filter && filter !== provider) continue;
             for (const account of await discoverFileAccounts(ctx, provider, path)) credentials.push({ provider, account, source: "file" });
         }
-        for (const [stored, provider, label] of [["anthropic-oauth", "anthropic-oauth", "Claude managed"], ["xai-oauth", "xai", "Grok managed"]] as const) {
+        for (const [stored, provider, label] of [["anthropic-oauth", "anthropic-oauth", "Claude managed"], ["xai-oauth", "xai", "Grok managed"], ["google-ultra", "google-ultra", "Google AI Ultra"]] as const) {
             if (filter && filter !== stored && filter !== provider && !(stored === "anthropic-oauth" && filter === "claude-code")) continue;
             const rows = await ctx.fns.procs.db.select({
                 sql: "SELECT account, label, expires_at FROM oauth_credentials WHERE provider = ? ORDER BY account", params: [stored],

@@ -77,6 +77,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
         { id: "codex", title: "Codex", icon: "codex:gpt", accounts: opts.accounts.filter(a => a.provider === "codex"), add: addButton(ctx, "codex", "Add Codex account") },
         { id: "claude", title: "Claude", icon: "claude-code:claude", accounts: opts.accounts.filter(a => a.provider === "claude-code" || a.provider === "anthropic-oauth"), add: addButton(ctx, "claude-code", "Add Claude account") },
         { id: "grok", title: "Grok", icon: "xai:grok", accounts: opts.accounts.filter(a => a.provider === "xai"), add: addButton(ctx, "xai", "Add Grok account") },
+        { id: "google-ultra", title: "Google AI Ultra", icon: "google-ultra:gemini", accounts: opts.accounts.filter(a => a.provider === "google-ultra"), add: addButton(ctx, "google-ultra", "Add Google AI Ultra account") },
         { id: "kimi", title: "Kimi Coding", icon: "kimi-coding:k3", accounts: opts.accounts.filter(a => a.provider === "kimi-coding"), add: ctx.fns.w.button({ label: "+ Add account", size: "sm", marks: { action: "add-kimi" }, title: "Kimi multi-login is not wired yet", disabled: true }) },
     ];
     const providerSections = providers.map(p => {
@@ -98,7 +99,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     return ctx.fns.ui.live({ id: "llm-accounts", url: "/llms/accounts", topic: "llm-accounts", swap: "outerMorph", every: 10, attrs: 'class="block"', html });
 }
 
-function addButton(ctx: Context, provider: "claude-code" | "codex" | "xai", title: string): string {
+function addButton(ctx: Context, provider: "claude-code" | "codex" | "xai" | "google-ultra", title: string): string {
     return ctx.fns.w.button({ label: title, icon: "plus", tone: "neutral", size: "sm", action: { popup: { method: "llms.loginPopupFor", params: { provider } } }, marks: { action: "open-popup" } });
 }
 function storageLabel(source:string){return source==="node"?{text:"Hyper node",title:"Relayed through another Hyper instance; only your client token is stored here"}:source==="oauth"?{text:"Encrypted by Hyper",title:"OAuth credential encrypted and stored by Hyper"}:source==="keychain"?{text:"Keychain",title:"Credential stored by the official CLI in macOS Keychain"}:{text:"CLI storage",title:"Credential stored in an isolated official CLI directory"};}

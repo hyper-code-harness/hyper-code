@@ -10,7 +10,7 @@ export default async function (
     _session: Session | null,
     opts: {
         /** Model provider name. */ provider: string;
-        /** Value used for the field option. */ field: "access" | "refresh";
+        /** Value used for the field option. */ field: "access" | "refresh" | "dpopKey";
         /** Setting value. */ value: string },
 ): Promise<string> {
     const raw = await ctx.fns.llm.oauthEncryptionKey({});

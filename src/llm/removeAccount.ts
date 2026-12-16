@@ -20,7 +20,7 @@ import { rmSync } from "node:fs";
  */
 export default async function (ctx: Context, _session: Session | null, opts: {
     /** Runtime provider: anthropic-oauth, xai, claude-code, codex, or kimi-coding. */
-    provider: "anthropic-oauth" | "xai" | "claude-code" | "codex" | "kimi-coding";
+    provider: "anthropic-oauth" | "xai" | "google-ultra" | "claude-code" | "codex" | "kimi-coding";
     /** Credential slot. */
     account: string;
 }): Promise<{ removed: true; provider: string; account: string }> {
@@ -41,7 +41,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         if (parsed.provider === provider && parsed.account === account && !users.some((u) => String(u.id) === id)) users.push({ id, model: live.model });
     }
     if (users.length) throw new Error(`account is used by agent(s): ${users.map((x) => x.id).join(", ")} — switch their model first`);
-    if (account === "default" && provider !== "anthropic-oauth" && provider !== "xai") throw new Error(`the default ${provider} credential belongs to its CLI; use the CLI logout command`);
+    if (account === "default" && provider !== "anthropic-oauth" && provider !== "xai" && provider !== "google-ultra") throw new Error(`the default ${provider} credential belongs to its CLI; use the CLI logout command`);
     const root = ((ctx.state as { llm?: { accountCredentialRevision?: number; accountCredentialCache?: object; accountInventoryCache?: object; accountCredentialMutations?: number; claudeCodeTokens?: Map<string, { pending?: Promise<string | null> }>; claudeCodeFlights?: Set<Promise<string | null>>; accountLogins?: Map<string, { proc?: { kill(): void }; status: string }> } }).llm ??= {});
     const flows = root.accountLogins;
     const flow = flows?.get(`${provider}:${account}`);
@@ -60,6 +60,9 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         await Promise.allSettled(pending);
         if (provider === "anthropic-oauth") {
             await ctx.fns.llm.logoutAnthropicOAuth({ account });
+        } else if (provider === "google-ultra") {
+            await ctx.fns.llm.logoutGoogleUltraOAuth({ account });
+            await ctx.fns.llm.accountAuthHealth({ action: "clear", provider, account });
         } else if (provider === "xai") {
             await ctx.fns.llm.logoutXaiOAuth({ account });
             await ctx.fns.llm.accountAuthHealth({ action: "clear", provider, account });

@@ -10,7 +10,7 @@ export default async function (
     _session: Session | null,
     opts: {
         /** Model provider name. */ provider: string;
-        /** Value used for the field option. */ field: "access" | "refresh";
+        /** Value used for the field option. */ field: "access" | "refresh" | "dpopKey";
         /** Value used for the envelope option. */ envelope: string },
 ): Promise<string> {
     let parsed: any;

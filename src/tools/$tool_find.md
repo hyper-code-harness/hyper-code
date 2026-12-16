@@ -3,8 +3,6 @@ description: >-
   Find files by glob pattern, honouring .gitignore. Returns matching paths. Use this instead of
   shelling out to `find` — a walk over a home directory takes minutes and usually times out.
 promptSnippet: "find files by glob (respects .gitignore)"
-promptGuidelines:
-  - "Look for files with find, not with bash `find` — it is faster and skips node_modules and build output."
 parameters:
   type: object
   properties:

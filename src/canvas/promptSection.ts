@@ -10,7 +10,6 @@ export default async function (ctx: Context, _session: Session | null, _opts: {}
     if (!all.length) return "";
     const has = (name: string) => all.some(k => k.name === name);
     const views = await ctx.fns.runtime.docs.search({ tag: "view", limit: 50 }).catch(() => []);
-    const plugin = all.filter(k => k.module !== "canvas").map(k => k.name);
     return [
         "## Canvas",
         "",
@@ -29,8 +28,7 @@ export default async function (ctx: Context, _session: Session | null, _opts: {}
         "",
         "Bad → good: `<script src=…mermaid>` in html → `mermaid.render` (the server does it for you and says so in `fixed`) · a report written to `.hyper/tmp` and opened as a file → `{ html }`, it lands in memory · a new tab per edit → the same `title` · a file's text pasted into html → `{ path }` · `browser.live` to read a site → `{ url }`.",
         "",
-        "Some functions return data AND put the same selection on a tab (`@canvas <kind>`; canvas.search finds them): call them with `canvas: true` so the person sees what you read. A `@view` function only reads and returns an html fragment; add `@live <topic>` and call `procs.events.refresh({ topic })` where the data changes, and every open copy re-fetches itself. Details: docs/canvas-views.md."
-            + (plugin.length ? ` Plugin kinds: ${plugin.map(n => `\`${n}\``).join(", ")}.` : ""),
+        "Some functions return data AND put the same selection on a tab (`@canvas <kind>`; canvas.search finds them): call them with `canvas: true` so the person sees what you read. A `@view` function only reads and returns an html fragment; add `@live <topic>` and call `procs.events.refresh({ topic })` where the data changes, and every open copy re-fetches itself. Details: docs/canvas-views.md.",
         "",
         "The person can fold the chat (⌘\\): the canvas takes the whole page and the chat becomes a circle in its corner — your latest answer floats there as a small bubble, the running tool call as a chip. A `Chat folded` line in the Canvas block says when; then the canvas is the page and the bubble a caption to it: the substance goes on the canvas (update the tab), the answer is a few plain lines without tables, code blocks or headings.",
     ].join("\n");

@@ -1,10 +1,17 @@
+type Slice = types.llmUsage.PageModel["providerSlices"][number];
+type Series = types.llmUsage.PageModel["providerTrend"][number];
+
+const PALETTE = ["#2f6feb", "#d97706", "#1a7f37", "#8250df", "#cf222e", "#0891b2", "#db2777", "#57606a"];
+
 /**
- * Show an owner-only Canvas page of LLM accounting totals, filters, ranked groups and a UTC trend.
+ * Show an owner-only Canvas page of LLM accounting totals, daily/hourly breakdowns
+ * by provider, node (local vs external clients), cache vs uncached, and top-10 internal champions.
  *
  * Open this addressable read-only view to inspect direct provider expenditure without prompts, responses or credentials. Filters use UTC call-start bounds; unknown usage is shown distinctly from zero. The owner check is enforced by the report on every render, including disabled and unmigrated states. No provider requests, writes or migrations are performed.
  * @view
  * @param opts.from Inclusive UTC call-start bound: epoch milliseconds, ISO date or timestamp with timezone. Defaults to 24 hours before to.
  * @param opts.to Exclusive UTC call-start bound: epoch milliseconds, ISO date or timestamp with timezone. Defaults to now. Maximum period 366 days.
+ * @param opts.period Rolling UTC preset window ("24h", "7d", "14d", "30d"); used when from/to are omitted so the canvas URL stays fresh.
  * @param opts.source Restrict calls to local use or authenticated node clients.
  * @param opts.agentId Exact local agent id; null selects calls without an agent. Omit or empty string for all.
  * @param opts.clientId Exact authenticated client id; null selects missing client. Omit or empty string for all.
@@ -13,15 +20,18 @@
  * @param opts.model Exact terminal model; null selects unknown. Omit or empty string for all.
  * @param opts.groupBy Ranked dimension. Accounts are qualified by provider. @default provider
  * @param opts.limit Maximum ranked groups; totals and trend are never truncated. @default 50 @minimum 1 @maximum 100
+ * @param opts.onlyModel Return the computed PageModel instead of HTML. @default false
  */
 export default async function (
     ctx: Context,
-    session: Session | null,
+    _session: Session | null,
     opts: {
         /** Inclusive UTC call-start bound: epoch milliseconds, ISO date or timestamp with timezone. Defaults to 24 hours before to. */
         from?: number | string;
         /** Exclusive UTC call-start bound: epoch milliseconds, ISO date or timestamp with timezone. Defaults to now. Maximum period 366 days. */
         to?: number | string;
+        /** Rolling UTC preset window ("24h", "7d", "14d", "30d"); used when from/to are omitted so the canvas URL stays fresh. */
+        period?: "24h" | "7d" | "14d" | "30d";
         /** Restrict calls to local use or authenticated node clients. */
         source?: "local" | "node";
         /** Exact authenticated client id; null selects missing client. Omit or empty string for all. */
@@ -38,29 +48,250 @@ export default async function (
         groupBy?: "provider" | "model" | "account" | "client" | "agent" | "who";
         /** Maximum ranked groups; totals and trend are never truncated. @default 50 @minimum 1 @maximum 100 */
         limit?: number;
+        /** Return the computed PageModel instead of HTML. @default false */
+        onlyModel?: boolean;
     },
-): Promise<string> {
-    const r = await ctx.fns.llmUsage.report({ ...opts, source: opts.source || undefined });
-    const w = ctx.fns.w;
-    const esc = (v: unknown) => w.escape({ text: String(v ?? "") });
-    const num = (v: number | null) => v === null ? "—" : v.toLocaleString("en-US");
-    const url = (extra: Record<string, unknown>) => ctx.fns.rpc.url({ fn: "llmUsage.page", params: { ...r.filters, ...extra } });
-    const link = (label: string, extra: Record<string, unknown>) => `<a class="w-link" href="${esc(url(extra))}">${esc(label)}</a>`;
+): Promise<string | types.llmUsage.PageModel> {
     const now = Date.now();
-    const presets = [ ["24 часа", 1], ["7 дней", 7], ["30 дней", 30] ] as const;
-    const nav = presets.map(([label, days]) => link(label, { from: now - days * 86_400_000, to: now })).join(" · ") + " · " + link("Обновить", {}) + " · " + link("Ссылка на фильтры", {});
-    const heading = w.heading({ title: "Учёт LLM", meta: nav });
-    if (!r.available) return `<section data-llm-usage>${w.box({ body: heading + w.empty({ title: r.reason === "disabled" ? "Учёт выключен" : "Хранилище учёта не подготовлено", hint: "Включение и создание таблиц выполняет владелец отдельно: llmUsage.setup({confirmed:true}), затем llmUsage.enabled=true. Эта страница ничего не записывает и не запускает миграции." }), mix: { layout: "stack", gap: "s4" } })}</section>`;
-    const field = (key: string, label: string, value: unknown) => `<label>${esc(label)} <input name="${esc(key)}" value="${esc(value)}" maxlength="160" class="border rounded px-2 py-1" /></label>`;
-    const option = (value: string, label: string, current?: string) => `<option value="${esc(value)}"${value === current ? " selected" : ""}>${esc(label)}</option>`;
-    const form = `<form method="get" action="/rpc/llmUsage.page" hx-get="/rpc/llmUsage.page" hx-target="closest [data-llm-usage]" hx-select="[data-llm-usage]" hx-swap="outerHTML" class="flex flex-wrap gap-2 items-end">${field("from", "От (UTC)", new Date(r.filters.from).toISOString())}${field("to", "До (UTC, не включая)", new Date(r.filters.to).toISOString())}<label>Источник <select name="source">${option("", "Все", r.filters.source)}${option("local", "Локальный", r.filters.source)}${option("node", "Клиенты", r.filters.source)}</select></label>${field("clientId", "Клиент/инстанс ID", r.filters.clientId)}${field("agentId", "Агент ID", r.filters.agentId)}${field("provider", "Провайдер", r.filters.provider)}${field("account", "Аккаунт", r.filters.account)}${field("model", "Модель", r.filters.model)}<label>Группировка <select name="groupBy">${option("provider", "Провайдер", r.filters.groupBy)}${option("model", "Модель", r.filters.groupBy)}${option("account", "Аккаунт", r.filters.groupBy)}${option("client", "Клиент", r.filters.groupBy)}${option("agent", "Агент", r.filters.groupBy)}</select></label><button type="submit" class="border rounded px-2 py-1">Применить</button></form>`;
-    const t = r.totals;
-    const stats = w.stats({ items: [ { label: "Логические вызовы", value: num(t.calls), sub: `${t.success} успешных · ${t.errors} ошибок · ${t.cancelled} отменено · ${t.pending} выполняется` }, { label: "Попытки", value: num(t.attempts), sub: `${t.extraAttempts} дополнительных в выбранных фильтрах` }, { label: "Удалённые пересылки", value: num(t.remoteCalls), sub: "Справочно; без фильтров провайдер/аккаунт/модель" }, { label: "Вход без кэша", value: num(t.inputTokens) }, { label: "Выход", value: num(t.outputTokens) }, { label: "Чтение кэша", value: num(t.cacheReadTokens) }, { label: "Запись кэша", value: num(t.cacheWriteTokens) } ] });
-    const note = w.box({ body: `Только прямые попытки провайдера; токены пересылок через Hyper исключены. Если удалённый вызов переключился на прямой, он присутствует в обоих счётчиках. Период — по началу логического вызова, UTC. Токены — сумма завершённых попыток, не денежный счёт. Данные: ${t.known} полных, ${t.partial} частичных, ${t.unknown} неизвестных попыток; «—» означает нет данных, а не ноль. В группах один вызов может встречаться несколько раз из-за повторов.`, mix: { text: "small", ink: "faint" } });
-    const width = 720, height = 100, max = Math.max(1, ...r.trend.map(p => p.calls));
-    const step = width / Math.max(1, r.trend.length);
-    const bars = r.trend.map((p, i) => `<rect x="${(i * step).toFixed(2)}" y="${(height - p.calls / max * height).toFixed(2)}" width="${Math.max(0.5, step - 1).toFixed(2)}" height="${(p.calls / max * height).toFixed(2)}" fill="currentColor"><title>${esc(new Date(p.at).toISOString())}: ${p.calls}</title></rect>`).join("");
-    const trend = w.heading({ title: "Вызовы по времени (UTC)" }) + `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Число логических вызовов по времени" class="w-full" height="100">${bars}</svg>` + w.table({ columns: [ { key: "time", label: "Начало интервала UTC" }, { key: "calls", label: "Вызовы" }, { key: "attempts", label: "Попытки" }, { key: "input", label: "Вход" }, { key: "output", label: "Выход" }, { key: "read", label: "Кэш чтение" }, { key: "write", label: "Кэш запись" } ], rows: r.trend.map(p => ({ time: new Date(p.at).toISOString().replace(".000Z", "Z"), calls: p.calls, attempts: p.attempts, input: num(p.inputTokens), output: num(p.outputTokens), read: num(p.cacheReadTokens), write: num(p.cacheWriteTokens) })) });
-    const groups = w.heading({ title: "Группы", meta: [link("Кто тратит", { groupBy: "who" }), link("Провайдеры", { groupBy: "provider" }), link("Модели", { groupBy: "model" }), link("Аккаунты", { groupBy: "account" }), link("Клиенты", { groupBy: "client" }), link("Агенты", { groupBy: "agent" })].join(" · ") }) + w.table({ columns: [ { key: "name", label: "Имя" }, { key: "calls", label: "Вызовы" }, { key: "attempts", label: "Попытки" }, { key: "input", label: "Вход" }, { key: "output", label: "Выход" }, { key: "read", label: "Кэш чтение" }, { key: "write", label: "Кэш запись" } ], rows: r.groups.map(g => ({ name: g.label, calls: g.calls, attempts: g.attempts, input: num(g.inputTokens), output: num(g.outputTokens), read: num(g.cacheReadTokens), write: num(g.cacheWriteTokens) })) });
-    return `<section data-llm-usage>${w.box({ body: heading + form + stats + note + groups + trend, mix: { layout: "stack", gap: "s4" } })}</section>`;
+    const PERIOD_DAYS: Record<string, number> = { "24h": 1, "7d": 7, "14d": 14, "30d": 30 };
+    const periodKey = opts.period && PERIOD_DAYS[opts.period] ? opts.period : undefined;
+    const reportOpts = { ...opts, source: opts.source || undefined };
+    delete reportOpts.period;
+    delete reportOpts.onlyModel;
+    if (periodKey && (opts.from === undefined || opts.from === "") && (opts.to === undefined || opts.to === "")) {
+        reportOpts.to = now;
+        reportOpts.from = now - PERIOD_DAYS[periodKey]! * 86_400_000;
+    }
+    const r = await ctx.fns.llmUsage.report(reportOpts);
+
+    const url = (extra: Record<string, unknown>) => {
+        const next: Record<string, unknown> = { ...r.filters, ...extra };
+        const effectivePeriod = "period" in extra ? extra.period : periodKey;
+        if (effectivePeriod && !("from" in extra) && !("to" in extra)) {
+            delete next.from;
+            delete next.to;
+            next.period = effectivePeriod;
+        } else if ("period" in extra && extra.period === undefined) {
+            delete next.period;
+        }
+        return ctx.fns.rpc.url({ fn: "llmUsage.page", params: next });
+    };
+    const span = r.filters.to - r.filters.from;
+    const isCurrent = Math.abs(r.filters.to - now) < 60_000;
+
+    const presets = ([
+        ["24h", "24 часа", 1],
+        ["7d", "7 дней", 7],
+        ["14d", "14 дней", 14],
+        ["30d", "30 дней", 30],
+    ] as const).map(([key, label, days]) => ({
+        label,
+        href: url({ period: key }),
+        active: periodKey ? periodKey === key : isCurrent && Math.abs(span - days * 86_400_000) < 120_000,
+    }));
+
+    const sources = [
+        { label: "Все", href: url({ source: undefined }), active: !r.filters.source },
+        { label: "Local", href: url({ source: "local" }), active: r.filters.source === "local" },
+        { label: "Node", href: url({ source: "node" }), active: r.filters.source === "node" },
+    ];
+
+    const groupLinks = ([
+        ["who", "Кто тратит"],
+        ["provider", "Провайдеры"],
+        ["model", "Модели"],
+        ["account", "Аккаунты"],
+        ["client", "Клиенты"],
+        ["agent", "Агенты"],
+    ] as const).map(([key, label]) => ({
+        label,
+        href: url({ groupBy: key }),
+        active: r.filters.groupBy === key,
+    }));
+
+    const vol = (x: { inputTokens: number | null; outputTokens: number | null; cacheReadTokens: number | null; cacheWriteTokens: number | null }) =>
+        (x.inputTokens ?? 0) + (x.outputTokens ?? 0) + (x.cacheReadTokens ?? 0) + (x.cacheWriteTokens ?? 0);
+    const cacheHit = (x: { inputTokens: number | null; cacheReadTokens: number | null; cacheWriteTokens: number | null }) => {
+        const totalIn = (x.inputTokens ?? 0) + (x.cacheReadTokens ?? 0) + (x.cacheWriteTokens ?? 0);
+        return totalIn > 0 && x.cacheReadTokens !== null ? (x.cacheReadTokens / totalIn) * 100 : null;
+    };
+
+    const totalVolume = vol(r.totals);
+    const cacheHitPct = cacheHit(r.totals);
+
+    let localCalls = 0;
+    let nodeCalls = 0;
+    let localVolume = 0;
+    let nodeVolume = 0;
+    let providerSlices: Slice[] = [];
+    let nodeSlices: Slice[] = [];
+    let externalClients: Slice[] = [];
+    let champions: Slice[] = [];
+    let providerTrend: Series[] = [];
+    let nodeTrend: Series[] = [];
+
+    if (r.available && r.totals.calls > 0) {
+        const base = {
+            from: r.filters.from,
+            to: r.filters.to,
+            ...(r.filters.clientId !== undefined ? { clientId: r.filters.clientId } : {}),
+            ...(r.filters.agentId !== undefined ? { agentId: r.filters.agentId } : {}),
+            ...(r.filters.provider !== undefined ? { provider: r.filters.provider } : {}),
+            ...(r.filters.account !== undefined ? { account: r.filters.account } : {}),
+            ...(r.filters.model !== undefined ? { model: r.filters.model } : {}),
+        };
+
+        const [byProv, byClient, localRep, nodeRep] = await Promise.all([
+            ctx.fns.llmUsage.report({ ...base, ...(r.filters.source ? { source: r.filters.source } : {}), groupBy: "provider", limit: 20 }),
+            ctx.fns.llmUsage.report({ ...base, ...(r.filters.source === "local" ? { source: "local" } : { source: "node" }), groupBy: "client", limit: 15 }),
+            r.filters.source === "node"
+                ? Promise.resolve(null)
+                : ctx.fns.llmUsage.report({ ...base, source: "local", groupBy: "agent", limit: 10 }),
+            r.filters.source === "local"
+                ? Promise.resolve(null)
+                : ctx.fns.llmUsage.report({ ...base, source: "node", groupBy: "client", limit: 10 }),
+        ]);
+
+        localCalls = localRep?.totals.calls ?? 0;
+        nodeCalls = nodeRep?.totals.calls ?? 0;
+        localVolume = localRep ? vol(localRep.totals) : 0;
+        nodeVolume = nodeRep ? vol(nodeRep.totals) : 0;
+
+        const toSlice = (g: types.llmUsage.AccountingReport["groups"][number], idx: number, extraFilter?: Record<string, unknown>): Slice => {
+            const v = vol(g);
+            return {
+                key: g.key,
+                label: g.label,
+                calls: g.calls,
+                attempts: g.attempts,
+                inputTokens: g.inputTokens,
+                outputTokens: g.outputTokens,
+                cacheReadTokens: g.cacheReadTokens,
+                cacheWriteTokens: g.cacheWriteTokens,
+                totalVolume: v,
+                sharePct: totalVolume > 0 ? (v / totalVolume) * 100 : null,
+                cacheHitPct: cacheHit(g),
+                color: PALETTE[idx % PALETTE.length]!,
+                ...(extraFilter ? { filterHref: url(extraFilter) } : {}),
+            };
+        };
+
+        providerSlices = [...byProv.groups]
+            .sort((a, b) => vol(b) - vol(a) || b.calls - a.calls)
+            .map((g, i) => toSlice(g, i, { provider: g.key || null }));
+
+        externalClients = [...(r.filters.source === "local" ? [] : byClient.groups)]
+            .sort((a, b) => vol(b) - vol(a) || b.calls - a.calls)
+            .map((g, i) => toSlice(g, i + 1, { source: "node", clientId: g.key || null }));
+
+        champions = [...(localRep?.groups ?? [])]
+            .filter((g) => g.key !== "")
+            .sort((a, b) => vol(b) - vol(a) || b.calls - a.calls)
+            .slice(0, 10)
+            .map((g, i) => toSlice(g, i, { source: "local", agentId: g.key }));
+
+        const extTop = externalClients.slice(0, 3);
+        const extRestVol = Math.max(0, nodeVolume - extTop.reduce((s, x) => s + x.totalVolume, 0));
+        nodeSlices = [
+            ...(localRep && localCalls > 0
+                ? [{
+                      key: "local",
+                      label: "local",
+                      calls: localCalls,
+                      attempts: localRep.totals.attempts,
+                      inputTokens: localRep.totals.inputTokens,
+                      outputTokens: localRep.totals.outputTokens,
+                      cacheReadTokens: localRep.totals.cacheReadTokens,
+                      cacheWriteTokens: localRep.totals.cacheWriteTokens,
+                      totalVolume: localVolume,
+                      sharePct: totalVolume > 0 ? (localVolume / totalVolume) * 100 : null,
+                      cacheHitPct: cacheHit(localRep.totals),
+                      color: "#2f6feb",
+                      filterHref: url({ source: "local" }),
+                  }]
+                : []),
+            ...extTop,
+            ...(extRestVol > 0
+                ? [{
+                      key: "other-node",
+                      label: "прочие node",
+                      calls: 0,
+                      attempts: 0,
+                      inputTokens: null,
+                      outputTokens: null,
+                      cacheReadTokens: null,
+                      cacheWriteTokens: null,
+                      totalVolume: extRestVol,
+                      sharePct: totalVolume > 0 ? (extRestVol / totalVolume) * 100 : null,
+                      cacheHitPct: null,
+                      color: "#8c959f",
+                  }]
+                : []),
+        ];
+
+        // Parallel per-provider & per-external-node trend series for the stacked time charts.
+        const topProvs = providerSlices.slice(0, 4);
+        const [provTrends, extTrends] = await Promise.all([
+            Promise.all(
+                topProvs.map((p) =>
+                    ctx.fns.llmUsage.report({ ...base, ...(r.filters.source ? { source: r.filters.source } : {}), provider: p.key || null, groupBy: "provider", limit: 1 }),
+                ),
+            ),
+            Promise.all(
+                extTop.map((c) =>
+                    ctx.fns.llmUsage.report({ ...base, source: "node", clientId: c.key || null, groupBy: "client", limit: 1 }),
+                ),
+            ),
+        ]);
+
+        providerTrend = topProvs.map((p, i) => ({
+            key: p.key,
+            label: p.label,
+            color: p.color,
+            values: provTrends[i]?.trend.map((pt) => vol(pt)) ?? [],
+        }));
+
+        nodeTrend = [
+            ...(localRep
+                ? [{
+                      key: "local",
+                      label: "local",
+                      color: "#2f6feb",
+                      values: localRep.trend.map((pt) => vol(pt)),
+                  }]
+                : []),
+            ...extTop.map((c, i) => ({
+                key: c.key,
+                label: c.label,
+                color: c.color,
+                values: extTrends[i]?.trend.map((pt) => vol(pt)) ?? [],
+            })),
+        ];
+    }
+
+    const model: types.llmUsage.PageModel = {
+        report: r,
+        nowIso: new Date(now).toISOString(),
+        totalVolume,
+        cacheHitPct,
+        localCalls,
+        nodeCalls,
+        localVolume,
+        nodeVolume,
+        providerSlices,
+        nodeSlices,
+        externalClients,
+        champions,
+        providerTrend,
+        nodeTrend,
+        urls: {
+            presets,
+            sources,
+            refresh: url({}),
+            share: url({}),
+            groupLinks,
+        },
+    };
+
+    return opts.onlyModel ? model : ctx.fns.llmUsage.pageDraw(model);
 }

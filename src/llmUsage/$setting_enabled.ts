@@ -1,6 +1,6 @@
 export default {
     type: "boolean",
-    default: false,
+    default: true,
     title: "Record LLM usage",
-    description: "Enable the metadata-only LLM call and attempt ledger after its schema migration has been explicitly applied. Disabled by default; provider requests continue normally when accounting fails. Does not estimate token usage or monetary costs.",
+    description: "Enable the metadata-only LLM call and attempt ledger. Enabled by default; provider requests continue normally when accounting fails. Does not estimate token usage or monetary costs.",
 };

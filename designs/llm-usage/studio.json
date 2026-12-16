@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "title": "LLM Usage",
+  "lang": "ru",
+  "columns": 2,
+  "boardWidth": 820,
+  "boards": [
+    "overview",
+    "relay",
+    "attempts"
+  ]
+}

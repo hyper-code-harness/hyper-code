@@ -52,16 +52,32 @@ export default function (
     const header = headerReader(opts.headers);
 
     const parsed = safeJson(body);
-    const err = parsed?.error ?? parsed ?? null;
+    const first = Array.isArray(parsed) ? parsed[0] : parsed;
+    const err = first?.error ?? first ?? null;
     const code = String(err?.type ?? err?.code ?? "");
     const serverMessage = typeof err?.message === "string" ? err.message : "";
 
     // Anthropic and OpenAI both use Retry-After; it is a directive, not a hint.
     const retryAfterMs = parseRetryAfter(header("retry-after"), now);
 
+    // ---- model or feature outside subscription plan (e.g. Google AI Ultra 429 limit: 0) ----
+    if (status === 429 && (/rate limit exceeded(?: for model \S+)? \(limit: 0 /i.test(serverMessage || body)
+        || (serverMessage.includes("Please upgrade your tier") && !serverMessage.includes("Please retry in") && retryAfterMs == null))) {
+        return {
+            kind: "fatal",
+            provider,
+            account,
+            status,
+            retryable: false,
+            message: `${provider}: model is not included in your plan — switch models`,
+            raw: body.slice(0, 2000),
+        };
+    }
+
+
     // ---- quota exhausted on a subscription -------------------------------
     const quotaCode = /usage_limit_reached|usage_not_included|quota_exceeded|credits_depleted/i.test(code);
-    const quotaText = /usage limit (?:has been )?reached|out of credits|quota exceeded/i.test(serverMessage || body);
+    const quotaText = /usage limit (?:has been )?reached|out of credits|quota exceeded|reached (?:your monthly|today's) .*?(?:allowance|limit)/i.test(serverMessage || body);
     // A generic `rate_limit_error` with no quota fields is ordinary throttling,
     // even for subscription credentials. Anthropic can emit it transiently
     // while `/api/oauth/usage` still reports plenty of quota. Park only when
@@ -96,6 +112,7 @@ export default function (
             raw: body.slice(0, 2000),
         };
     }
+
 
     // ---- ordinary throttling ---------------------------------------------
     if (status === 429 || /rate.?limit/i.test(code + " " + serverMessage)) {

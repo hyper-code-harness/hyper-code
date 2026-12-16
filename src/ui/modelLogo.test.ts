@@ -6,7 +6,7 @@ const render = (model: string, active = false, bare = false, compact = false) =>
 
 describe('ui.modelLogo', () => {
     test('maps the configured providers to local SVG marks', () => {
-        for (const model of ['codex:gpt-5.6-sol', 'claude-code:claude-haiku-4-5', 'kimi:kimi-k3', 'xai:grok-4.6', 'cursor:composer-2.5']) {
+        for (const model of ['codex:gpt-5.6-sol', 'claude-code:claude-haiku-4-5', 'kimi:kimi-k3', 'xai:grok-4.6', 'cursor:composer-2.5', 'google-ultra:gemini-4-hydrogen']) {
             const html = render(model);
             expect(html).toContain('<svg');
             expect(html).toContain('fill="currentColor"');
@@ -20,6 +20,15 @@ describe('ui.modelLogo', () => {
         expect(html).toContain('<svg');
         expect(html).not.toContain('ph-cpu');
         expect(html).toContain('M9.27 15.29');
+    });
+
+    test('uses the Gemini mark for google-ultra and gemini models', () => {
+        for (const model of ['google-ultra:gemini-4-hydrogen', 'google-ultra/work:gemini-4-neon', 'google:gemini-2.5-pro', 'openrouter:google/gemini-2.5-pro']) {
+            const html = render(model);
+            expect(html).toContain('<svg');
+            expect(html).not.toContain('ph-cpu');
+            expect(html).toContain('M11.04 19.32');
+        }
     });
 
 

@@ -119,4 +119,14 @@ describe("agent.setModel", () => {
         expect(await due(stopped.id)).toBeNull();
         expect(Number(await due(running.id))).toBe(later);
     });
+
+    test("a subscription signed in through Hyper OAuth is a credential: switching to it works, without a sign-in it does not", async () => {
+        const ctx: any = await mkTestCtx();
+        const a = await ctx.fns.agent.start({ model: "mock:test" });
+        await expect(ctx.fns.agent.setModel({ id: a.id, model: "google-ultra:gemini-4-neon" })).rejects.toThrow(/no credential for google-ultra/);
+        const now = Date.now();
+        await ctx.fns.procs.db.run({ sql: "INSERT INTO oauth_credentials(provider, account, access_enc, refresh_enc, expires_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?)", params: ["google-ultra", "default", "x", "y", now + 3_600_000, now, now] });
+        await ctx.fns.agent.setModel({ id: a.id, model: "google-ultra:gemini-4-neon" });
+        expect(String((await ctx.fns.procs.db.select({ sql: "SELECT model FROM agents WHERE id=?", params: [a.id] }))[0].model)).toBe("google-ultra:gemini-4-neon");
+    });
 });

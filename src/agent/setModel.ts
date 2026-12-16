@@ -54,7 +54,14 @@ export default async function (
     // Fail here, loudly, instead of on the agent's next turn.
     const endpoint = await ctx.fns.llm.resolveEndpoint({ model });
     if (!endpoint.apiKey && endpoint.kind !== "local" && endpoint.provider !== "claude-code" && endpoint.provider !== "anthropic-oauth") {
-        throw new Error(`setModel: no credential for ${endpoint.provider}/${endpoint.account} — add a key or log in first`);
+        // Subscriptions signed in through Hyper's own OAuth have no key at this point by design: the stream
+        // decrypts and refreshes the token right before the request. For them a stored sign-in is the credential.
+        const oauth = OAUTH_STORE[endpoint.provider];
+        const signedIn = oauth ? ((await ctx.fns.procs.db.select({
+            sql: "SELECT 1 FROM oauth_credentials WHERE provider = ? AND (account = ? OR ? = 'default') LIMIT 1",
+            params: [oauth, endpoint.account, endpoint.account],
+        })) as any[]).length > 0 : false;
+        if (!signedIn) throw new Error(`setModel: no credential for ${endpoint.provider}/${endpoint.account} — add a key or log in first`);
     }
     if (claude && (await ctx.fns.llm.claudePoolSelect({})).enabled) model = `claude-code:${claude[1]}`;
 
@@ -160,3 +167,6 @@ function splitModel(model: string): { provider: string; account: string; model: 
     const m = /^([a-z][\w\-]*)(?:\/([\w\-.]+))?:(.*)$/.exec(model);
     return { provider: m ? m[1]! : "lmstudio", account: m?.[2] ?? "default", model: m ? m[3]! : model };
 }
+
+/** Providers whose token lives in oauth_credentials and is fetched lazily by their stream: provider → stored provider name. */
+const OAUTH_STORE: Record<string, string> = { "google-ultra": "google-ultra", xai: "xai-oauth" };

@@ -18,6 +18,7 @@
         /^[\s.,!?…-]*$/,
         /^[\[(*].*[\])*]$/,
     ];
+    const STT_MS = 15000; // one phrase: a hung voice server must not keep the form locked
     const PAUSE_MS = 700, MAX_MS = 25000, MIN_MS = 800, PREROLL_MS = 1500;
 
     const PRESS_PREROLL_MS = 1500; // audio from just before the press, taken when the microphone is already open
@@ -60,6 +61,7 @@
     // Keep the microphone a short while after use so the next hold starts at once, then let it go.
     function releaseLater() {
         clearTimeout(closeTimer);
+        if (session && session.recording && !session.stopped) return; // a late warm-up must not close a recording mic
         closeTimer = setTimeout(closeMic, 30_000);
     }
     function feed(c, buf) {
@@ -112,7 +114,7 @@
             const c = await openMic();
             if (session !== s || s.cancelled || s.stopped) { releaseLater(); return; }
             s.rate = c.rate;
-            s.chunks = c.ring.splice(0);
+            s.chunks = c.ring.splice(0); c.ring.length = 0;
             s.curMs = s.chunks.reduce((n, b) => n + b.length, 0) / c.rate * 1000;
             s.recording = true;
             if (s.held) setState(s, 'rec');
@@ -181,7 +183,7 @@
         try {
             const prompt = (PROMPT + '. ' + (s.said || '')).slice(-220);
             const r = await fetch('/dictation/stt', {
-                method: 'POST', signal: s.abort.signal, body: wav16k(part, rate),
+                method: 'POST', signal: AbortSignal.any([s.abort.signal, AbortSignal.timeout(STT_MS)]), body: wav16k(part, rate),
                 headers: { 'content-type': 'audio/wav', 'x-prompt': encodeURIComponent(prompt), ...(window.hyperRpcCsrfHeaders?.() || {}) },
             });
             const j = await r.json().catch(() => ({}));
@@ -193,7 +195,8 @@
             s.said = ((s.said || '') + ' ' + text).trim();
             s.inserted = true;
         } catch (e) {
-            if (e?.name !== 'AbortError') { flash(s.form, 'dictation failed'); console.warn('dictate: transcribe', e); }
+            if (e?.name === 'TimeoutError') flash(s.form, 'voice server did not answer');
+            else if (e?.name !== 'AbortError') { flash(s.form, 'dictation failed'); console.warn('dictate: transcribe', e); }
         }
     }
 
@@ -229,12 +232,13 @@
     function end(s, quiet) {
         clearTimeout(s.timer);
         if (session === s) session = null;
+        releaseLater();
         if (s.form.isConnected) { setState(s, 'idle'); if (quiet) hint(s.form, ''); }
     }
 
     // While dictating or transcribing, the form does not submit (half a phrase would go out).
     document.addEventListener('submit', e => {
-        if (session && e.target === session.form) { e.preventDefault(); e.stopImmediatePropagation(); }
+        if (session && session.form.isConnected && e.target === session.form) { e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
 
     // Esc goes through the keys dispatcher: the "dictation" scope is active only while a dictation runs.
@@ -257,10 +261,11 @@
         if (target.closest('form')?.querySelector('[data-mention-list]:not([hidden])')) return; // @mention picking
         e.preventDefault(); e.stopImmediatePropagation();
         if (e.repeat || enterDown) return;
+        if (session && (!session.input.isConnected || session.form !== target.closest('form'))) cancel(session); // left behind by a swap
         if (session) return; // still transcribing the previous one
         const input = target;
         if (folded) input.focus();
-        enterDown = { input };
+        enterDown = { input, folded: !!folded };
         // Open the microphone on the press itself, not after the hold: the audio waits in a short ring and becomes
         // the start of the dictation if the press turns into a hold; a short press (plain send) drops it.
         openMic().then(releaseLater, () => {});
@@ -285,6 +290,7 @@
         if (s) cancel(s); // short press with an early start: drop the audio
         const form = d.input.closest('form');
         const files = form?.querySelector('input[type=file]')?.files;
+        if (d.folded) return; // Enter from outside the folded box only opens it; a draft goes out with the box's own Enter
         if (d.input.value.trim() || files?.length) form?.requestSubmit();
     }, true);
 
@@ -299,14 +305,11 @@
     // press and hold = record, release = stop. Without the button, holding Enter is the ordinary send.
     const enabled = form => !!form?.querySelector('[data-dictate-mic]');
 
-    // Warm up: open the microphone as soon as the chat field gets focus, so the first hold has audio from before it.
-    document.addEventListener('focusin', e => {
-        if (isChatInput(e.target) && enabled(e.target.closest('form'))) openMic().then(releaseLater, () => {});
-    }, true);
+    // No warm-up on focus or hover: a page reload focuses the box, and the microphone opens only on a press.
 
     document.addEventListener('pointerover', e => {
         const b = e.target.closest?.('[data-dictate-mic]');
-        if (b && !session) { hint(b.closest('form'), 'hold to dictate · or just hold Enter'); openMic().then(releaseLater, () => {}); }
+        if (b && !session) hint(b.closest('form'), 'hold to dictate · or just hold Enter');
     }, true);
     document.addEventListener('pointerout', e => {
         const b = e.target.closest?.('[data-dictate-mic]');
@@ -334,5 +337,7 @@
     // Leaving the tab or the page cancels a dictation that is still recording.
     const away = () => { enterDown = null; if (session && !session.stopped) cancel(session); };
     window.addEventListener('blur', away);
-    window.addEventListener('pagehide', away);
+    window.addEventListener('pagehide', () => { enterDown = null; if (session) cancel(session); closeMic(); });
+    // An HTMX swap that took the dictating chat away ends its dictation (no form left to unlock).
+    document.addEventListener('htmx:after:swap', () => { if (session && !session.input.isConnected) cancel(session); });
 })();

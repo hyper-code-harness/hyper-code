@@ -84,9 +84,10 @@ export function createApp(o: AppOptions) {
         if (typeof seconds === "string") return json({ error: seconds }, 400);
         if (seconds <= 0) return json({ error: "empty clip" }, 400);
         if (seconds > maxSeconds) return json({ error: `clip longer than ${maxSeconds} s` }, 413);
+        if (!(await engine.available().catch(() => false))) return json({ error: `engine ${id} is not available` }, 503);
+        // Check the limit and take the place with no await in between, or parallel requests all pass the check.
         const q = queueOf(id);
         if (q.waiting >= queueLimit) return json({ error: "busy" }, 429, { "retry-after": "2" });
-        if (!(await engine.available().catch(() => false))) return json({ error: `engine ${id} is not available` }, 503);
         let prompt = "";
         try { prompt = decodeURIComponent(req.headers.get("x-prompt") ?? "").slice(0, 220); } catch {}
         const t = performance.now();

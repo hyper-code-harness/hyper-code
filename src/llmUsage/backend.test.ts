@@ -181,6 +181,90 @@ describe("isolated LLM usage backend", () => {
         expect(result.attempts.map((a: any) => [a.status, a.usage_state])).toEqual([["success", "unknown"], ["success", "unknown"]]);
     });
 
+    test("oversized Codex response.completed (>64 KiB) still extracts usage without buffering full event", async () => {
+        const ctx = await fixture();
+        const payload = JSON.stringify({
+            type: "response.completed",
+            response: {
+                status: "completed",
+                instructions: "x".repeat(75000),
+                usage: { input_tokens: 65649, input_tokens_details: { cached_tokens: 65280 }, output_tokens: 47 },
+            },
+        });
+        const sse = `event: response.completed\ndata: ${payload}\n\n`;
+        await ctx.fns.llmUsage.run({ operation: "stream", fn: async () => {
+            const res = await ctx.fns.llmUsage.fetch({ provider: "codex", account: "default", model: "gpt-6.3-astra", api: "responses", send: async () => fragmented(sse, 8192) });
+            expect(await res.text()).toBe(sse);
+            return res;
+        } });
+        const result = await rows(ctx);
+        expect(result.attempts).toHaveLength(1);
+        expect(result.attempts[0].status).toBe("success");
+        expect(result.attempts[0].usage_state).toBe("partial");
+        expect(Number(result.attempts[0].input_tokens)).toBe(369);
+        expect(Number(result.attempts[0].cache_read_tokens)).toBe(65280);
+        expect(Number(result.attempts[0].output_tokens)).toBe(47);
+    });
+
+    test("Codex SSE without Content-Type header is sniffed and records cache_write_tokens as known", async () => {
+        const ctx = await fixture();
+        const payload = JSON.stringify({
+            type: "response.completed",
+            response: {
+                status: "completed",
+                usage: { input_tokens: 120, input_tokens_details: { cached_tokens: 80, cache_write_tokens: 10 }, output_tokens: 15 },
+            },
+        });
+        const sse = `event: response.completed\ndata: ${payload}\n\n`;
+        const headerless = () => new Response(new ReadableStream({
+            start(c) { c.enqueue(new TextEncoder().encode(sse)); c.close(); },
+        }));
+        await ctx.fns.llmUsage.run({ operation: "call", fn: async () => {
+            const res = await ctx.fns.llmUsage.fetch({ provider: "codex", account: "default", model: "gpt-6.3-astra", api: "responses", send: async () => headerless() });
+            expect(await res.text()).toBe(sse);
+            return res;
+        } });
+        const result = await rows(ctx);
+        expect(result.attempts).toHaveLength(1);
+        expect(result.attempts[0].status).toBe("success");
+        expect(result.attempts[0].usage_state).toBe("known");
+        expect(Number(result.attempts[0].input_tokens)).toBe(40);
+        expect(Number(result.attempts[0].cache_read_tokens)).toBe(80);
+        expect(Number(result.attempts[0].cache_write_tokens)).toBe(10);
+        expect(Number(result.attempts[0].output_tokens)).toBe(15);
+    });
+
+    test("Gemini Interactions API (google-ultra) parses interaction.completed usage and survives early break cancel", async () => {
+        const ctx = await fixture();
+        const payload = JSON.stringify({
+            event_type: "interaction.completed",
+            interaction: {
+                status: "completed",
+                usage: { total_input_tokens: 334944, total_cached_tokens: 332769, total_output_tokens: 49, total_thought_tokens: 120 },
+            },
+        });
+        const sse = `data: ${payload}\n\ndata: {"event_type":"trailing"}\n\n`;
+        await ctx.fns.llmUsage.run({ operation: "stream", fn: async () => {
+            const res = await ctx.fns.llmUsage.fetch({ provider: "google-ultra", account: "default", model: "gemini-4-neon", api: "openai", send: async () => fragmented(sse, 64) });
+            const reader = res.body!.getReader();
+            let got = "";
+            while (!got.includes("\n\n")) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                got += new TextDecoder().decode(value);
+            }
+            await reader.cancel("early break after interaction.completed");
+            return res;
+        } });
+        const result = await rows(ctx);
+        expect(result.attempts).toHaveLength(1);
+        expect(result.attempts[0].status).toBe("success");
+        expect(result.attempts[0].usage_state).toBe("partial");
+        expect(Number(result.attempts[0].input_tokens)).toBe(2175);
+        expect(Number(result.attempts[0].cache_read_tokens)).toBe(332769);
+        expect(Number(result.attempts[0].output_tokens)).toBe(169);
+    });
+
     test("concurrent first calls share the bounded settings read but retain distinct logical identities", async () => {
         const ctx = await fixture();
         const original = ctx.state.registry.settings.get;

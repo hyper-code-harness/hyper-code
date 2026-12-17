@@ -96,6 +96,20 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     }
     jump(delta);
   };
+  // A page of this Hyper opens like a rail link: only #main is swapped and the address is pushed, so the rail,
+  // the canvas and the chat stay as they are. Anything else (another site, a file download, sign-in) loads normally.
+  const partial = href => {
+    if (!/^\\/(?!\\/)/.test(href) || !window.htmx?.ajax || !document.getElementById('main')) return false;
+    return !/^\\/(?:auth|files\\/raw|rpc|procs)(?:\\/|$|\\?)/.test(href);
+  };
+  const go = href => {
+    if (!partial(href)) { location.href = href; return; }
+    window.__navClose?.();
+    Promise.resolve(window.htmx.ajax('GET', href, { target: '#main', swap: 'innerHTML' }))
+      .then(() => { try { if (location.pathname + location.search !== href) history.pushState({}, '', href); } catch {} })
+      .catch(() => { location.href = href; });
+  };
+  window.__navGo = go;
   const openSelected = beside => {
     const row = rows()[sel];
     const project = row?.getAttribute('data-nav-project-pick');
@@ -104,7 +118,7 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     const href = row?.getAttribute('href');
     if (!href) return;
     if (beside || row.getAttribute('target') === '_blank' || row.hasAttribute('data-nav-new-tab')) window.open(href, '_blank', 'noopener');
-    else location.href = href;
+    else go(href);
   };
   const tabs = () => Array.from(document.querySelectorAll('#nav-results [data-nav-tab]'));
   const showTab = id => {
@@ -122,6 +136,14 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     if (id) showTab(id);
   });
   document.addEventListener('click', event => {
+    const link = event.target.closest?.('#nav-results a[data-nav-row][href]');
+    if (link && !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+        && link.getAttribute('target') !== '_blank' && !link.hasAttribute('data-nav-new-tab') && !link.hasAttribute('hx-post')
+        && !event.target.closest('button') && partial(link.getAttribute('href'))) {
+      event.preventDefault();
+      go(link.getAttribute('href'));
+      return;
+    }
     const toggle = event.target.closest?.('#nav-results [data-nav-edit-toggle]');
     if (toggle) {
       event.preventDefault();

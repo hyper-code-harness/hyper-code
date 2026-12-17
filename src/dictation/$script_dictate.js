@@ -235,13 +235,18 @@
     let enterDown = null; // { input, timer } — a press that may become a hold
     document.addEventListener('keydown', e => {
         if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing || e.keyCode === 229) return;
-        if (!isChatInput(e.target)) return;
-        if (!enabled(e.target.closest('form'))) return; // dictation is not set up here: Enter stays ordinary
-        if (e.target.closest('form')?.querySelector('[data-mention-list]:not([hidden])')) return; // @mention picking
+        // The chat folded into a circle (canvas): Enter anywhere outside a text field or a button goes to its box —
+        // the field opens and holding the key dictates, as in the open chat.
+        const folded = !isChatInput(e.target) && foldedInput(e.target);
+        const target = folded || e.target;
+        if (!isChatInput(target)) return;
+        if (!enabled(target.closest('form'))) return; // dictation is not set up here: Enter stays ordinary
+        if (target.closest('form')?.querySelector('[data-mention-list]:not([hidden])')) return; // @mention picking
         e.preventDefault(); e.stopImmediatePropagation();
         if (e.repeat || enterDown) return;
         if (session) return; // still transcribing the previous one
-        const input = e.target;
+        const input = target;
+        if (folded) input.focus();
         enterDown = { input };
         // Open the microphone on the press itself, not after the hold: the audio waits in a short ring and becomes
         // the start of the dictation if the press turns into a hold; a short press (plain send) drops it.
@@ -269,6 +274,13 @@
         const files = form?.querySelector('input[type=file]')?.files;
         if (d.input.value.trim() || files?.length) form?.requestSubmit();
     }, true);
+
+    const foldedInput = t => {
+        if (t?.closest?.('input,textarea,select,button,a[href],[contenteditable=""],[contenteditable="true"],[role="button"],[data-canvas-key]')) return null;
+        if (!document.querySelector('[data-page="agent"][data-chat-collapsed]')) return null;
+        const input = document.querySelector('#chat-panel #input');
+        return input && isChatInput(input) ? input : null;
+    };
 
     // The mic button before send is drawn by the server (dictation/$chattool_mic.ts) only where dictation is set up;
     // press and hold = record, release = stop. Without the button, holding Enter is the ordinary send.

@@ -1,5 +1,15 @@
 import { test, expect } from "bun:test";
-import { kindOf, testFiles, timeoutFlag, DEFAULT_TIMEOUT_MS } from "./test";
+import { kindOf, testFiles, timeoutFlag, DEFAULT_TIMEOUT_MS, localTestUrl } from "./test";
+
+test("linked test runs inherit only the dedicated local test URL", () => {
+    const testUrl = "postgres://tester@127.0.0.1:54399/tests";
+    expect(localTestUrl(`OTHER=value\nTEST_DATABASE_URL="${testUrl}"`)).toBe(testUrl);
+    expect(localTestUrl(`DATABASE_URL=${testUrl}`)).toBeUndefined();
+    expect(localTestUrl(`DATABASE_URL=${testUrl}\nTEST_DATABASE_URL=${testUrl}`)).toBeUndefined();
+    for (const bad of ["invalid", "postgres://localhost:54393/db", "postgres://example.org:54399/db", `${testUrl}?host=other`, `${testUrl}?path=/tmp/socket`]) {
+        expect(localTestUrl(`TEST_DATABASE_URL=${bad}`)).toBeUndefined();
+    }
+});
 
 test("the kind of a test is in its file name", () => {
     expect(kindOf("src/a/x.test.ts")).toBe("fast");

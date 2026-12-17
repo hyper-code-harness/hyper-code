@@ -95,6 +95,10 @@
             mic.setAttribute('aria-pressed', String(state === 'rec'));
         }
         hint(form, state === 'rec' ? 'release to stop · Esc to cancel' : state === 'busy' ? 'transcribing…' : '');
+        // The hint above the box is clipped where the box is folded (canvas): say it in the empty field too.
+        const input = s.input;
+        if (state === 'rec' || state === 'busy') { input.dataset.dictatePlaceholder ??= input.placeholder; input.placeholder = state === 'rec' ? 'listening… release to stop · Esc to cancel' : 'transcribing…'; }
+        else if (input.dataset.dictatePlaceholder !== undefined) { input.placeholder = input.dataset.dictatePlaceholder; delete input.dataset.dictatePlaceholder; }
     }
 
     function newSession(input) {

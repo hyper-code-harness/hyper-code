@@ -188,3 +188,8 @@ iframe[data-needs-frames] { display: none !important; } html[data-hyper-frames] 
     [data-canvas-body][aria-busy]::before { animation: canvas-busy-in .01s linear .25s forwards; background-size: 100% 100%; }
     [data-canvas-body][aria-busy]::after { animation: canvas-busy-in .01s linear .25s forwards; }
 }
+/* Dictation in the open folded field: the mic stays before send (the folded bar hides meters), and a recording
+   shows as a red rim, since the hint above the box is clipped here (dictation/dictate.js sets data-dictating). */
+[data-page="agent"][data-chat-collapsed][data-chat-open] #form [data-chat-tools] { display: flex !important; align-self: flex-end; height: var(--w-control-lg); }
+[data-page="agent"][data-chat-collapsed] #form[data-dictating] { border-color: #ef4444; }
+[data-page="agent"][data-chat-collapsed] #form[data-transcribing] { border-color: var(--w-ink-faint); }

@@ -25,7 +25,9 @@
     let session = null; // the one dictation in progress (recording or still transcribing)
 
     const isChatInput = el => el && el.id === 'input' && el.closest('form[data-form="chat"]');
-    const live = () => !!cap && cap.stream.getAudioTracks().some(t => t.readyState === 'live');
+    // A microphone that still looks open can be dead: the AudioContext suspended or closed (sleep, another tab, a
+    // device switch) or the track muted (another app took the device). Such a cap gives no frames — reopen it.
+    const live = () => !!cap && cap.ctx.state === 'running' && cap.stream.getAudioTracks().some(t => t.readyState === 'live' && !t.muted);
 
     // One capture pipeline for the open microphone. It runs from the moment the mic opens: audio goes to the
     // recording session, or into a short ring when none records, so a session starts with what came just before.
@@ -157,13 +159,13 @@
     // after another and appended in order, each with the text so far as the prompt.
     function listen(s, buf) {
         if (!s.input.isConnected) { cancel(s); return; } // the chat was swapped away by HTMX
-        s.chunks.push(buf);
+        s.chunks.push(buf); s.frames = (s.frames || 0) + 1;
         let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
         const rms = Math.sqrt(sum / buf.length), ms = buf.length / s.rate * 1000;
         s.floor = s.floor === undefined ? Math.min(rms, 0.005) : Math.min(rms, s.floor * 0.995 + rms * 0.005);
         const speech = rms > Math.max(0.003, s.floor * 2.5);
         s.curMs = (s.curMs || 0) + ms;
-        if (speech) { s.speech = true; s.silentMs = 0; } else s.silentMs = (s.silentMs || 0) + ms;
+        if (speech) { s.speech = true; s.heard = true; s.silentMs = 0; } else s.silentMs = (s.silentMs || 0) + ms;
         if (!s.speech) { const keep = Math.ceil(PREROLL_MS / ms); if (s.chunks.length > keep) { s.chunks.splice(0, s.chunks.length - keep); s.curMs = keep * ms; } return; }
         if ((s.silentMs >= PAUSE_MS && s.curMs >= MIN_MS) || s.curMs >= MAX_MS) cut(s);
     }
@@ -204,6 +206,8 @@
         cut(s);
         await s.chain;
         end(s);
+        // Nothing was sent to the server: say why instead of failing silently.
+        if (!s.cancelled && !s.heard && s.form.isConnected) { flash(s.form, !s.frames ? 'microphone gives no sound — check the input device' : 'no speech heard'); console.warn('dictate: nothing heard', { frames: s.frames || 0, floor: s.floor }); if (!s.frames) closeMic(); }
         if (!s.cancelled && s.inserted && s.input.isConnected) s.input.focus();
     }
     function cancel(s) {

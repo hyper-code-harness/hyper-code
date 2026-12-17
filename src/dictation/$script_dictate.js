@@ -162,6 +162,7 @@
         s.chunks.push(buf); s.frames = (s.frames || 0) + 1;
         let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
         const rms = Math.sqrt(sum / buf.length), ms = buf.length / s.rate * 1000;
+        s.peak = Math.max(s.peak || 0, rms);
         s.floor = s.floor === undefined ? Math.min(rms, 0.005) : Math.min(rms, s.floor * 0.995 + rms * 0.005);
         const speech = rms > Math.max(0.003, s.floor * 2.5);
         s.curMs = (s.curMs || 0) + ms;
@@ -207,7 +208,15 @@
         await s.chain;
         end(s);
         // Nothing was sent to the server: say why instead of failing silently.
-        if (!s.cancelled && !s.heard && s.form.isConnected) { flash(s.form, !s.frames ? 'microphone gives no sound — check the input device' : 'no speech heard'); console.warn('dictate: nothing heard', { frames: s.frames || 0, floor: s.floor }); if (!s.frames) closeMic(); }
+        // Exact zeros (peak 0) are not a quiet room: the device is a silent virtual input, or macOS denies Chrome the
+        // microphone (System Settings → Privacy & Security → Microphone) while the site permission is granted.
+        if (!s.cancelled && !s.heard && s.form.isConnected) {
+            const device = cap?.stream.getAudioTracks()[0]?.label || 'unknown device';
+            const dead = !s.frames || !s.peak;
+            flash(s.form, dead ? `no sound from “${device}” — pick another input in Chrome, or allow Chrome in macOS Privacy → Microphone` : `no speech heard (${device})`);
+            console.warn('dictate: nothing heard', { device, frames: s.frames || 0, peak: s.peak || 0, floor: s.floor });
+            if (dead) closeMic();
+        }
         if (!s.cancelled && s.inserted && s.input.isConnected) s.input.focus();
     }
     function cancel(s) {

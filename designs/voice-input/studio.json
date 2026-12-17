@@ -1,0 +1,2 @@
+{ "version": 2, "title": "Голосовой ввод в чате", "lang": "ru", "columns": 3, "boardWidth": 640,
+  "boards": ["idle", "recording", "draft"] }

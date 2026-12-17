@@ -4,5 +4,7 @@ export type Layout = {
     badges?: string[];
     buttons?: string[];
     cards?: string[];
+    /** Message box tools before send ($chattool_). */
+    tools?: string[];
     hidden?: string[];
 };

@@ -1,5 +1,5 @@
 /**
- * Registers chat header part files (`$chatbadge_`, `$chatbutton_`, `$chatcard_`) in ctx.state.chat.parts.
+ * Registers chat header part files (`$chatbadge_`, `$chatbutton_`, `$chatcard_`, `$chattool_`) in ctx.state.chat.parts.
  *
  * Called by the three chat loaders at boot and on reload. Validates each file's default export and gives it the
  * id `<module>.<name>` (just `<name>` in the chat module) so plugins cannot shadow each other.
@@ -11,7 +11,7 @@ export default async function (
     _session: Session | null,
     opts: {
         /** Which part kind the entries declare. */
-        kind: "badge" | "button" | "card";
+        kind: "badge" | "button" | "card" | "tool";
         /** The classified files to register. */
         entries: any[];
     },

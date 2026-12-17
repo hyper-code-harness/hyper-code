@@ -1,0 +1,204 @@
+openapi: 3.1.0
+info:
+  title: Hyper Voice Server
+  version: 0.1.0
+  description: |
+    One voice server for several Hyper instances on the team VPN (hyper-net).
+    Speech to text (STT) and text to speech (TTS) on the host's GPU.
+    Audio and text are never stored; only seconds per client are counted.
+    WebSocket endpoints are described here as their HTTP upgrade; message formats are in x-messages.
+servers:
+  - url: https://voice.niquola.in.hn.hyper-mesh.xyz
+    description: Mac Studio via hypermesh (hyperlet → 127.0.0.1:8900)
+security:
+  - clientKey: []
+
+paths:
+  /health:
+    get:
+      summary: Is the server up and which models are loaded
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /engines:
+    get:
+      summary: STT engines and TTS voices this client may use
+      responses:
+        "200":
+          description: Catalogue
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Catalogue" }
+
+  /stt:
+    post:
+      summary: Transcribe one finished clip (simple path, the hold-Enter MVP)
+      parameters:
+        - { name: engine, in: query, schema: { type: string, default: whisper.turbo } }
+        - { name: language, in: query, schema: { type: string, enum: [ru, en, auto], default: ru } }
+        - { name: prompt, in: query, description: Up to 220 chars of earlier text and terms, schema: { type: string, maxLength: 220 } }
+      requestBody:
+        required: true
+        content:
+          audio/wav:
+            schema: { type: string, format: binary, description: "16 kHz mono 16-bit, up to 30 s" }
+      responses:
+        "200":
+          description: Text
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SttResult" }
+        "413": { description: Clip longer than 30 s }
+        "429": { $ref: "#/components/responses/Busy" }
+
+  /stt/stream:
+    get:
+      summary: Live dictation over WebSocket — PCM in, text pieces out
+      description: Server cuts speech at pauses (VAD) and sends a final piece per chunk; partials are optional.
+      parameters:
+        - { name: engine, in: query, schema: { type: string, default: whisper.turbo } }
+        - { name: language, in: query, schema: { type: string, enum: [ru, en, auto], default: ru } }
+        - { name: partials, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "101": { description: Switching to WebSocket }
+      x-messages:
+        client:
+          - binary: "PCM s16le 16 kHz mono frames, 100–250 ms each"
+          - '{"type":"hint","text":"…"}  # terms / earlier text'
+          - '{"type":"end"}              # flush the last chunk and close'
+          - '{"type":"cancel"}           # drop everything'
+        server:
+          - '{"type":"partial","seq":3,"text":"…"}'
+          - '{"type":"final","seq":3,"text":"…","startMs":0,"endMs":5200}'
+          - '{"type":"done","seconds":12.4}'
+          - '{"type":"error","code":"busy|engine_down|too_long","message":"…"}'
+
+  /tts:
+    post:
+      summary: Speak a text — audio streamed back as it is synthesised
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TtsRequest" }
+      responses:
+        "200":
+          description: Audio stream (chunked); first bytes after the first sentence
+          content:
+            audio/ogg: { schema: { type: string, format: binary, description: Opus } }
+            audio/wav: { schema: { type: string, format: binary } }
+        "429": { $ref: "#/components/responses/Busy" }
+
+  /tts/stream:
+    get:
+      summary: Speak text that arrives piece by piece (an agent's answer while it streams)
+      responses:
+        "101": { description: Switching to WebSocket }
+      x-messages:
+        client:
+          - '{"type":"text","text":"…"}   # append text; spoken by sentences'
+          - '{"type":"end"}'
+          - '{"type":"cancel"}'
+        server:
+          - binary: "Opus packets (or PCM s16le 24 kHz when format=pcm)"
+          - '{"type":"mark","sentence":2}'
+          - '{"type":"done","seconds":8.1}'
+
+  /usage:
+    get:
+      summary: Seconds used by this client (no audio, no text)
+      parameters:
+        - { name: since, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Usage
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Usage" }
+
+components:
+  securitySchemes:
+    clientKey:
+      type: http
+      scheme: bearer
+      description: One key per Hyper instance, kept in its Secrets (secret://voice/token)
+
+  responses:
+    Busy:
+      description: GPU queue is full; retry after the given seconds
+      headers:
+        Retry-After: { schema: { type: integer } }
+
+  schemas:
+    Health:
+      type: object
+      required: [ok, stt, tts]
+      properties:
+        ok: { type: boolean }
+        stt: { type: array, items: { type: string }, examples: [[whisper.turbo, nemotron]] }
+        tts: { type: array, items: { type: string } }
+        queue: { type: integer, description: Jobs waiting for the GPU }
+
+    Catalogue:
+      type: object
+      properties:
+        stt:
+          type: array
+          items:
+            type: object
+            required: [id, label, languages]
+            properties:
+              id: { type: string, examples: [whisper.turbo] }
+              label: { type: string }
+              languages: { type: array, items: { type: string } }
+              partials: { type: boolean }
+              maxSeconds: { type: integer }
+        voices:
+          type: array
+          items:
+            type: object
+            required: [id, label, language]
+            properties:
+              id: { type: string }
+              label: { type: string }
+              language: { type: string }
+              engine: { type: string, description: "TTS model (not chosen yet: Silero / Piper / Kokoro / XTTS)" }
+
+    SttResult:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+        language: { type: string }
+        engine: { type: string }
+        ms: { type: integer, description: Inference time }
+        noSpeech: { type: number, description: Probability the clip had no speech (hallucination guard) }
+
+    TtsRequest:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, maxLength: 5000 }
+        voice: { type: string }
+        speed: { type: number, minimum: 0.5, maximum: 2, default: 1 }
+        format: { type: string, enum: [opus, wav, pcm], default: opus }
+
+    Usage:
+      type: object
+      properties:
+        client: { type: string }
+        sttSeconds: { type: number }
+        ttsSeconds: { type: number }
+        days:
+          type: array
+          items:
+            type: object
+            properties:
+              day: { type: string, format: date }
+              sttSeconds: { type: number }
+              ttsSeconds: { type: number }

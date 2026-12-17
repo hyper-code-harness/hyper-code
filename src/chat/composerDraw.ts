@@ -13,6 +13,7 @@
  * @param opts.ring Context ring (chat.contextRingDraw); null before the first answer.
  * @param opts.stop Send or stop control (agent.statusBarDraw, its "stop" part).
  * @param opts.inject Prompt inject (chat.promptInject): its trigger and popover as markup, and where the trigger sits.
+ * @param opts.tools Plugin tools right before send ($chattool_ files), each drawn by chat.renderParts.
  */
 export default async function (ctx: Context, _session: Session | null, opts: {
     /** Chat the box posts to; the live regions re-fetch their part by it. */
@@ -37,6 +38,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         /** The trigger, markup. */ trigger: string;
         /** The popover it opens, markup; placed after the box. */ panel: string;
     };
+    /** Plugin tools right before send ($chattool_ files), each drawn by chat.renderParts. */
+    tools: string[];
 }): Promise<string> {
     const id = encodeURIComponent(opts.agentId);
     // Each part is a live region on the agent's topic: the stream says when the chat moved, the interval is only a
@@ -53,7 +56,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
             + region("plan-badge", `/agent/${id}/plan-badge`, "w-composer-jobs", opts.plan ? ctx.fns.agent.planBadgeDraw(opts.plan) : "")
             + region("team-badge", `/agent/${id}/team-badge`, "w-composer-jobs", opts.team ? ctx.fns.agent.teamBadgeDraw(opts.team) : "")
             + region("jobs-badge", `/jobs/${id}/badge`, "w-composer-jobs", opts.jobs ? ctx.fns.jobs.badgeDraw(opts.jobs) : "")
-            + region("context-ring", `/chat/${id}/ring`, "w-composer-meters", opts.ring ? ctx.fns.chat.contextRingDraw(opts.ring) : "", 60),
+            + region("context-ring", `/chat/${id}/ring`, "w-composer-meters", opts.ring ? ctx.fns.chat.contextRingDraw(opts.ring) : "", 60)
+            + (opts.tools.length ? `<span class="w-composer-meters" data-chat-tools>${opts.tools.join("")}</span>` : ""),
     });
     return `${composer}\n\n${opts.inject.panel}`;
 }

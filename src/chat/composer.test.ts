@@ -21,6 +21,7 @@ test("the box's model is its parts' models — the same each part gives alone; a
         jobs: { agentId: id, wake: { icon: "alarm", idle: true, label: "No wake-ups — click to add one" } },
         stop: { agentId: id, part: "stop", busy: false },
         inject: { above: false, trigger: expect.any(String), panel: expect.any(String) },
+        tools: expect.any(Array),
     });
     expect(model.chip.model.name).toBe("Opus 4.6");
 

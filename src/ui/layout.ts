@@ -322,6 +322,8 @@ ${opts.headExtra ?? ""}
 <script src="/ui/rpc.js?v=10" defer></script>
 <script src="/w/files.js" defer></script>
 <script src="/agent/chat.js" defer></script>
+<!-- Dictation: hold Enter or the mic button in the chat box (src/dictation, voice server in voice-server/). -->
+<script src="/dictation/dictate.js" defer></script>
 <script src="/ui/popup.js?v=4" defer></script>
 <script src="/w/todo.js" defer></script>
 <script src="/chat/header.js" defer></script>

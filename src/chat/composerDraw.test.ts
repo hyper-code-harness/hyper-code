@@ -13,6 +13,7 @@ const model = {
     ring: { agentId: "a/1", value: 38, tone: "neutral" as const, title: "Context 38%" },
     stop: { agentId: "a/1", part: "stop" as const, busy: true },
     inject: { above: false, trigger: "<i>TRIGGER</i>", panel: "<i>PANEL</i>" },
+    tools: [] as string[],
 };
 
 test("the box is every part's own draw, each meter in the live region that re-fetches it, in order; the inject's popover follows the box", async () => {

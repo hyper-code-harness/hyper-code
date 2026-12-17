@@ -12,7 +12,7 @@ export default async function (
     _session: Session | null,
     opts: {
         /** Which parts to list. */
-        kind: "badge" | "button" | "card";
+        kind: "badge" | "button" | "card" | "tool";
         /** Layout to apply instead of the chat.layout setting (tests, previews). */
         layout?: types.chat.Layout;
     },
@@ -21,7 +21,7 @@ export default async function (
     const all = Object.values(((ctx.state as any).chat?.parts ?? {}) as Record<string, types.chat.RegisteredPart>).filter(p => p.kind === opts.kind);
     const pinned = (p: types.chat.RegisteredPart) => p.kind === "card" && p.id === "danger";
     const hidden = new Set(layout.hidden ?? []);
-    const listed = (opts.kind === "badge" ? layout.badges : opts.kind === "button" ? layout.buttons : layout.cards) ?? [];
+    const listed = (opts.kind === "badge" ? layout.badges : opts.kind === "button" ? layout.buttons : opts.kind === "tool" ? layout.tools : layout.cards) ?? [];
     const byId = new Map(all.map(p => [p.id, p]));
     const out: types.chat.RegisteredPart[] = [];
     const seen = new Set<string>();

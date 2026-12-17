@@ -8,7 +8,7 @@ type Opts = {
 
 /**
  * Draws the message box of a chat: the text field, the model and effort chips, the goal, plan, subagents, jobs and
- * context meters, the prompt inject and the send or stop control.
+ * context meters, the prompt inject, plugin tools ($chattool_) and the send or stop control.
  *
  * The main function of a page made of parts (docs/draw-functions.md): it gathers the model of every part by calling
  * that part's main function with `onlyModel: true` and returns chat.composerDraw of the whole; with
@@ -22,6 +22,11 @@ export default function (ctx: Context, session: Session | null, opts: Opts & { o
 export default async function (ctx: Context, _session: Session | null, opts: Opts): Promise<string | Model | null> {
     const model = await read();
     return opts.onlyModel ? model : model ? await ctx.fns.chat.composerDraw(model) : "";
+
+    async function tools(): Promise<string[]> {
+        const context = await ctx.fns.chat.buildRenderContext({ agentId: String(opts.agentId ?? "") });
+        return context ? await ctx.fns.chat.renderParts({ kind: "tool", context }) : [];
+    }
 
     async function read(): Promise<Model | null> {
         const agentId = String(opts.agentId ?? "");
@@ -41,6 +46,8 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
             stop: await ctx.fns.agent.renderStatusBar({ ...part, part: "stop" }),
             // A custom or switched-off inject takes a line above the text; the instance default is a quiet icon.
             inject: { above: inject.mode !== "global", trigger: inject.trigger, panel: inject.panel },
+            // Plugin tools before send ($chattool_ files, e.g. dictation's microphone), each already drawn.
+            tools: await tools(),
         };
     }
 }

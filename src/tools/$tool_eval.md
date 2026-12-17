@@ -1,13 +1,16 @@
 ---
 description: >-
-  Run TypeScript/JavaScript inside the running server process. `ctx` is in scope, so every
-  ctx.fns.<module>.<fn>({ ... }) is callable. The code is typechecked against the live project
-  before execution when repl.typecheckEval is enabled. Jupyter-style — console.log/print are
-  captured and the last expression is returned.
+  Run TypeScript/JavaScript inside the running server process (its single main event loop — never
+  call sync blocking APIs like execSync/spawnSync/Bun.spawnSync in foreground eval, or you freeze
+  the whole server; use bash, async Bun.spawn/Bun.$, or background: true). `ctx` is in scope, so
+  every ctx.fns.<module>.<fn>({ ... }) is callable. The code is typechecked against the live
+  project before execution when repl.typecheckEval is enabled. Jupyter-style — console.log/print
+  are captured and the last expression is returned.
 marker: eval
 promptSnippet: "run JS/TS in-process, with ctx in scope"
 promptGuidelines:
   - "Prefer ONE eval that composes several ctx.fns calls (loops, Promise.all) for mechanical work — reading N files, a series of selects. Keep DECISIONS (edits, commits, anything a human should see) as separate calls."
+  - "Foreground eval shares the Hyper server's single main event loop: do not use execSync, execFileSync, spawnSync, Bun.spawnSync, or heavy synchronous loops/FS scans in foreground eval — they freeze the entire server (HTTP, UI, and every other agent) until finished. Use the bash tool, async Bun.spawn / Bun.$, or eval with background: true instead."
 parameters:
   type: object
   properties:

@@ -16,6 +16,8 @@ export default async function (
     _session: Session | null,
     opts: { code: string; agent?: any },
 ): Promise<string | { output: string; content: types.tools.Content[] }> {
+    const guard = ctx.fns.repl.checkForegroundCode({ code: opts.code });
+    if (!guard.ok) throw new Error(guard.error);
     try {
         const r = await ctx.fns.procs.repl.eval({
             code: opts.code,

@@ -213,8 +213,8 @@
         // Nothing was sent to the server: say why instead of failing silently.
         // Exact zeros (peak 0) are not a quiet room: the device is a silent virtual input, or macOS denies Chrome the
         // microphone (System Settings → Privacy & Security → Microphone) while the site permission is granted.
-        // A long Enter with no speech in it was meant as an ordinary send.
-        if (!s.cancelled && !s.heard && s.viaEnter && s.form.isConnected && s.frames && s.peak) {
+        // Enter held under a second with no speech in it was meant as an ordinary send.
+        if (!s.cancelled && !s.heard && s.viaEnter && s.heldMs < 1000 && s.form.isConnected && s.frames && s.peak) {
             const files = s.form.querySelector('input[type=file]')?.files;
             if (s.input.value.trim() || files?.length) s.form.requestSubmit();
             return;
@@ -271,7 +271,7 @@
         if (session) return; // still transcribing the previous one
         const input = target;
         if (folded) input.focus();
-        enterDown = { input, folded: !!folded };
+        enterDown = { input, folded: !!folded, at: performance.now() };
         // Open the microphone on the press itself, not after the hold: the audio waits in a short ring and becomes
         // the start of the dictation if the press turns into a hold; a short press (plain send) drops it.
         openMic().then(releaseLater, () => {});
@@ -279,7 +279,7 @@
         enterDown.timer = setTimeout(() => {
             if (!enterDown || enterDown.input !== input) return;
             s = session = newSession(input); startRecording(s);
-            s.held = true; s.viaEnter = !folded;
+            s.held = true; s.viaEnter = !folded; s.pressedAt = enterDown.at;
             if (s.recording) setState(s, 'rec');
             enterDown.session = s;
         }, HOLD_MS);
@@ -292,7 +292,7 @@
         clearTimeout(d.timer);
         e.preventDefault(); e.stopImmediatePropagation();
         const s = d.early?.();
-        if (s && s.held) { stop(s); return; }
+        if (s && s.held) { s.heldMs = performance.now() - d.at; stop(s); return; }
         if (s) cancel(s); // short press with an early start: drop the audio
         const form = d.input.closest('form');
         const files = form?.querySelector('input[type=file]')?.files;

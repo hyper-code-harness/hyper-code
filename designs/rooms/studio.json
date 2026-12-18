@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "title": "Hyper Rooms",
+  "lang": "en",
+  "boardWidth": 1100,
+  "columns": 2,
+  "boards": [
+    "login",
+    "office",
+    "calendar",
+    "schedule",
+    "building",
+    "buildingPeek",
+    "railCollapsed",
+    "home",
+    "roomSettings",
+    "floorNew",
+    "floorManage",
+    "lobby",
+    "call",
+    "meetRooms",
+    "meetScreen",
+    "meetPeople",
+    "meetInvite",
+    "meetMore",
+    "meetEvents",
+    "invite"
+  ]
+}

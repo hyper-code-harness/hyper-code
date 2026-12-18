@@ -266,9 +266,14 @@
         if (!enabled(target.closest('form'))) return; // dictation is not set up here: Enter stays ordinary
         if (target.closest('form')?.querySelector('[data-mention-list]:not([hidden])')) return; // @mention picking
         e.preventDefault(); e.stopImmediatePropagation();
-        if (e.repeat || enterDown) return;
+        if (e.repeat) return;
+        if (enterDown) { // a new press while the old one is still "down": its keyup was lost (focus moved, swap) — drop it
+            clearTimeout(enterDown.timer);
+            const old = enterDown.early?.(); enterDown = null;
+            if (old && !old.stopped) cancel(old);
+        }
         if (session && (!session.input.isConnected || session.form !== target.closest('form'))) cancel(session); // left behind by a swap
-        if (session) return; // still transcribing the previous one
+        if (session) { flash(session.form, 'still transcribing — Enter again in a moment'); return; } // the previous one
         const input = target;
         if (folded) input.focus();
         enterDown = { input, folded: !!folded, at: performance.now() };

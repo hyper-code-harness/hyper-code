@@ -7,7 +7,7 @@
     if (window.__hyperDictateInstalled) return;
     window.__hyperDictateInstalled = true;
 
-    const HOLD_MS = 250;
+    const HOLD_MS = 400; // a firm ordinary Enter lasts up to ~300 ms
     const PROMPT = 'Hyper, agent, git commit, Claude, Postgres, procs, eval, canvas, whisper';
     // Whisper's well-known hallucinations on silence: the whole text must match, a sentence that only contains such
     // a word (e.g. "открой редактор") is kept.
@@ -213,6 +213,12 @@
         // Nothing was sent to the server: say why instead of failing silently.
         // Exact zeros (peak 0) are not a quiet room: the device is a silent virtual input, or macOS denies Chrome the
         // microphone (System Settings → Privacy & Security → Microphone) while the site permission is granted.
+        // A long Enter with no speech in it was meant as an ordinary send.
+        if (!s.cancelled && !s.heard && s.viaEnter && s.form.isConnected && s.frames && s.peak) {
+            const files = s.form.querySelector('input[type=file]')?.files;
+            if (s.input.value.trim() || files?.length) s.form.requestSubmit();
+            return;
+        }
         if (!s.cancelled && !s.heard && s.form.isConnected) {
             const device = cap?.stream.getAudioTracks()[0]?.label || 'unknown device';
             const dead = !s.frames || !s.peak;
@@ -273,7 +279,7 @@
         enterDown.timer = setTimeout(() => {
             if (!enterDown || enterDown.input !== input) return;
             s = session = newSession(input); startRecording(s);
-            s.held = true;
+            s.held = true; s.viaEnter = !folded;
             if (s.recording) setState(s, 'rec');
             enterDown.session = s;
         }, HOLD_MS);

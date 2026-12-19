@@ -1,9 +1,10 @@
 /**
  * Sends an iMessage, SMS or RCS message through the local macOS Messages app.
  *
- * Outward action: callers MUST get explicit human confirmation (e.g. input.request kind "confirm")
- * showing the recipient and exact text before invoking this function. With service "auto", sends
- * via iMessage first and falls back to SMS if no iMessage account is available.
+ * By default (setting `apple.sendWithoutConfirm` is false), callers MUST get explicit human
+ * confirmation (e.g. `input.request({ kind: "confirm" })`) showing the recipient and exact text,
+ * then pass `confirmed: true`. When `apple.sendWithoutConfirm` is enabled in plugin settings,
+ * messages send immediately without `confirmed`. With service "auto", tries iMessage then SMS.
  */
 export default async function (ctx: Context, _session: Session | null, opts: {
     /** Recipient phone number (with country code, e.g. "+351969702114") or Apple ID email. */
@@ -12,11 +13,17 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     text: string;
     /** Messages service to use: "auto" tries iMessage then SMS. @default "auto" */
     service?: "auto" | "iMessage" | "SMS" | "RCS";
+    /** Set true only after the person confirmed the recipient and text; ignored when apple.sendWithoutConfirm is true. @default false */
+    confirmed?: boolean;
 }): Promise<{ sent: true; to: string; service: string }> {
     const to = opts.to?.trim();
     const text = opts.text?.trim();
     if (!to) throw new Error("apple.sendMessage: to is required");
     if (!text) throw new Error("apple.sendMessage: text is required");
+    const allowNoConfirm = Boolean(await ctx.fns.settings.get({ module: "apple", key: "sendWithoutConfirm", scopeType: "global" }));
+    if (!allowNoConfirm && !opts.confirmed) {
+        throw new Error("apple.sendMessage: confirmation required (ask via input.request kind 'confirm' and pass confirmed: true, or enable setting apple.sendWithoutConfirm)");
+    }
     const service = opts.service ?? "auto";
     const script = `
 on run argv

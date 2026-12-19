@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "procs": {
-    "configuration": { "settings": ["apple.baseUrl"] },
+    "configuration": { "settings": ["apple.baseUrl", "apple.sendWithoutConfirm"] },
     "src": "src",
     "label": "Apple (local Mac data)",
     "icon": "ph-apple-logo",

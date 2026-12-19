@@ -17,10 +17,14 @@ let server: ReturnType<typeof Bun.serve>;
 const seen: URL[] = [];
 const scripts: Array<{ script: string; args: string[] }> = [];
 let tokenValue: string | null = TOKEN;
+let sendWithoutConfirm = false;
 
 const ctx = {
     fns: {
-        settings: { getString: async () => `http://127.0.0.1:${server.port}` },
+        settings: {
+            getString: async () => `http://127.0.0.1:${server.port}`,
+            get: async (o: { key: string }) => (o.key === "sendWithoutConfirm" ? sendWithoutConfirm : undefined),
+        },
         secrets: { get: async () => tokenValue },
         apple: {
             request: (o: any) => request(ctx, null, o),
@@ -84,13 +88,19 @@ test("missing token and bad paths are refused without a request", async () => {
     await expect(request(ctx, null, { path: "/../etc" })).rejects.toThrow("bad path");
 });
 
-test("sendMessage validates inputs and passes handle/text/service as argv", async () => {
-    await expect(sendMessage(ctx, null, { to: " ", text: "hi" })).rejects.toThrow("to is required");
-    await expect(sendMessage(ctx, null, { to: "+1000", text: "" })).rejects.toThrow("text is required");
+test("sendMessage enforces confirmation unless apple.sendWithoutConfirm is enabled", async () => {
+    await expect(sendMessage(ctx, null, { to: " ", text: "hi", confirmed: true })).rejects.toThrow("to is required");
+    await expect(sendMessage(ctx, null, { to: "+1000", text: "", confirmed: true })).rejects.toThrow("text is required");
+    sendWithoutConfirm = false;
+    await expect(sendMessage(ctx, null, { to: "+10000000001", text: "Hello" })).rejects.toThrow("confirmation required");
     scripts.length = 0;
-    const r = await sendMessage(ctx, null, { to: "+10000000001", text: "Hello", service: "SMS" });
+    const r = await sendMessage(ctx, null, { to: "+10000000001", text: "Hello", service: "SMS", confirmed: true });
     expect(r).toEqual({ sent: true, to: "+10000000001", service: "SMS" });
     expect(scripts[0]!.args).toEqual(["+10000000001", "Hello", "SMS"]);
+    sendWithoutConfirm = true;
+    const r2 = await sendMessage(ctx, null, { to: "+10000000001", text: "Direct" });
+    expect(r2.sent).toBe(true);
+    sendWithoutConfirm = false;
 });
 
 test("createReminder and completeReminder validate and pass argv cleanly", async () => {

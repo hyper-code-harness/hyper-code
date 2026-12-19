@@ -12,7 +12,7 @@ create Calendar events and Notes). Nothing ever writes directly to SQLite databa
 
 ## When to use
 
-- "Send a message / SMS to X" → confirm recipient & exact text with `input.request({ kind: "confirm" })`, then `apple.sendMessage({ to, text })`
+- "Send a message / SMS to X" → if setting `apple.sendWithoutConfirm` is false (default), confirm recipient & exact text with `input.request({ kind: "confirm" })` and pass `confirmed: true`; if enabled, call `apple.sendMessage({ to, text })` directly
 - "Remind me to…" / "Mark reminder done" → `apple.createReminder` / `apple.completeReminder`
 - "Add an event to my local Apple Calendar" → `apple.createCalendarEvent`
 - "Save a note in Apple Notes" → `apple.createNote`
@@ -109,7 +109,7 @@ for Automation permission (`System Settings → Privacy & Security → Automatio
 
 | function | app | what |
 |---|---|---|
-| `apple.sendMessage({ to, text, service? })` | Messages | send iMessage/SMS/RCS (`service`: `auto` \| `iMessage` \| `SMS` \| `RCS`). **Always ask human confirmation first.** |
+| `apple.sendMessage({ to, text, service?, confirmed? })` | Messages | send iMessage/SMS/RCS (`service`: `auto` \| `iMessage` \| `SMS` \| `RCS`). Requires `confirmed: true` unless setting `apple.sendWithoutConfirm` is enabled. |
 | `apple.createReminder({ title, list?, notes?, due?, priority? })` | Reminders | add a reminder to a list (default list when omitted) |
 | `apple.completeReminder({ title, list? })` | Reminders | mark the first matching open reminder completed |
 | `apple.createCalendarEvent({ calendar, title, start, end?, allDay?, location?, notes? })` | Calendar | create an event in a local/iCloud calendar |

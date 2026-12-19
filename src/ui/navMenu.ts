@@ -105,8 +105,9 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
   const go = href => {
     if (!partial(href)) { location.href = href; return; }
     window.__navClose?.();
-    Promise.resolve(window.htmx.ajax('GET', href, { target: '#main', swap: 'innerHTML' }))
-      .then(() => { try { if (location.pathname + location.search !== href) history.pushState({}, '', href); } catch {} })
+    // push through htmx, not a bare pushState: htmx restores Back/Forward only for entries it marked
+    // ({ htmx: true }); a bare pushState entry changed the address on Back but left the old page in #main.
+    Promise.resolve(window.htmx.ajax('GET', href, { target: '#main', swap: 'innerHTML', push: 'true' }))
       .catch(() => { location.href = href; });
   };
   window.__navGo = go;

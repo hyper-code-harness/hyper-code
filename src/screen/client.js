@@ -772,9 +772,8 @@
 
         async go(d) {
             if (!window.htmx?.ajax) throw new Error("htmx is not ready");
-            await settle(() => window.htmx.ajax("GET", d.url, { target: "#main", swap: "innerHTML" }));
-            // htmx 2's ajax() has no push option — keep the address bar honest ourselves.
-            try { history.pushState({}, "", d.url); } catch { /* sandboxed */ }
+            // htmx pushes the entry itself, marked so its Back/Forward restore finds it (a bare pushState did not).
+            await settle(() => window.htmx.ajax("GET", d.url, { target: "#main", swap: "innerHTML", push: "true" }));
             return { opened: d.url };
         },
     };

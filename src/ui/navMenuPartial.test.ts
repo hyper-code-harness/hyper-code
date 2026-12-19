@@ -13,6 +13,8 @@ test("the menu opens own pages by swapping #main, and only other sites, sign-in 
         { htmx: { ajax: () => {} } }, { getElementById: (id: string) => id === "main" ? {} : null });
     for (const href of ["/llms", "/agent/abc", "/issues?project=a"]) expect(partial(href)).toBe(true);
     for (const href of ["https://example.com", "//evil.example/x", "/auth/login", "/files/raw?path=a", "/rpc/x"]) expect(partial(href)).toBe(false);
-    expect(script).toContain("htmx.ajax('GET', href, { target: '#main', swap: 'innerHTML' })");
-    expect(script).toContain("history.pushState");
+    // Back/Forward: htmx restores only entries it pushed itself ({ htmx: true }); a bare history.pushState entry
+    // changed the address on Back and left the old page in #main.
+    expect(script).toContain("htmx.ajax('GET', href, { target: '#main', swap: 'innerHTML', push: 'true' })");
+    expect(script).not.toContain("history.pushState");
 });

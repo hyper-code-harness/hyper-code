@@ -8,6 +8,6 @@
     "label": "Apple (local Mac data)",
     "icon": "ph-apple-logo",
     "optional": true,
-    "description": "Read local Apple data on this Mac through the loopback apple-bridge service: Messages and one-time codes, Contacts, call history, Calendar, Reminders, Notes, Safari history, Photos metadata, Voice Memos, Screen Time and Apple Mail envelopes. Read-only."
+    "description": "Read local Apple data on this Mac through the loopback read-only apple-bridge service (Messages, OTP codes, Contacts, Calls, Calendar, Reminders, Notes, Safari, Photos metadata, Voice Memos, Screen Time, Mail) and perform safe write actions (send Messages, create/complete Reminders, create Calendar events and Notes) via macOS AppleScript."
   }
 }

@@ -1,15 +1,21 @@
 ---
 name: apple
-description: "Read-only access to local Apple data on this Mac through the loopback apple-bridge service: Messages and one-time SMS codes, Contacts, call history, Calendar, Reminders, Notes, Safari history, Photos metadata, Voice Memos, Screen Time and Apple Mail envelopes."
+description: "Read local Apple data on this Mac through the read-only loopback apple-bridge service (Messages, OTP codes, Contacts, Calls, Calendar, Reminders, Notes, Safari, Photos metadata, Voice Memos, Screen Time, Mail) and run safe write actions (send Messages, create/complete Reminders, create Calendar events and Notes) via AppleScript."
 ---
 
 # Apple — local Mac data
 
-Read what the Mac already knows: SMS/iMessage and one-time codes, contacts, calls, local calendars and
-reminders, notes, Safari history, photo metadata, voice memos, app usage and Apple Mail headers.
-Everything is **read-only**.
+Read what the Mac already knows — SMS/iMessage and one-time codes, contacts, calls, local calendars and
+reminders, notes, Safari history, photo metadata, voice memos, app usage and Apple Mail headers — and
+perform safe write actions through the macOS apps themselves (send Messages, create/complete Reminders,
+create Calendar events and Notes). Nothing ever writes directly to SQLite databases or deletes data.
 
 ## When to use
+
+- "Send a message / SMS to X" → confirm recipient & exact text with `input.request({ kind: "confirm" })`, then `apple.sendMessage({ to, text })`
+- "Remind me to…" / "Mark reminder done" → `apple.createReminder` / `apple.completeReminder`
+- "Add an event to my local Apple Calendar" → `apple.createCalendarEvent`
+- "Save a note in Apple Notes" → `apple.createNote`
 
 - "Which code did the bank send?" → `apple.codes({ since: "15m" })`
 - "What did X write me?" → `apple.chats({ q: "X" })`, then `apple.recentMessages({ chatId })`
@@ -95,6 +101,21 @@ the code hash changes and macOS may stop honouring the grant: switch the entry o
 | `apple.mail({ since, q, limit })` | `~/Library/Mail/V*/MailData/Envelope Index` | message headers |
 | `apple.request({ path, query })` | — | raw transport to any bridge endpoint |
 
+### Write actions (via macOS AppleScript, never SQLite)
+
+Write functions call `apple.osascript` (passing all values via `argv`, never string interpolation) so
+`apple-bridge` stays strictly read-only and never needs to be rebuilt. On first use macOS may ask once
+for Automation permission (`System Settings → Privacy & Security → Automation`).
+
+| function | app | what |
+|---|---|---|
+| `apple.sendMessage({ to, text, service? })` | Messages | send iMessage/SMS/RCS (`service`: `auto` \| `iMessage` \| `SMS` \| `RCS`). **Always ask human confirmation first.** |
+| `apple.createReminder({ title, list?, notes?, due?, priority? })` | Reminders | add a reminder to a list (default list when omitted) |
+| `apple.completeReminder({ title, list? })` | Reminders | mark the first matching open reminder completed |
+| `apple.createCalendarEvent({ calendar, title, start, end?, allDay?, location?, notes? })` | Calendar | create an event in a local/iCloud calendar |
+| `apple.createNote({ title, body, folder? })` | Notes | create a plain-text note in a folder (default `Notes`) |
+| `apple.osascript({ script, args?, timeoutMs? })` | — | low-level AppleScript runner |
+
 `since` takes a duration (`15m`, `2h`, `7d`, `1y`) or an ISO date. Times come as `at` (ISO UTC) and
 `atLocal` (Europe/Lisbon, `YYYY-MM-DD HH:MM:SS`); Apple epoch (seconds or nanoseconds since 2001-01-01) is
 converted by the bridge. An unreadable source answers HTTP 503 with its status, e.g. `[no-fda]`.
@@ -103,7 +124,7 @@ converted by the bridge. An unreadable source answers HTTP 503 with its status, 
 
 - **Find My** — `~/Library/Caches/com.apple.findmy.fmipcore` is absent on current macOS, and since 14.4 its
   caches are encrypted with a Keychain key; `health` reports `not-available`.
-- Sending messages, editing anything, message attachments' content, image files, mail bodies.
+- Deleting anything, editing contacts, placing calls, message attachments' content, image files, mail bodies.
 
 ## Could be added
 

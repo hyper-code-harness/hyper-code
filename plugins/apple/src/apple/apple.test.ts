@@ -6,17 +6,29 @@ import codes from "./codes";
 import resolveContacts from "./resolveContacts";
 import searchMessages from "./searchMessages";
 import calls from "./calls";
+import sendMessage from "./sendMessage";
+import createReminder from "./createReminder";
+import completeReminder from "./completeReminder";
+import createCalendarEvent from "./createCalendarEvent";
+import createNote from "./createNote";
 
 const TOKEN = "test-token-synthetic";
 let server: ReturnType<typeof Bun.serve>;
 const seen: URL[] = [];
+const scripts: Array<{ script: string; args: string[] }> = [];
 let tokenValue: string | null = TOKEN;
 
 const ctx = {
     fns: {
         settings: { getString: async () => `http://127.0.0.1:${server.port}` },
         secrets: { get: async () => tokenValue },
-        apple: { request: (o: any) => request(ctx, null, o) },
+        apple: {
+            request: (o: any) => request(ctx, null, o),
+            osascript: async (o: { script: string; args?: string[] }) => {
+                scripts.push({ script: o.script, args: o.args ?? [] });
+                return { stdout: o.args?.[2] === "SMS" ? "SMS" : o.args?.[0] === "Home" ? "Home" : "iMessage" };
+            },
+        },
     },
 } as unknown as Context;
 
@@ -70,4 +82,40 @@ test("missing token and bad paths are refused without a request", async () => {
     await expect(request(ctx, null, { path: "/health" })).rejects.toThrow("token");
     tokenValue = TOKEN;
     await expect(request(ctx, null, { path: "/../etc" })).rejects.toThrow("bad path");
+});
+
+test("sendMessage validates inputs and passes handle/text/service as argv", async () => {
+    await expect(sendMessage(ctx, null, { to: " ", text: "hi" })).rejects.toThrow("to is required");
+    await expect(sendMessage(ctx, null, { to: "+1000", text: "" })).rejects.toThrow("text is required");
+    scripts.length = 0;
+    const r = await sendMessage(ctx, null, { to: "+10000000001", text: "Hello", service: "SMS" });
+    expect(r).toEqual({ sent: true, to: "+10000000001", service: "SMS" });
+    expect(scripts[0]!.args).toEqual(["+10000000001", "Hello", "SMS"]);
+});
+
+test("createReminder and completeReminder validate and pass argv cleanly", async () => {
+    await expect(createReminder(ctx, null, { title: " " })).rejects.toThrow("title is required");
+    await expect(createReminder(ctx, null, { title: "Milk", due: "not-a-date" })).rejects.toThrow("invalid due");
+    scripts.length = 0;
+    const r = await createReminder(ctx, null, { title: "Buy milk", list: "Groceries", due: "2026-12-20T09:30:00", priority: 1 });
+    expect(r.created).toBe(true);
+    expect(scripts[0]!.args.slice(0, 7)).toEqual(["Buy milk", "Groceries", "", "1", "2026", "12", "20"]);
+    await expect(completeReminder(ctx, null, { title: "" })).rejects.toThrow("title is required");
+    const c = await completeReminder(ctx, null, { title: "Buy milk", list: "Groceries" });
+    expect(c.completed).toBe(true);
+});
+
+test("createCalendarEvent validates dates and defaults end to +1h", async () => {
+    await expect(createCalendarEvent(ctx, null, { calendar: "", title: "X", start: "2026-12-20T10:00:00Z" })).rejects.toThrow("calendar is required");
+    await expect(createCalendarEvent(ctx, null, { calendar: "Home", title: "X", start: "2026-12-20T10:00:00Z", end: "2026-12-20T09:00:00Z" })).rejects.toThrow("after start");
+    const ev = await createCalendarEvent(ctx, null, { calendar: "Home", title: "Dentist", start: "2026-12-20T10:00:00.000Z" });
+    expect(ev).toEqual({ created: true, calendar: "Home", title: "Dentist", start: "2026-12-20T10:00:00.000Z", end: "2026-12-20T11:00:00.000Z" });
+});
+
+test("createNote escapes HTML and defaults folder to Notes", async () => {
+    await expect(createNote(ctx, null, { title: " ", body: "x" })).rejects.toThrow("title is required");
+    scripts.length = 0;
+    const n = await createNote(ctx, null, { title: "A & B", body: "<tag>\nline2" });
+    expect(n.created).toBe(true);
+    expect(scripts[0]!.args).toEqual(["Notes", "<h1>A &amp; B</h1><div>&lt;tag&gt;<br>line2</div>"]);
 });

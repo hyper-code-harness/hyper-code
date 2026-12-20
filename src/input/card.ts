@@ -33,14 +33,21 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         const fields = await kind.open(ctx, { input, error: opts.error ?? null });
         const buttons = kind.buttons ? await kind.buttons(ctx, { input })
             : ctx.fns.w.button({ label: "Submit", size: "sm", tone: "primary", submit: true, marks: { action: "input-submit" } });
-        // formnovalidate: a required field left empty must not block "cancel".
-        const cancel = kind.cancel === false ? "" : ctx.fns.w.button({ label: "Cancel", size: "sm", tone: "ghost", submit: { name: "_action", value: "cancel" }, marks: { action: "input-cancel" } }).replace("<button", "<button formnovalidate");
+        // type="button" (not submit) so Enter in a text field triggers implicit
+        // submission through the primary submit button instead of Cancel;
+        // hx-headers:inherited on the form carries the CSRF token to this POST,
+        // and as a non-form trigger htmx skips HTML5 required-field validation.
+        const cancel = kind.cancel === false ? "" : ctx.fns.w.button({
+            label: "Cancel", size: "sm", tone: "ghost",
+            action: { post: `/input/${input.id}`, target: `#${domId}`, swap: "outerHTML", vals: { _action: "cancel" } },
+            marks: { action: "input-cancel" },
+        });
         const error = opts.error ? `<p class="text-2xs text-error" role="alert">${esc(opts.error)}</p>` : "";
         // The CSRF token rides in a header read from the page meta at submit time:
         // the card is rendered without a request (when the agent opens it), so
         // there is no token to bake into a hidden field.
         body = `<form hx-post="/input/${esc(input.id)}" hx-target="#${domId}" hx-swap="outerHTML" `
-            + `hx-headers='js:{"x-csrf-token": document.querySelector("meta[name=csrf-token]")?.content || ""}' class="mt-2 space-y-2" autocomplete="off">`
+            + `hx-headers:inherited='js:{"x-csrf-token": document.querySelector("meta[name=csrf-token]")?.content || ""}' class="mt-2 space-y-2" autocomplete="off">`
             + fields + error
             + (buttons || cancel ? `<div class="flex flex-wrap items-center justify-end gap-2 pt-1">${cancel}${buttons}</div>` : "")
             + `</form>`;

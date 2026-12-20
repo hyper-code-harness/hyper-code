@@ -2,11 +2,38 @@
 export default async function (ctx: Context, _session: Session | null, _opts: {
         /** Incoming HTTP request. */ req: Request;
         /** Route parameters captured from the request path. */ params: Record<string, string> }) {
-    const s = await ctx.fns.settings.status({});
+    const [s, listedClaude] = await Promise.all([
+        ctx.fns.settings.status({}),
+        ctx.fns.llm.listAccounts({ provider: "claude-code" }).catch(() => []),
+    ]);
     const kc = (ctx.state as any).settings?.kimi;
     const cx = (ctx.state as any).settings?.codex;
     const expHuman = (e: number | null) =>
         e ? `${Math.max(0, e - Math.floor(Date.now() / 1000))}s left` : "—";
+    const claudeAccounts = listedClaude.filter(
+        (a) => a.provider === "claude-code" || a.provider === "anthropic-oauth",
+    );
+    const claudeConnected = claudeAccounts.length > 0 || s.anthropicOAuth.connected;
+    const claudeNeedsReconnect = claudeAccounts.length > 0
+        ? claudeAccounts.every((a) => a.needsReconnect)
+        : s.anthropicOAuth.needsReconnect;
+    const claudeStatusText = !claudeConnected
+        ? "— not logged in"
+        : claudeNeedsReconnect
+            ? "— reconnect required"
+            : "✓ logged in";
+    const claudeSummary = claudeAccounts.length > 0
+        ? (claudeAccounts.length === 1
+            ? formatClaudeAccount(claudeAccounts[0]!, false)
+            : `${claudeAccounts.length} accounts · ${claudeAccounts.map((a) => formatClaudeAccount(a, !claudeNeedsReconnect)).join(", ")}`)
+        : s.anthropicOAuth.connected
+            ? (s.anthropicOAuth.expiresAt ? expHuman(Math.floor(s.anthropicOAuth.expiresAt / 1000)) : "Claude managed")
+            : s.anthropicOAuth.loginStatus === "pending"
+                ? "login pending"
+                : "";
+    const claudeErrorBox = s.anthropicOAuth.loginStatus === "failed" && s.anthropicOAuth.error
+        ? `<div class="rounded border border-error/30 bg-error/10 px-4 py-3 text-sm text-error mt-3">login failed: ${esc(s.anthropicOAuth.error)}</div>`
+        : "";
 
     const envRow = (label: string, key: string, set: boolean, hint = "") => `
 <form method="POST" action="/settings/env" class="flex flex-wrap items-center gap-2 py-2 border-b border-base-200">
@@ -86,9 +113,48 @@ export default async function (ctx: Context, _session: Session | null, _opts: {
     </div>
     ${loginBox(cx, "auth.openai.com")}
   </section>
+
+  <section>
+    <h2 class="text-sm font-semibold text-muted mb-2">Claude (Claude Code subscription) <span class="font-mono text-xs text-faint">(claude-code:… / anthropic-oauth:…)</span></h2>
+    <p class="text-xs text-subtle mb-2">Uses your Claude Pro or Max subscription via <code>claude</code> CLI credentials (Keychain) or managed Anthropic OAuth. Agents use <code>claude-code:</code> or <code>anthropic-oauth:</code> model prefixes — no per-token API billing. Note: <code>anthropic:</code> models still need an Anthropic API key above. Manage accounts and quotas on <a href="/llms" class="underline">LLMs</a>.</p>
+    <div class="flex items-center gap-3 py-2 border-b border-base-200">
+      <span class="text-sm">${claudeStatusText}</span>
+      <span class="text-xs text-faint font-mono">${esc(claudeSummary)}</span>
+      <span class="flex-1"></span>
+      ${ctx.fns.w.button({ label: claudeConnected ? "manage in LLMs" : "connect in LLMs", size: "sm", action: { href: "/llms" }, marks: { action: "claude-manage" } })}
+    </div>
+    ${claudeErrorBox}
+  </section>
 </div>
 </div>`;
     return { title: "settings", main };
+}
+
+interface ClaudeAccountSummary {
+    readonly provider: string;
+    readonly account: string;
+    readonly label: string;
+    readonly planType: string | null;
+    readonly needsReconnect: boolean;
+}
+
+function claudePlanName(plan: string): string {
+    const p = plan.toLowerCase();
+    if (p === "pro") return "Pro";
+    if (p === "max") return "Max";
+    if (p === "team") return "Team";
+    if (p === "enterprise") return "Enterprise";
+    return plan;
+}
+
+function formatClaudeAccount(a: ClaudeAccountSummary, showReconnect: boolean): string {
+    const defaultLabel = a.account === "default" ? a.provider : `${a.provider} · ${a.account}`;
+    const name = a.label && a.label !== defaultLabel
+        ? a.label
+        : (a.account === "default" ? "main" : a.account);
+    const plan = a.planType ? ` (${claudePlanName(a.planType)})` : "";
+    const reconnect = showReconnect && a.needsReconnect ? " · reconnect required" : "";
+    return `${name}${plan}${reconnect}`;
 }
 
 function esc(s: any): string {

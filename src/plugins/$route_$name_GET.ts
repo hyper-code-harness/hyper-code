@@ -19,9 +19,14 @@ export default async function (
     });
     const functionCards = tab === "functions" ? docs.map((meta: any, index: number) => functionCard(meta, index === 0, esc)).join("") : "";
     const documented = docs.filter((meta: any) => meta.summary || meta.doc).length;
-    const rows = [
+    const pkg = tab === "overview" ? await readPluginPackage(ctx, module.dir) : null;
+    const homepageLink = renderHomepageLink(pkg?.homepage, esc);
+    const authorValue = renderAuthorValue(pkg?.author, esc);
+    const rows: Array<[string, string]> = [
         ["Location", `<span class="font-mono text-xs">${esc(path)}</span>`],
         ["Source", esc(module.source)],
+        ...(homepageLink ? [["Homepage", homepageLink] as [string, string]] : []),
+        ...(authorValue ? [["Author", authorValue] as [string, string]] : []),
         ["Functions", String(module.fns.length)],
         ["Documentation", `${documented}/${module.fns.length}`],
         ["Routes", String(module.routes.length)],
@@ -81,4 +86,63 @@ function schemaType(spec: any): string {
 function constraintText(spec: any, esc: (value: any) => string): string {
     const values = [spec.default !== undefined ? `default ${spec.default}` : "", spec.minimum !== undefined ? `min ${spec.minimum}` : "", spec.maximum !== undefined ? `max ${spec.maximum}` : ""].filter(Boolean);
     return values.length ? `<span class="mt-1 block text-3xs text-faint">${esc(values.join(" · "))}</span>` : "";
+}
+
+async function readPluginPackage(ctx: Context, dir: string): Promise<Record<string, unknown> | null> {
+    if (!dir) return null;
+    const pkgPath = `${dir}/package.json`;
+    try {
+        if (typeof ctx.fns.plugins?.readMetadata === "function") {
+            return await ctx.fns.plugins.readMetadata({ path: pkgPath }) as Record<string, unknown>;
+        }
+        const parsed = JSON.parse(await Bun.file(pkgPath).text());
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+    } catch {
+        // Optional metadata: core modules or synthetic fixtures may not have a package.json.
+        return null;
+    }
+}
+
+function safeHttpUrl(value: unknown): string | null {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    if (!trimmed || /[\s<>"']/.test(trimmed)) return null;
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+        return parsed.hostname ? trimmed : null;
+    } catch {
+        // Invalid URLs are ignored rather than rendered as links.
+        return null;
+    }
+}
+
+function externalLink(href: string, label: string, esc: (value: any) => string): string {
+    return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" class="w-link inline-flex items-center gap-1 break-all">${esc(label)} <i class="ph ph-arrow-up-right text-xs" aria-hidden="true"></i></a>`;
+}
+
+function renderHomepageLink(homepage: unknown, esc: (value: any) => string): string {
+    const url = safeHttpUrl(homepage);
+    return url ? externalLink(url, url, esc) : "";
+}
+
+function renderAuthorValue(author: unknown, esc: (value: any) => string): string {
+    if (author && typeof author === "object" && !Array.isArray(author)) {
+        const record = author as Record<string, unknown>;
+        const name = typeof record.name === "string" ? record.name.trim() : "";
+        const url = safeHttpUrl(record.url);
+        if (url) return externalLink(url, name || url, esc);
+        return name ? esc(name) : "";
+    }
+    if (typeof author !== "string") return "";
+    const trimmed = author.trim();
+    if (!trimmed) return "";
+    const directUrl = safeHttpUrl(trimmed);
+    if (directUrl) return externalLink(directUrl, directUrl, esc);
+    const match = trimmed.match(/^([^(<]+?)(?:\s*<[^>]+>)?\s*\((https?:\/\/[^\s)]+)\)\s*$/i);
+    if (match) {
+        const url = safeHttpUrl(match[2]);
+        if (url) return externalLink(url, match[1]!.trim(), esc);
+    }
+    return esc(trimmed);
 }

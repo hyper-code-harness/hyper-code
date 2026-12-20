@@ -15,3 +15,50 @@ test('POST bounds body and rejects cross-origin/content-type/duplicate/mixed res
 test('POST forwards fully-qualified form fields or reset separately and redirects',async()=>{const f=fixture();expect((await post(f.ctx,null,{req:request('demo.mode=slow'),params:{name:'demo'}})).status).toBe(303);expect(f.calls).toEqual([{name:'demo',values:{'demo.mode':'slow'}}]);await post(f.ctx,null,{req:request('reset=demo.enabled'),params:{name:'demo'}});expect(f.calls[1]).toEqual({name:'demo',reset:'demo.enabled'});});
 test('POST validation errors do not echo secret submitted data',async()=>{const f=fixture();f.ctx.fns.plugins.saveConfiguration=()=>{throw Error('submitted SECRET')};const r=await post(f.ctx,null,{req:request('foreign.key=SECRET'),params:{name:'demo'}});expect(r.status).toBe(400);expect(await r.text()).not.toContain('SECRET');});
 test('Configure links only for mounted offline inventory, metadata only; icon uses Phosphor',async()=>{let metadata=0;const ctx={fns:{plugins:{providers:async()=>[],list:async()=>[{name:'demo',path:'/mock/demo',icon:'ph-heartbeat'}],installed:async()=>({plugins:[{name:'unmounted'}],errors:[]}),readMetadata:async()=>{metadata++;return {procs:{configuration:{settings:['demo.enabled']}}}}}}} as any;const html=await catalog(ctx,null,{tab:'installed'});expect(html).toContain('href="/plugins/demo?tab=settings"');expect(html).not.toContain('/plugins/unmounted?tab=settings');expect(html).toContain('<i class="ph ph-heartbeat"');expect(metadata).toBe(1);await catalog(ctx,null,{});expect(metadata).toBe(1);});
+
+test('configuration uses w.* control classes, aligned switch, secondary reset, and accessible associations',async()=>{
+    const richConfig={
+        name:'code-safety',
+        widget:null,
+        secrets:[],
+        settings:[
+            {name:'codeSafety.enabled',key:'enabled',module:'codeSafety',descriptor:{type:'boolean',title:'Enable Code Safety',description:'Turn checks on or off.',env:'HYPER_CS_ENABLED'},currentValue:true,source:'default',secret:false,configured:true},
+            {name:'codeSafety.failThreshold',key:'failThreshold',module:'codeSafety',descriptor:{type:'enum',title:'Fail threshold',description:'Minimum severity that fails a check.',options:['error','warning','info'],env:'HYPER_CS_THRESHOLD'},currentValue:'error',source:'db',secret:false,configured:true},
+            {name:'codeSafety.projectRoot',key:'projectRoot',module:'codeSafety',descriptor:{type:'string',title:'Project root',description:'Workspace directory.'},currentValue:'/repo',source:'default',secret:false,configured:true},
+            {name:'codeSafety.timeoutMs',key:'timeoutMs',module:'codeSafety',descriptor:{type:'number',title:'Timeout ms',min:100,max:60000},currentValue:5000,source:'env',secret:false,configured:true},
+            {name:'codeSafety.notes',key:'notes',module:'codeSafety',descriptor:{type:'text',title:'Notes',description:'Multiline notes.'},currentValue:'line1',source:'default',secret:false,configured:true},
+        ],
+    };
+    const ctx={fns:{plugins:{configuration:async()=>richConfig}}} as any;
+    const html=await page(ctx,null,{name:'code-safety'});
+    // Bordered w-select and w-input / w-textarea controls
+    expect(html).toContain('class="w-select pl-cfg-select"');
+    expect(html).toContain('class="w-input pl-cfg-input"');
+    expect(html).toContain('class="w-textarea pl-cfg-textarea"');
+    // Switch control with explicit label for/id and aria-describedby
+    expect(html).toContain('class="pl-cfg-switch"');
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('<label class="pl-cfg-label" for="codeSafety.enabled">Enable Code Safety</label>');
+    expect(html).toContain('aria-describedby="codeSafety.enabled-desc"');
+    expect(html).toContain('id="codeSafety.enabled-desc"');
+    // Secondary small reset vs single primary save button
+    expect(html).toContain('class="w-btn pl-cfg-reset" data-tone="neutral" data-size="sm"');
+    expect(html).toContain('aria-label="Reset override for Fail threshold"');
+    expect(html).toContain('class="w-btn pl-cfg-save" data-tone="primary" data-size="md"');
+    expect(html.match(/data-tone="primary"/g)?.length).toBe(1);
+    // Named save form, no nested forms
+    expect(html).toContain('id="plugin-configuration" class="pl-cfg-actions" method="POST" action="/plugins/code-safety/config" aria-labelledby="plugin-settings-heading"');
+    let formDepth = 0;
+    for (const m of html.matchAll(/<\/?form\b/g)) {
+        formDepth += m[0] === '<form' ? 1 : -1;
+        expect(formDepth).toBeLessThanOrEqual(1);
+    }
+    expect(formDepth).toBe(0);
+});
+
+test('empty configuration renders clean empty state without save form',async()=>{
+    const ctx={fns:{plugins:{configuration:async()=>({name:'empty',widget:null,secrets:[],settings:[]})}}} as any;
+    const html=await page(ctx,null,{name:'empty'});
+    expect(html).toContain('No configurable settings declared for this plugin.');
+    expect(html).not.toContain('Save settings');
+});

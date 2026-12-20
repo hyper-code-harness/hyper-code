@@ -304,10 +304,12 @@ function parseImpactRun(
 }
 
 /**
- * Queries Wingbox blast radius (`wingbox impact`) and static callers (`wingbox callers`) for a file or symbol.
+ * Analyzes Wingbox blast radius, impact, dependents, and static callers for a file or symbol in the code graph.
  *
- * Recognizes configured `codeSafety.dispatchRoots` prefixes (such as `ctx.fns.agent.run`) and reports
- * whether `.wingbox/config.yaml` declares `dispatch_roots` for registry-dispatched call graphs.
+ * Runs `wingbox impact` and `wingbox callers` against the local `.wingbox` code graph to list affected
+ * files, reverse dependencies, dependents, and call sites before editing shared code. Recognizes
+ * configured `codeSafety.dispatchRoots` prefixes (such as `ctx.fns.agent.run`) and reports whether
+ * `.wingbox/config.yaml` declares `dispatch_roots` for registry-dispatched call graphs.
  *
  * @param opts.target File path, symbol name, `file::symbol`, or dispatch-prefixed call such as `ctx.fns.codeSafety.gate`.
  * @param opts.workspace Optional workspace root directory; defaults to the Hyper project root.

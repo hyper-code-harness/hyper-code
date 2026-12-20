@@ -60,6 +60,7 @@ function makeCtx(opts?: {
     agent?: {
         start?: (o: { model: string; title?: string; workspaceDir?: string }) => Promise<{ id: string }>;
         deliver?: (o: { to: string; type: string; text: string; key?: string; source?: string; event?: Record<string, unknown>; wake?: string }) => Promise<{ delivered: boolean; duplicate?: boolean }>;
+        getLive?: (o: { id: string; touch?: boolean }) => Promise<{ workspaceDir?: string; workspaceHost?: string } | null>;
     };
     dbSelect?: (o: { sql: string; params: unknown[] }) => Promise<Array<{ value?: unknown }>>;
 }): Context {
@@ -1521,20 +1522,49 @@ describe("toggleGuard and promptAugment", () => {
         expect(startCalls).toHaveLength(1);
     });
 
-    test("promptAugment injects guidance when enabled and guardWrites are true, empty when OFF", async () => {
-        const ctxOn = makeCtx({ settings: { enabled: true, guardWrites: true } });
-        const block = await promptAugment(ctxOn, null, { agentId: "a1", text: "edit code" });
-        expect(block).toContain("Wingbox Write Guard");
-        expect(block).toContain("codeSafety.impact");
-
+    test("promptAugment returns read-only Code Safety guidance when enabled, appends Write Guard note when guardWrites is true, and returns empty when disabled", async () => {
         const ctxGuardOff = makeCtx({ settings: { enabled: true, guardWrites: false } });
-        expect(await promptAugment(ctxGuardOff, null, { agentId: "a1", text: "edit code" })).toBe("");
+        const blockOff = await promptAugment(ctxGuardOff, null, { agentId: "a1", text: "blast radius" });
+        expect(blockOff).toContain("ctx.fns.codeSafety.suggestTargets");
+        expect(blockOff).toContain("ctx.fns.codeSafety.impact");
+        expect(blockOff).toContain("ctx.fns.codeSafety.gate");
+        expect(blockOff.toLowerCase()).not.toContain("write guard");
+        expect(blockOff.split("\n").length).toBeLessThanOrEqual(6);
+
+        const ctxOn = makeCtx({ settings: { enabled: true, guardWrites: true } });
+        const blockOn = await promptAugment(ctxOn, null, { agentId: "a1", text: "edit code" });
+        expect(blockOn).toContain("ctx.fns.codeSafety.suggestTargets");
+        expect(blockOn).toContain("ctx.fns.codeSafety.impact");
+        expect(blockOn).toContain("ctx.fns.codeSafety.gate");
+        expect(blockOn.toLowerCase()).toContain("write guard");
+        expect(blockOn.split("\n").length).toBeLessThanOrEqual(6);
 
         const ctxDisabled = makeCtx({ settings: { enabled: false, guardWrites: true } });
         expect(await promptAugment(ctxDisabled, null, { agentId: "a1", text: "edit code" })).toBe("");
 
-        // Default opt-in: when guardWrites is unset, status reports false and promptAugment stays silent.
+        // Local agent workspace is included concisely when resolved via agent.getLive; remote SSH workspaces are skipped.
         const ws = makeTempDir("cs-optin-");
+        const ctxWithWorkspace = makeCtx({
+            root: ws,
+            settings: { enabled: true, guardWrites: true },
+            agent: {
+                getLive: async ({ id }) => (
+                    id === "a-local"
+                        ? { workspaceDir: ws, workspaceHost: "" }
+                        : { workspaceDir: "/srv/remote", workspaceHost: "ssh-box" }
+                ),
+            },
+        });
+        const localBlock = await promptAugment(ctxWithWorkspace, null, { agentId: "a-local", text: "impact" });
+        expect(localBlock).toContain(ws);
+        expect(localBlock.toLowerCase()).toContain("write guard");
+        expect(localBlock.split("\n").length).toBeLessThanOrEqual(6);
+
+        const remoteBlock = await promptAugment(ctxWithWorkspace, null, { agentId: "a-remote", text: "impact" });
+        expect(remoteBlock).not.toContain("/srv/remote");
+        expect(remoteBlock.split("\n").length).toBeLessThanOrEqual(6);
+
+        // Default opt-in: when guardWrites is unset, status reports false and promptAugment still guides read-only tools without Write Guard.
         const ctxDefault = makeCtx({
             root: ws,
             resolveBinResult: {
@@ -1546,7 +1576,11 @@ describe("toggleGuard and promptAugment", () => {
             },
         });
         expect((await status(ctxDefault, null, {})).guardWrites).toBe(false);
-        expect(await promptAugment(ctxDefault, null, { agentId: "a1", text: "edit code" })).toBe("");
+        const defaultBlock = await promptAugment(ctxDefault, null, { agentId: "a1", text: "edit code" });
+        expect(defaultBlock).toContain("ctx.fns.codeSafety.impact");
+        expect(defaultBlock).toContain("ctx.fns.codeSafety.suggestTargets");
+        expect(defaultBlock).toContain("ctx.fns.codeSafety.gate");
+        expect(defaultBlock.toLowerCase()).not.toContain("write guard");
     });
 });
 

@@ -480,11 +480,13 @@ function scoreMatch(
 }
 
 /**
- * Returns ranked file, symbol, and finding target suggestions for the Code Safety Impact lookup input.
+ * Finds files, symbols, and finding targets in the Wingbox code graph for blast radius, impact, and callers lookup.
  *
- * Uses a per-workspace in-memory cache (`ctx.state.codeSafety.targetIndexByWorkspace`, 30s TTL plus
- * `.wingbox/index.sexp` mtime check) with zero subprocess spawning, overlaying live findings from the
- * workspace's latest cached `GateResult` so finding files always rank first.
+ * Use this to find files or locate exact targets before calling `codeSafety.impact` instead of scanning
+ * directories with shell `find` or `grep`. Uses a per-workspace in-memory cache
+ * (`ctx.state.codeSafety.targetIndexByWorkspace`, 30s TTL plus `.wingbox/index.sexp` mtime check) with
+ * zero subprocess spawning, overlaying live findings from the workspace's latest cached `GateResult` so
+ * finding files always rank first.
  *
  * @param opts.workspace Optional workspace root directory; defaults to the Hyper project root.
  * @param opts.query Optional user query for substring and path-segment filtering.

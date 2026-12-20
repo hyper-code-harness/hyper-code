@@ -402,12 +402,14 @@ function cacheResult(
 }
 
 /**
- * Runs deterministic Wingbox quality gates and caches the normalized summary in
- * `ctx.state.codeSafety.byWorkspace[workspace]` and `ctx.state.codeSafety.lastGate`.
+ * Runs deterministic Wingbox quality gate checks against the workspace code graph and caches the normalized summary.
  *
- * Streams Wingbox stdout/stderr incrementally into `ctx.state.codeSafety.runningByWorkspace[workspace]`
- * so UI surfaces can display live indexing and check progress. Handles missing binaries,
- * unindexed workspaces, and CLI failures gracefully without throwing.
+ * Evaluates architecture, security, quality, risk, and wiring rules over git diffs or full repositories
+ * using the local Wingbox code graph (including blast radius, dependents, and impact hotspots), caching
+ * results in `ctx.state.codeSafety.byWorkspace[workspace]` and `ctx.state.codeSafety.lastGate`. Streams
+ * Wingbox stdout/stderr incrementally into `ctx.state.codeSafety.runningByWorkspace[workspace]` so UI
+ * surfaces can display live indexing and check progress. Handles missing binaries, unindexed workspaces,
+ * and CLI failures gracefully without throwing.
  *
  * @param opts.workspace Optional workspace root directory; defaults to the Hyper project root.
  * @param opts.checks Optional list (or comma-separated string) of Wingbox check families (for example `["arch", "security", "quality"]`).

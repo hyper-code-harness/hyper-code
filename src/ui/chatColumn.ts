@@ -9,6 +9,7 @@
  * @param opts.agentId Target agent identifier.
  */
 const INITIAL_EVENT_LIMIT = 35;
+const SLEEP_CONTEXT_EVENT_LIMIT = 100;
 const OLDER_PAGE_LIMIT = 50;
 
 export default async function (ctx: Context, _session: Session | null, opts: {
@@ -32,7 +33,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const [transcript, chrome] = await Promise.all([
         (async () => {
             const maxIdx = await ctx.fns.session.getMaxEventIdx({ id });
-            const events = await ctx.fns.session.getEvents({ id, beforeIdx: maxIdx + 1, limit: INITIAL_EVENT_LIMIT });
+            const initialLimit = activeSleepForView ? SLEEP_CONTEXT_EVENT_LIMIT : INITIAL_EVENT_LIMIT;
+            const events = await ctx.fns.session.getEvents({ id, beforeIdx: maxIdx + 1, limit: initialLimit });
             const historyHead = events.length && Number(events[0]?.idx ?? 0) > 0
                 ? `<div id="msg-head" hx-get="/agent/${encodeURIComponent(id)}/events.html?before=${Number(events[0].idx)}&limit=${OLDER_PAGE_LIMIT}" hx-trigger="load-older" hx-target="this" hx-swap="outerHTML" class="flex justify-center py-1">${ctx.fns.w.pressable({ html: ctx.fns.w.escape({ text: 'older messages' }), marks: { action: 'load-older-messages' }, attrs: { onclick: "htmx.trigger(this.parentElement, 'load-older')" }, class: 'rounded-full border border-ui-border bg-base-100 px-3 py-1 text-3xs text-faint hover:text-muted' })}</div>`
                 : '';

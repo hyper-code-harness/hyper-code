@@ -52,7 +52,12 @@ params: Record<string, string> }) {
     if (!agentRow) return new Response('not found', { status: 404 });
     // This poll only runs while the chat is on screen, so it IS the reader:
     // move the event watermark past every user-facing completion signal.
-    const emptyIdle = events.length === 0 && continueRun.length === 0 && maxIdx < 0 && agentRow.run_state !== 'running';
+    const emptyIdle = events.length === 0
+        && continueRun.length === 0
+        && maxIdx < 0
+        && agentRow.run_state !== 'running'
+        && !(ctx.state as any).agent?.[id]?.isStreaming
+        && !ctx.fns.agent.runningToolCall({ agentId: id });
     const [eventsHtml] = await Promise.all([
         emptyIdle ? Promise.resolve('') : ctx.fns.agent.renderEventsHtml({ events, agentId: id, continueRun, live: true }),
         ctx.fns.auth.markSeen({ agentId: id }).catch(() => { /* a missed mark is a badge that lingers one poll */ }),

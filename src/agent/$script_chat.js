@@ -138,6 +138,12 @@
                 // Entering a chat puts the caret in the message box — a folded chat too: its circle opens into the
                 // field at once (canvas.js), so the person types without a click or a key.
                 this.input.focus();
+                // Settle after content-visibility: auto resolves intrinsic sizes of rows revealed by scrollBottom.
+                requestAnimationFrame(() => {
+                    if (!this.alive() || !this.shouldStick) return;
+                    this.scrollBottom();
+                    this.shouldStick = this.isNearBottom();
+                });
             });
             return true;
         }
@@ -554,12 +560,16 @@
             this.headObserver = null;
             this.mentionBox?.remove();
             this.abort.abort();
+            if (document.body.dataset.agentId === this.agentId) delete document.body.dataset.agentId;
         }
     }
 
     function mount() {
         const panel = document.getElementById('chat-panel');
-        if (!panel) return;
+        if (!panel) {
+            if (current) { current.destroy(); current = null; }
+            return;
+        }
         if (current?.panel === panel) return;
         current?.destroy();
         const next = new ChatController(panel);

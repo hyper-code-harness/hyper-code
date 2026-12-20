@@ -2,8 +2,6 @@ type Model = Parameters<Context["fns"]["agent"]["statusBarDraw"]>[0];
 type Opts = {
     /** Chat whose run status is drawn. */
     agentId: string;
-    /** Token usage of the last answer, when the caller already has it; not shown. */
-    initialUsage?: any;
     /** Which piece to draw: the status region or the composer's stop control. @default "status" */
     part?: "status" | "stop";
     /** Current time in ms since epoch — every duration is counted to it. @default Date.now() */
@@ -21,7 +19,6 @@ type Opts = {
  * of that model; with `onlyModel: true` it returns the model itself. A normal run says nothing here. Served by
  * GET /agent/:id/statusbar.
  * @param opts.agentId Chat whose run status is drawn.
- * @param opts.initialUsage Token usage of the last answer, when the caller already has it; not shown.
  * @param opts.part Which piece to draw: the status region or the composer's stop control. @default "status"
  * @param opts.now Current time in ms since epoch — every duration is counted to it. @default Date.now()
  * @param opts.onlyModel Return the model instead of drawing it. @default false

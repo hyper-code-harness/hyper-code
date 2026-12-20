@@ -45,7 +45,7 @@ export default async function (
     // after its last row (the one holding turn.lastToolIdx).
     const hasRows = continueRun.length > 0 || parts.some(p => p.kind === "tools") || !!opts.live;
     const firstIdx = Number(continueRun[0]?.idx ?? events.find(e => e?.idx != null)?.idx ?? Number.MAX_SAFE_INTEGER);
-    const liveStreaming = !!(ctx.state as any).agent?.[agentId]?.isStreaming;
+    const liveStreaming = !!(ctx.state as any)?.agent?.[agentId]?.isStreaming;
     const needsRenderSession = events.some((e: any) => e?.type === "assistant" && !e.terminal);
     const [rawTurnRows, runningRows, renderSession] = await Promise.all([
         hasRows

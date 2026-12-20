@@ -32,4 +32,14 @@ export type State = {
         failOn: "error" | "warning";
         dispatchRoots: string[];
     };
+    /** Cached target autocomplete index per resolved workspace path. */
+    targetIndexByWorkspace?: Record<string, {
+        builtAt: number;
+        indexMtimeMs: number | null;
+        entries: Array<{
+            target: string;
+            kind: "file" | "symbol";
+            meta?: string;
+        }>;
+    }>;
 };

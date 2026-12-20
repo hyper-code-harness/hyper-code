@@ -210,6 +210,99 @@ function cacheImpact(ctx: Context, result: types.codeSafety.ImpactResult): types
     return result;
 }
 
+function isNoMatchError(message: string): boolean {
+    return /no[-_\s]?match|not found|unknown (?:file|target|symbol)/i.test(message);
+}
+
+function findExactBasenameMatches(
+    target: string,
+    candidates: types.codeSafety.TargetSuggestion[],
+): string[] {
+    if (!target || target.includes("/") || target.includes("::")) return [];
+    const needle = target.toLowerCase();
+    const hasExt = /\.[a-z0-9]{1,8}$/i.test(needle);
+    const matches: string[] = [];
+    const seen = new Set<string>();
+    for (const candidate of candidates) {
+        if (candidate.kind !== "file" && candidate.kind !== "finding") continue;
+        const rel = candidate.target;
+        const slash = rel.lastIndexOf("/");
+        const base = (slash >= 0 ? rel.slice(slash + 1) : rel).toLowerCase();
+        const dot = base.lastIndexOf(".");
+        const stem = dot > 0 ? base.slice(0, dot) : base;
+        if (base === needle || (!hasExt && stem === needle)) {
+            if (!seen.has(rel)) {
+                seen.add(rel);
+                matches.push(rel);
+            }
+        }
+    }
+    return matches;
+}
+
+function parseImpactRun(
+    impactRun: { stdout: string; stderr: string; exitCode: number | null; error?: string },
+): {
+    ok: boolean;
+    directCount: number;
+    totalCount: number;
+    impactedFiles: types.codeSafety.ImpactResult["impactedFiles"];
+    suggestions: string[];
+    error?: string;
+    noMatch: boolean;
+} {
+    const impactedFiles: types.codeSafety.ImpactResult["impactedFiles"] = [];
+    const suggestions: string[] = [];
+    if (impactRun.error) {
+        return { ok: false, directCount: 0, totalCount: 0, impactedFiles, suggestions, error: impactRun.error, noMatch: false };
+    }
+    const payload = extractJsonObject(impactRun.stdout);
+    const entries = Array.isArray(payload?.impact) ? (payload.impact as RawImpactEntry[]) : [];
+    const first = entries[0];
+    if (first) {
+        if (typeof first.error === "string" && first.error) {
+            if (Array.isArray(first.suggestions)) {
+                for (const s of first.suggestions) suggestions.push(String(s));
+            }
+            return {
+                ok: false,
+                directCount: 0,
+                totalCount: 0,
+                impactedFiles,
+                suggestions,
+                error: `impact: ${first.error}`,
+                noMatch: isNoMatchError(first.error),
+            };
+        }
+        const directCount = typeof first.direct === "number" ? first.direct : 0;
+        const totalCount = typeof first.total === "number" ? first.total : 0;
+        if (Array.isArray(first.rows)) {
+            for (const row of first.rows as RawImpactRow[]) {
+                impactedFiles.push({
+                    file: String(row.file ?? ""),
+                    depth: typeof row.depth === "number" ? row.depth : 1,
+                    via: String(row.via ?? "imports"),
+                    through: typeof row.through === "string" ? row.through : null,
+                });
+            }
+        }
+        return { ok: true, directCount, totalCount, impactedFiles, suggestions, noMatch: false };
+    }
+    if (impactRun.exitCode !== 0) {
+        const detail = impactRun.stderr.trim() || impactRun.stdout.trim() || `impact exited ${impactRun.exitCode}`;
+        return {
+            ok: false,
+            directCount: 0,
+            totalCount: 0,
+            impactedFiles,
+            suggestions,
+            error: detail,
+            noMatch: isNoMatchError(detail),
+        };
+    }
+    return { ok: false, directCount: 0, totalCount: 0, impactedFiles, suggestions, noMatch: false };
+}
+
 /**
  * Queries Wingbox blast radius (`wingbox impact`) and static callers (`wingbox callers`) for a file or symbol.
  *
@@ -296,45 +389,26 @@ export default async function (
             : Promise.resolve(null),
     ]);
 
+    let normalizedTarget = resolved.normalized;
     let directCount = 0;
     let totalCount = 0;
-    const impactedFiles: types.codeSafety.ImpactResult["impactedFiles"] = [];
+    let impactedFiles: types.codeSafety.ImpactResult["impactedFiles"] = [];
     const suggestions: string[] = [];
     const errors: string[] = [];
     let anySuccess = false;
+    let hadNoMatch = false;
 
     if (impactRun) {
-        if (impactRun.error) {
-            errors.push(impactRun.error);
+        const parsed = parseImpactRun(impactRun);
+        if (parsed.ok) {
+            anySuccess = true;
+            directCount = parsed.directCount;
+            totalCount = parsed.totalCount;
+            impactedFiles = parsed.impactedFiles;
         } else {
-            const payload = extractJsonObject(impactRun.stdout);
-            const entries = Array.isArray(payload?.impact) ? (payload.impact as RawImpactEntry[]) : [];
-            const first = entries[0];
-            if (first) {
-                if (typeof first.error === "string" && first.error) {
-                    errors.push(`impact: ${first.error}`);
-                    if (Array.isArray(first.suggestions)) {
-                        for (const s of first.suggestions) suggestions.push(String(s));
-                    }
-                } else {
-                    anySuccess = true;
-                    directCount = typeof first.direct === "number" ? first.direct : 0;
-                    totalCount = typeof first.total === "number" ? first.total : 0;
-                    if (Array.isArray(first.rows)) {
-                        for (const row of first.rows as RawImpactRow[]) {
-                            impactedFiles.push({
-                                file: String(row.file ?? ""),
-                                depth: typeof row.depth === "number" ? row.depth : 1,
-                                via: String(row.via ?? "imports"),
-                                through: typeof row.through === "string" ? row.through : null,
-                            });
-                        }
-                    }
-                }
-            } else if (impactRun.exitCode !== 0) {
-                const detail = impactRun.stderr.trim() || impactRun.stdout.trim() || `impact exited ${impactRun.exitCode}`;
-                errors.push(detail);
-            }
+            if (parsed.error) errors.push(parsed.error);
+            if (parsed.noMatch) hadNoMatch = true;
+            for (const s of parsed.suggestions) suggestions.push(s);
         }
     }
 
@@ -362,7 +436,71 @@ export default async function (
                 }
             } else if (callersRun.exitCode !== 0) {
                 const detail = callersRun.stderr.trim() || callersRun.stdout.trim() || `callers exited ${callersRun.exitCode}`;
+                if (isNoMatchError(detail)) hadNoMatch = true;
                 errors.push(detail);
+            }
+        }
+    }
+
+    if (!anySuccess && hadNoMatch) {
+        const suggestFn = (ctx.fns.codeSafety as {
+            suggestTargets?: (o: {
+                workspace?: string;
+                query?: string;
+                limit?: number;
+            }) => Promise<types.codeSafety.TargetSuggestion[]>;
+        })?.suggestTargets;
+
+        let indexedCandidates: types.codeSafety.TargetSuggestion[] = [];
+        if (typeof suggestFn === "function") {
+            try {
+                indexedCandidates = await suggestFn({ workspace, query: target, limit: 12 });
+            } catch {
+                // Optional target autocomplete lookup failed; fall back to Wingbox suggestions.
+                indexedCandidates = [];
+            }
+        }
+
+        const exactMatches = findExactBasenameMatches(target, indexedCandidates);
+        if (exactMatches.length === 1 && exactMatches[0] !== resolved.impactTarget) {
+            const retryPath = exactMatches[0]!;
+            const retryRun = await runCli(
+                bin.cmd,
+                ["impact", retryPath, String(depth), "--root", workspace, "--json"],
+                spawnEnv,
+                timeoutMs,
+            );
+            const retryParsed = parseImpactRun(retryRun);
+            if (retryParsed.ok) {
+                anySuccess = true;
+                normalizedTarget = retryPath;
+                directCount = retryParsed.directCount;
+                totalCount = retryParsed.totalCount;
+                impactedFiles = retryParsed.impactedFiles;
+                errors.length = 0;
+                suggestions.length = 0;
+            }
+        }
+
+        if (!anySuccess) {
+            const merged = new Set<string>();
+            for (const m of exactMatches) merged.add(m);
+            for (const c of indexedCandidates) {
+                if (merged.size >= 12) break;
+                merged.add(c.target);
+            }
+            for (const s of suggestions) {
+                if (merged.size >= 12) break;
+                merged.add(s);
+            }
+            suggestions.length = 0;
+            for (const item of merged) suggestions.push(item);
+
+            errors.length = 0;
+            if (suggestions.length > 0) {
+                errors.push(`Multiple matches for "${target}".`);
+            } else {
+                errors.push(`No matching file or symbol found for "${target}".`);
             }
         }
     }
@@ -371,7 +509,7 @@ export default async function (
     return cacheImpact(ctx, {
         ok: anySuccess,
         target,
-        normalizedTarget: resolved.normalized,
+        normalizedTarget,
         workspace,
         depth,
         dispatchRoots,

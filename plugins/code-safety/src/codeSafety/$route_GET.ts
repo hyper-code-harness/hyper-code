@@ -268,6 +268,18 @@ export default async function (
         ? renderProgressCard(ctx, running)
         : renderFindingsFragment(ctx, lastGate, wasCancelled, status);
 
+    const targetsUrl = workspaceVal
+        ? `/codeSafety/targets?workspace=${encodeURIComponent(workspaceVal)}`
+        : "/codeSafety/targets";
+    const targetCombo = [
+        `<div class="cs-target-combo">`,
+        `<label for="cs-target-input" class="cs-sr-only">File path or symbol</label>`,
+        `<input id="cs-target-input" class="w-input" data-width="fill" data-mono data-field="target" name="target" type="text" value="" placeholder="src/agent/run.ts or ctx.fns.codeSafety.gate" required autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" role="combobox" aria-autocomplete="list" aria-controls="cs-target-listbox" aria-expanded="false" hx-get="${esc(targetsUrl)}" hx-trigger="input changed delay:120ms, focus" hx-target="#cs-target-listbox" hx-swap="innerHTML" hx-include="this">`,
+        `<div id="cs-target-listbox" class="cs-target-listbox" role="listbox" aria-label="Suggested targets" hidden></div>`,
+        `<span id="cs-target-status" class="cs-sr-only" role="status" aria-live="polite" aria-atomic="true"></span>`,
+        `</div>`,
+    ].join("");
+
     const impactForm = w.form({
         form: "code-safety-impact",
         post: "/codeSafety/impact",
@@ -276,14 +288,7 @@ export default async function (
         layout: "row",
         ...(workspaceVal ? { vals: { workspace: workspaceVal } } : {}),
         body: [
-            w.input({
-                name: "target",
-                label: "File path or symbol",
-                placeholder: "src/agent/run.ts or ctx.fns.codeSafety.gate",
-                required: true,
-                mono: true,
-                autocomplete: "off",
-            }),
+            targetCombo,
             w.input({
                 name: "depth",
                 type: "number",
@@ -304,7 +309,7 @@ export default async function (
     });
 
     const impactInitial = lastImpact
-        ? renderCachedImpact(ctx, lastImpact)
+        ? renderCachedImpact(ctx, lastImpact, workspaceVal)
         : w.empty({
             title: "Blast-radius lookup",
             icon: "graph",
@@ -316,7 +321,7 @@ export default async function (
         icon: "graph",
         body: w.box({
             mix: { layout: "stack", gap: "s3" },
-            body: `${impactForm}<div id="code-safety-impact">${impactInitial}</div>`,
+            body: `${impactForm}<div id="code-safety-impact">${impactInitial}</div><script src="/codeSafety/targets.js" defer></script>`,
         }),
     });
 
@@ -939,9 +944,61 @@ function renderFindingsFragment(
 function renderCachedImpact(
     ctx: Context,
     impact: types.codeSafety.ImpactResult,
+    workspace: string,
 ): string {
     const w = ctx.fns.w;
     const esc = (value: unknown): string => w.escape({ text: value });
+    const isNoMatch = !impact.ok && (
+        impact.suggestions.length > 0
+        || /no[-_\s]?match|no matching file or symbol|multiple matches/i.test(impact.error ?? "")
+    );
+    if (isNoMatch && impact.suggestions.length > 0) {
+        const title = impact.suggestions.length === 1
+            ? `Suggested match for ${impact.target} — pick a target:`
+            : `Multiple matches for ${impact.target} — pick a target:`;
+        const pickButtons = impact.suggestions.map((suggestion) =>
+            w.button({
+                label: suggestion,
+                icon: "file-code",
+                size: "sm",
+                marks: { action: "pick-impact-target" },
+                title: `Analyze impact for ${suggestion}`,
+                attrs: { "data-pick-target": suggestion },
+                action: {
+                    post: "/codeSafety/impact",
+                    vals: {
+                        target: suggestion,
+                        depth: impact.depth,
+                        ...(workspace ? { workspace } : {}),
+                    },
+                    target: "#code-safety-impact",
+                    swap: "innerHTML",
+                },
+            }),
+        ).join("");
+        return w.card({
+            title,
+            icon: "magnifying-glass",
+            actions: w.badge({ text: `${impact.suggestions.length} matches`, tone: "info" }),
+            body: w.box({
+                mix: { layout: "stack", gap: "s2" },
+                body: [
+                    w.box({
+                        mix: { text: "small", ink: "muted" },
+                        body: esc("Select an exact file path or symbol below to run blast-radius and callers analysis."),
+                    }),
+                    `<div class="cs-pick-targets">${pickButtons}</div>`,
+                ].join(""),
+            }),
+        });
+    }
+    if (isNoMatch) {
+        return w.empty({
+            title: "No matching target found",
+            icon: "magnifying-glass",
+            hint: `No matching file or symbol found for "${impact.target}".`,
+        });
+    }
     if (!impact.ok && impact.error) {
         return w.empty({
             title: `Impact error for ${impact.target}`,

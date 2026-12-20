@@ -12,6 +12,8 @@ import routeInvestigatePost from "./$route_investigate_POST";
 import routeTogglePost from "./$route_toggle_POST";
 import routeMapGet from "./$route_map_GET";
 import routeMapPost from "./$route_map_POST";
+import routeTargetsGet from "./$route_targets_GET";
+import suggestTargets from "./suggestTargets";
 import chatBadge from "./$chatbadge_safety";
 import chatCard from "./$chatcard_controls";
 import widget from "./$widget_safety";
@@ -257,6 +259,7 @@ function makeCtx(options: {
     gate?: (opts: Record<string, unknown>) => Promise<MockGateResult>;
     startGate?: (opts: Record<string, unknown>) => Promise<{ started: boolean; running: MockRunningGate; throttled?: boolean }>;
     impact?: (opts: Record<string, unknown>) => Promise<MockImpactResult>;
+    suggestTargets?: (opts: Record<string, unknown>) => Promise<Array<{ target: string; kind: "file" | "symbol" | "finding"; meta?: string }>>;
     toggleGuard?: (opts: Record<string, unknown>) => Promise<{ guardWrites: boolean; scanStarted?: boolean; running?: MockRunningGate }>;
     guardWritesSetting?: boolean;
     sessionList?: () => Promise<Array<{ workspaceDir?: string; workspaceHost?: string }>>;
@@ -384,6 +387,8 @@ function makeCtx(options: {
                     ],
                     suggestions: [],
                 })),
+                suggestTargets: options.suggestTargets ?? (async (o: { workspace?: string; query?: string; q?: string; limit?: number }) =>
+                    suggestTargets(ctx as unknown as Context, null, o)),
             },
         },
     };
@@ -2125,5 +2130,215 @@ describe("3D Surfaces & Layers Map routes and UI", () => {
         expect(css).toContain('.cs-view-tab[aria-current="page"]::after');
         expect(css).toContain(".cs-map-frame");
         expect(css).not.toMatch(/\.cs-map-frame\s*\{[^}]*overflow\s*:\s*hidden/);
+    });
+});
+
+describe("Impact target autocomplete and disambiguation", () => {
+    test("GET /codeSafety renders accessible combobox wired to /codeSafety/targets without inline onclick", async () => {
+        const ws = "/tmp/demo-combo-ws";
+        const ctx = makeCtx({
+            projectList: async () => [{ defaultDir: ws, defaultHost: "" }],
+            status: async () => ({
+                ...sampleStatus(sampleGate({ workspace: ws })),
+                workspace: ws,
+            }),
+        });
+        const page = await expectPage(routeGet(ctx, null, {
+            req: new Request(`http://127.0.0.1:3010/codeSafety?workspace=${encodeURIComponent(ws)}`),
+        }));
+
+        expect(page.main).toContain('role="combobox"');
+        expect(page.main).toContain('aria-autocomplete="list"');
+        expect(page.main).toContain('aria-controls="cs-target-listbox"');
+        expect(page.main).toContain('aria-expanded="false"');
+        expect(page.main).toContain('autocomplete="off"');
+        expect(page.main).toContain('autocorrect="off"');
+        expect(page.main).toContain('autocapitalize="none"');
+        expect(page.main).toContain('spellcheck="false"');
+        expect(page.main).toContain(`hx-get="/codeSafety/targets?workspace=${encodeURIComponent(ws)}"`);
+        expect(page.main).toContain('hx-trigger="input changed delay:120ms, focus"');
+        expect(page.main).toContain('hx-target="#cs-target-listbox"');
+        expect(page.main).toContain('id="cs-target-listbox" class="cs-target-listbox" role="listbox"');
+        expect(page.main).toContain('<script src="/codeSafety/targets.js" defer></script>');
+        expect(page.main).not.toContain("onclick=");
+
+        const css = readFileSync(join(import.meta.dir, "$style_code-safety.css"), "utf8");
+        expect(css).toContain(".cs-target-combo");
+        expect(css).toContain(".cs-target-listbox");
+        expect(css).toContain(".cs-target-option");
+        expect(css).toContain(".cs-pick-targets");
+
+        const scriptSrc = readFileSync(join(import.meta.dir, "$script_targets.js"), "utf8");
+        expect(scriptSrc).toContain("isComposing");
+        expect(scriptSrc).toContain("keyCode === 229");
+        expect(scriptSrc).toContain("aria-activedescendant");
+        const built = await Bun.build({
+            entrypoints: [join(import.meta.dir, "$script_targets.js")],
+            target: "browser",
+            format: "iife",
+        });
+        expect(built.success).toBe(true);
+    });
+
+    test("GET /codeSafety/targets rejects unregistered workspace with HTTP 400", async () => {
+        const ctx = makeCtx({
+            projectList: async () => [{ defaultDir: "/tmp/allowed-ws", defaultHost: "" }],
+        });
+        const res = await routeTargetsGet(ctx, null, {
+            req: new Request("http://127.0.0.1:3010/codeSafety/targets?workspace=/etc/unregistered&q=run"),
+        });
+        expect(res.status).toBe(400);
+        expect(await res.text()).toContain("Invalid workspace");
+    });
+
+    test("GET /codeSafety/targets returns ranked listbox options, prioritizes findings, and supports q and target params", async () => {
+        const ws = mkdtempSync(join(tmpdir(), "cs-targets-route-"));
+        try {
+            mkdirSync(join(ws, ".wingbox"), { recursive: true });
+            writeFileSync(
+                join(ws, ".wingbox", "index.sexp"),
+                [
+                    "; --- paths ---",
+                    "(paths",
+                    "  (src",
+                    "    (ui",
+                    "      (hc1 navMenu)",
+                    "    )",
+                    "    (agent",
+                    "      (hc2 run)",
+                    "    )",
+                    "  )",
+                    ")",
+                    "; --- nodes ---",
+                    '(node hc1 ts "Nav menu")',
+                    '(node hc2 ts "Agent run")',
+                    "; --- entities ---",
+                    "(fn hc1 navMenu 5 :eid 12345678)",
+                    "(export hc1 (navMenu))",
+                ].join("\n"),
+                "utf8",
+            );
+
+            const ctx = makeCtx({
+                projectList: async () => [{ defaultDir: ws, defaultHost: "" }],
+                byWorkspace: {
+                    [ws]: sampleGate({
+                        workspace: ws,
+                        findings: [{
+                            ruleId: "SEC001",
+                            family: "security",
+                            severity: "error",
+                            file: "src/ui/navMenu.ts",
+                            line: 12,
+                            message: "Issue",
+                        }],
+                    }),
+                },
+            });
+
+            const res1 = await routeTargetsGet(ctx, null, {
+                req: new Request(`http://127.0.0.1:3010/codeSafety/targets?workspace=${encodeURIComponent(ws)}&q=navMenu`),
+            });
+            expect(res1.status).toBe(200);
+            const html1 = await res1.text();
+            expect(html1).toContain('role="option"');
+            expect(html1).toContain('data-target="src/ui/navMenu.ts"');
+            expect(html1).toContain('data-kind="finding"');
+            expect(html1).toContain('data-target="src/ui/navMenu::navMenu"');
+            expect(html1).toContain('data-kind="symbol"');
+            expect(html1.indexOf('data-target="src/ui/navMenu.ts"')).toBeLessThan(
+                html1.indexOf('data-target="src/ui/navMenu::navMenu"'),
+            );
+
+            const res2 = await routeTargetsGet(ctx, null, {
+                req: new Request(`http://127.0.0.1:3010/codeSafety/targets?workspace=${encodeURIComponent(ws)}&target=run`),
+            });
+            expect(res2.status).toBe(200);
+            const html2 = await res2.text();
+            expect(html2).toContain('data-target="src/agent/run.ts"');
+
+            const res3 = await routeTargetsGet(ctx, null, {
+                req: new Request(`http://127.0.0.1:3010/codeSafety/targets?workspace=${encodeURIComponent(ws)}&q=${encodeURIComponent("<noMatch>")}`),
+            });
+            expect(res3.status).toBe(200);
+            const html3 = await res3.text();
+            expect(html3).toContain("No matching targets");
+            expect(html3).toContain("&lt;noMatch&gt;");
+            expect(html3).not.toContain("<noMatch>");
+        } finally {
+            rmSync(ws, { recursive: true, force: true });
+        }
+    });
+
+    test("POST /codeSafety/impact renders calm multi-match picker buttons and neutral no-match message", async () => {
+        const ws = "/tmp/demo-repo";
+        const multiCtx = makeCtx({
+            projectList: async () => [{ defaultDir: ws, defaultHost: "" }],
+            impact: async () => ({
+                ok: false,
+                target: "run.ts",
+                normalizedTarget: "run.ts",
+                workspace: ws,
+                depth: 2,
+                dispatchRoots: ["ctx.fns"],
+                dispatchRootsInConfig: true,
+                directCount: 0,
+                totalCount: 0,
+                impactedFiles: [],
+                callers: [],
+                suggestions: ["src/agent/run.ts", "src/jobs/run.ts"],
+                error: 'Multiple matches for "run.ts".',
+            }),
+        });
+
+        const multiRes = await routeImpactPost(multiCtx, null, {
+            req: new Request("http://127.0.0.1:3010/codeSafety/impact", {
+                method: "POST",
+                headers: { "content-type": "application/x-www-form-urlencoded" },
+                body: `target=run.ts&depth=2&workspace=${encodeURIComponent(ws)}`,
+            }),
+        });
+        expect(multiRes.status).toBe(200);
+        const multiHtml = await multiRes.text();
+        expect(multiHtml).toContain("Multiple matches for run.ts — pick a target:");
+        expect(multiHtml).toContain('data-pick-target="src/agent/run.ts"');
+        expect(multiHtml).toContain('data-pick-target="src/jobs/run.ts"');
+        expect(multiHtml).toContain('hx-post="/codeSafety/impact"');
+        expect(multiHtml).toContain('hx-target="#code-safety-impact"');
+        expect(multiHtml).not.toContain('data-tone="danger"');
+        expect(multiHtml).not.toContain("impact: no-match");
+
+        const noneCtx = makeCtx({
+            projectList: async () => [{ defaultDir: ws, defaultHost: "" }],
+            impact: async () => ({
+                ok: false,
+                target: "ghost.ts",
+                normalizedTarget: "ghost.ts",
+                workspace: ws,
+                depth: 2,
+                dispatchRoots: ["ctx.fns"],
+                dispatchRootsInConfig: true,
+                directCount: 0,
+                totalCount: 0,
+                impactedFiles: [],
+                callers: [],
+                suggestions: [],
+                error: "impact: no-match",
+            }),
+        });
+
+        const noneRes = await routeImpactPost(noneCtx, null, {
+            req: new Request("http://127.0.0.1:3010/codeSafety/impact", {
+                method: "POST",
+                headers: { "content-type": "application/x-www-form-urlencoded" },
+                body: `target=ghost.ts&workspace=${encodeURIComponent(ws)}`,
+            }),
+        });
+        expect(noneRes.status).toBe(200);
+        const noneHtml = await noneRes.text();
+        expect(noneHtml).toContain("No matching target found");
+        expect(noneHtml).toContain('No matching file or symbol found for &quot;ghost.ts&quot;.');
+        expect(noneHtml).not.toContain('data-tone="danger"');
+        expect(noneHtml).not.toContain("impact: no-match");
     });
 });

@@ -84,6 +84,68 @@ export default async function (
         });
     }
 
+    const isNoMatch = !result.ok && (
+        result.suggestions.length > 0
+        || /no[-_\s]?match|no matching file or symbol|multiple matches/i.test(result.error ?? "")
+    );
+
+    if (isNoMatch && result.suggestions.length > 0) {
+        const title = result.suggestions.length === 1
+            ? `Suggested match for ${result.target} — pick a target:`
+            : `Multiple matches for ${result.target} — pick a target:`;
+        const pickButtons = result.suggestions.map((suggestion) =>
+            w.button({
+                label: suggestion,
+                icon: "file-code",
+                size: "sm",
+                marks: { action: "pick-impact-target" },
+                title: `Analyze impact for ${suggestion}`,
+                attrs: { "data-pick-target": suggestion },
+                action: {
+                    post: "/codeSafety/impact",
+                    vals: {
+                        target: suggestion,
+                        depth: result.depth,
+                        ...(workspace ? { workspace } : {}),
+                    },
+                    target: "#code-safety-impact",
+                    swap: "innerHTML",
+                },
+            }),
+        ).join("");
+        const disambigCard = w.card({
+            title,
+            icon: "magnifying-glass",
+            actions: w.badge({ text: `${result.suggestions.length} matches`, tone: "info" }),
+            body: w.box({
+                mix: { layout: "stack", gap: "s2" },
+                body: [
+                    w.box({
+                        mix: { text: "small", ink: "muted" },
+                        body: esc("Select an exact file path or symbol below to run blast-radius and callers analysis."),
+                    }),
+                    `<div class="cs-pick-targets">${pickButtons}</div>`,
+                ].join(""),
+            }),
+        });
+        return new Response(disambigCard, {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+        });
+    }
+
+    if (isNoMatch && result.suggestions.length === 0) {
+        const noMatchHtml = w.empty({
+            title: "No matching target found",
+            icon: "magnifying-glass",
+            hint: `No matching file or symbol found for "${result.target}".`,
+        });
+        return new Response(noMatchHtml, {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+        });
+    }
+
     const targetDisplay = result.normalizedTarget || result.target;
     const targetRow = w.box({
         mix: { layout: "row", gap: "s2", align: "center", text: "small", ink: "muted" },

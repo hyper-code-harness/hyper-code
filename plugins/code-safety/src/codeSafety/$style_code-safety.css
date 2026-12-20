@@ -288,7 +288,19 @@
   flex: 1 1 12rem;
 }
 
-/* Impact & Callers Lookup form: wide target input, compact depth input, non-wrapping button. */
+/* Impact & Callers Lookup form: wide target combobox, compact depth input, non-wrapping button. */
+.w-page[data-page="code-safety"] .cs-sr-only {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  inline-size: 1px !important;
+  block-size: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
 .w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] {
   display: flex;
   flex-wrap: wrap;
@@ -297,10 +309,128 @@
   min-inline-size: 0;
 }
 
-.w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] .w-input[name="target"] {
+.w-page[data-page="code-safety"] .cs-target-combo {
+  position: relative;
   flex: 1 1 14rem;
-  inline-size: auto;
   min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] .cs-target-combo .w-input[name="target"] {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
+}
+
+.w-page[data-page="code-safety"] .cs-target-listbox {
+  position: absolute;
+  inset-block-start: calc(100% + var(--w-s1));
+  inset-inline: 0;
+  z-index: var(--w-layer-popup, 50);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-block-size: min(18rem, 45dvh);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: var(--w-s1);
+  background: var(--w-surface-raised, var(--w-surface-document));
+  border: var(--w-rule);
+  border-radius: var(--w-radius-item);
+  box-shadow: var(--w-shadow-popup, var(--w-shadow-raised));
+  box-sizing: border-box;
+}
+
+.w-page[data-page="code-safety"] .cs-target-listbox[hidden] {
+  display: none;
+}
+
+.w-page[data-page="code-safety"] .cs-target-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--w-s2);
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 2rem;
+  padding: var(--w-s1) var(--w-s2);
+  border: 0;
+  border-radius: calc(var(--w-radius-item) - 2px);
+  background: transparent;
+  color: var(--w-ink);
+  font-family: var(--w-mono);
+  font-size: var(--w-text-small);
+  line-height: var(--w-line-ui);
+  text-align: start;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.w-page[data-page="code-safety"] .cs-target-option:hover,
+.w-page[data-page="code-safety"] .cs-target-option[data-active] {
+  background: var(--w-hover);
+}
+
+.w-page[data-page="code-safety"] .cs-target-option[data-active] {
+  outline: var(--w-focus-width, 2px) solid var(--w-focus);
+  outline-offset: -2px;
+}
+
+.w-page[data-page="code-safety"] .cs-target-option-text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] .cs-target-option-meta {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 var(--w-s1);
+  border: var(--w-rule);
+  border-radius: var(--w-radius-round);
+  color: var(--w-ink-muted);
+  font-family: inherit;
+  font-size: var(--w-text-small);
+  line-height: 1.4;
+}
+
+.w-page[data-page="code-safety"] .cs-target-option-meta[data-kind="finding"] {
+  color: var(--w-warning);
+  border-color: color-mix(in oklab, var(--w-warning) 45%, var(--w-border));
+}
+
+.w-page[data-page="code-safety"] .cs-target-option-meta[data-kind="symbol"] {
+  color: var(--w-link);
+  border-color: color-mix(in oklab, var(--w-link) 35%, var(--w-border));
+}
+
+.w-page[data-page="code-safety"] .cs-target-empty {
+  padding: var(--w-s2);
+  color: var(--w-ink-muted);
+  font-size: var(--w-text-small);
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+@media (pointer: coarse) {
+  .w-page[data-page="code-safety"] .cs-target-option {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .w-page[data-page="code-safety"] .cs-target-option[data-active] {
+    background: Highlight;
+    color: HighlightText;
+    outline-color: Highlight;
+  }
 }
 
 .w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] .w-input[name="depth"] {
@@ -313,6 +443,22 @@
 .w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] .w-btn {
   flex: 0 0 auto;
   white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] .cs-pick-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--w-s2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] .cs-pick-targets .w-btn {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  font-family: var(--w-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Tighter page gutter on very narrow viewports so content stays comfortable. */

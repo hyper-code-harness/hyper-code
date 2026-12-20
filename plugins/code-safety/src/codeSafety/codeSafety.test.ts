@@ -14,6 +14,7 @@ import createIssue from "./createIssue";
 import investigate from "./investigate";
 import toggleGuard from "./toggleGuard";
 import buildMap from "./buildMap";
+import suggestTargets from "./suggestTargets";
 import validateWorkspace from "./validateWorkspace";
 import promptAugment from "./$hook_agent.promptAugment";
 import settingEnabled from "./$setting_enabled";
@@ -113,6 +114,7 @@ function makeCtx(opts?: {
             investigate: async (o: Parameters<typeof investigate>[2]) => investigate(ctx, null, o),
             toggleGuard: async (o?: Parameters<typeof toggleGuard>[2]) => toggleGuard(ctx, null, o),
             buildMap: async (o?: Parameters<typeof buildMap>[2]) => buildMap(ctx, null, o),
+            suggestTargets: async (o?: Parameters<typeof suggestTargets>[2]) => suggestTargets(ctx, null, o),
         },
     };
     return ctx;
@@ -981,6 +983,153 @@ esac`,
         expect(res.callers[0]?.file).toBe("src/agent/workerLoop.ts");
         expect(res.callers[0]?.line).toBe(42);
     });
+
+    test("auto-resolves a single exact basename match when wingbox impact returns no-match", async () => {
+        const dir = makeTempDir("cs-impact-autoresolve-");
+        const ws = join(dir, "ws");
+        mkdirSync(join(ws, ".wingbox"), { recursive: true });
+        writeFileSync(
+            join(ws, ".wingbox", "index.sexp"),
+            [
+                "; --- paths ---",
+                "(paths",
+                "  (src",
+                "    (ui",
+                "      (hc1 navMenu)",
+                "      (hc2 layout)",
+                "    )",
+                "  )",
+                ")",
+                "; --- nodes ---",
+                '(node hc1 ts "Nav menu" :naming camelCase)',
+                '(node hc2 ts "Layout" :naming camelCase)',
+                "; --- entities ---",
+                "(fn hc1 navMenu 5 :eid abc12345)",
+            ].join("\n"),
+            "utf8",
+        );
+
+        const fakeBin = makeFakeWingboxScript(
+            dir,
+            "wingbox",
+            `if [ "$1" = "impact" ]; then
+  if [ "$2" = "src/ui/navMenu.ts" ]; then
+    echo '{"impact":[{"file":"src/ui/navMenu.ts","direct":1,"total":2,"rows":[{"file":"src/ui/layout.ts","depth":1,"via":"calls","through":null}]}]}'
+    exit 0
+  fi
+  echo '{"impact":[{"file":"'"$2"'","error":"no-match"}]}'
+  exit 0
+fi`,
+        );
+
+        const ctx = makeCtx({
+            root: ws,
+            resolveBinResult: {
+                available: true,
+                cmd: [fakeBin],
+                display: fakeBin,
+                source: "setting",
+                version: "0.26.3",
+            },
+        });
+
+        const res = await impact(ctx, null, { target: "navMenu.ts", depth: 2 });
+        expect(res.ok).toBe(true);
+        expect(res.target).toBe("navMenu.ts");
+        expect(res.normalizedTarget).toBe("src/ui/navMenu.ts");
+        expect(res.directCount).toBe(1);
+        expect(res.impactedFiles[0]?.file).toBe("src/ui/layout.ts");
+        expect(res.error).toBeUndefined();
+    });
+
+    test("returns ranked multi-match suggestions instead of raw no-match when multiple files share a basename", async () => {
+        const dir = makeTempDir("cs-impact-multi-");
+        const ws = join(dir, "ws");
+        mkdirSync(join(ws, ".wingbox"), { recursive: true });
+        writeFileSync(
+            join(ws, ".wingbox", "index.sexp"),
+            [
+                "; --- paths ---",
+                "(paths",
+                "  (src",
+                "    (agent",
+                "      (hc1 run)",
+                "    )",
+                "    (jobs",
+                "      (hc2 run)",
+                "    )",
+                "  )",
+                ")",
+                "; --- nodes ---",
+                '(node hc1 ts "Agent run")',
+                '(node hc2 ts "Jobs run")',
+            ].join("\n"),
+            "utf8",
+        );
+
+        const fakeBin = makeFakeWingboxScript(
+            dir,
+            "wingbox",
+            `echo '{"impact":[{"file":"'"$2"'","error":"no-match"}]}'
+exit 0`,
+        );
+
+        const ctx = makeCtx({
+            root: ws,
+            resolveBinResult: {
+                available: true,
+                cmd: [fakeBin],
+                display: fakeBin,
+                source: "setting",
+                version: "0.26.3",
+            },
+        });
+
+        const res = await impact(ctx, null, { target: "run.ts", depth: 2 });
+        expect(res.ok).toBe(false);
+        expect(res.suggestions).toEqual(["src/jobs/run.ts", "src/agent/run.ts"]);
+        expect(res.error).toContain("Multiple matches");
+        expect(res.error).not.toContain("impact: no-match");
+    });
+
+    test("returns clean no-match error when zero candidates match", async () => {
+        const dir = makeTempDir("cs-impact-none-");
+        const ws = join(dir, "ws");
+        mkdirSync(join(ws, ".wingbox"), { recursive: true });
+        writeFileSync(
+            join(ws, ".wingbox", "index.sexp"),
+            [
+                "; --- paths ---",
+                '(def hc1 "src/agent/run")',
+                "; --- nodes ---",
+                '(node hc1 ts "Agent run")',
+            ].join("\n"),
+            "utf8",
+        );
+
+        const fakeBin = makeFakeWingboxScript(
+            dir,
+            "wingbox",
+            `echo '{"impact":[{"file":"'"$2"'","error":"no-match"}]}'
+exit 0`,
+        );
+
+        const ctx = makeCtx({
+            root: ws,
+            resolveBinResult: {
+                available: true,
+                cmd: [fakeBin],
+                display: fakeBin,
+                source: "setting",
+                version: "0.26.3",
+            },
+        });
+
+        const res = await impact(ctx, null, { target: "doesNotExist.ts", depth: 2 });
+        expect(res.ok).toBe(false);
+        expect(res.suggestions).toEqual([]);
+        expect(res.error).toBe('No matching file or symbol found for "doesNotExist.ts".');
+    });
 });
 
 describe("checkEdit", () => {
@@ -1563,5 +1712,123 @@ sleep 10`,
         expect(res.exitCode).toBeNull();
         expect(res.error).toContain("timed out");
         expect(elapsed).toBeLessThan(2_000);
+    });
+});
+
+describe("suggestTargets", () => {
+    test("parses .wingbox/index.sexp paths, nested trees, and symbols, prioritizes findings, and caches index", async () => {
+        const ws = makeTempDir("cs-suggest-");
+        mkdirSync(join(ws, ".wingbox"), { recursive: true });
+        writeFileSync(
+            join(ws, ".wingbox", "index.sexp"),
+            [
+                "; Code Graph",
+                "; --- paths ---",
+                '(def hc1 "plugins/code-safety/src/codeSafety/$route_GET")',
+                "(paths",
+                "  (src",
+                "    (ui",
+                "      (hc2 navMenu)",
+                "      (hc3 navMenu.test)",
+                "    )",
+                "    (agent",
+                "      (hc4 run)",
+                "    )",
+                "  )",
+                ")",
+                "; --- nodes ---",
+                '(node hc1 ts "Route GET")',
+                '(node hc2 ts "Nav menu")',
+                '(node hc3 ts "Nav menu test")',
+                '(node hc4 ts "Agent run")',
+                "; --- entities ---",
+                "(fn hc2 renderNavMenu 12 :eid 11111111)",
+                "(export hc2 (navMenu renderNavMenu))",
+                "(fn hc4 runAgent 8 :eid 22222222)",
+                "; --- edges ---",
+                "(calls hc1 hc2::navMenu :lines 10)",
+            ].join("\n"),
+            "utf8",
+        );
+
+        const ctx = makeCtx({ root: ws });
+        ctx.state.codeSafety = {
+            byWorkspace: {
+                [ws]: {
+                    ok: false,
+                    status: "fail",
+                    workspace: ws,
+                    ranAt: "2026-12-20T12:00:00.000Z",
+                    elapsedMs: 100,
+                    failOn: "error",
+                    base: null,
+                    checksRun: ["arch"],
+                    checkedFiles: 4,
+                    counts: { total: 2, error: 2, warning: 0, info: 0 },
+                    findingsByFamily: { arch: 2 },
+                    findings: [
+                        {
+                            ruleId: "ARCH001",
+                            family: "arch",
+                            severity: "error",
+                            file: "src/agent/run.ts",
+                            line: 10,
+                            message: "Layer violation",
+                        },
+                        {
+                            ruleId: "ARCH002",
+                            family: "arch",
+                            severity: "error",
+                            file: "src/agent/run.ts",
+                            line: 22,
+                            message: "Another violation",
+                        },
+                    ],
+                    quality: null,
+                    deadCount: 0,
+                    exitCode: 1,
+                },
+            },
+        };
+
+        // Empty query returns prioritized finding files first + defaults (<= 8)
+        const defaults = await suggestTargets(ctx, null, { workspace: ws });
+        expect(defaults.length).toBeGreaterThan(0);
+        expect(defaults.length).toBeLessThanOrEqual(8);
+        expect(defaults[0]).toEqual({
+            target: "src/agent/run.ts",
+            kind: "finding",
+            meta: "2 errors",
+        });
+
+        // Case-insensitive query returns file + symbol matches and ranks non-test above test
+        const navMatches = await suggestTargets(ctx, null, { workspace: ws, query: "NAVMENU" });
+        expect(navMatches.map((m) => m.target)).toContain("src/ui/navMenu.ts");
+        expect(navMatches.map((m) => m.target)).toContain("src/ui/navMenu::renderNavMenu");
+        expect(navMatches.map((m) => m.target)).toContain("src/ui/navMenu::navMenu");
+        const srcIdx = navMatches.findIndex((m) => m.target === "src/ui/navMenu.ts");
+        const testIdx = navMatches.findIndex((m) => m.target === "src/ui/navMenu.test.ts");
+        expect(srcIdx).toBeGreaterThanOrEqual(0);
+        expect(testIdx).toBeGreaterThan(srcIdx);
+
+        // Cache entry is reused across calls without rebuilding
+        const cacheRecord1 = ctx.state.codeSafety.targetIndexByWorkspace?.[ws];
+        expect(cacheRecord1).toBeDefined();
+        const builtAt1 = cacheRecord1!.builtAt;
+        const second = await suggestTargets(ctx, null, { workspace: ws, q: "route_get" });
+        expect(second[0]?.target).toBe("plugins/code-safety/src/codeSafety/$route_GET.ts");
+        expect(ctx.state.codeSafety.targetIndexByWorkspace?.[ws]?.builtAt).toBe(builtAt1);
+    });
+
+    test("falls back to bounded directory scan when .wingbox/index.sexp is absent", async () => {
+        const ws = makeTempDir("cs-suggest-fallback-");
+        mkdirSync(join(ws, "src", "billing"), { recursive: true });
+        mkdirSync(join(ws, "node_modules", "ignored-pkg"), { recursive: true });
+        writeFileSync(join(ws, "src", "billing", "invoice.ts"), "export const x = 1;\n", "utf8");
+        writeFileSync(join(ws, "node_modules", "ignored-pkg", "invoice.ts"), "export const y = 2;\n", "utf8");
+
+        const ctx = makeCtx({ root: ws });
+        const matches = await suggestTargets(ctx, null, { workspace: ws, query: "invoice" });
+        expect(matches).toEqual([{ target: "src/billing/invoice.ts", kind: "file", meta: "ts" }]);
     });
 });

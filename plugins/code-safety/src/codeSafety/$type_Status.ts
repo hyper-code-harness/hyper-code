@@ -20,6 +20,8 @@ export type Status = {
     hasConfig: boolean;
     /** Whether `.wingbox/index.sexp` exists in the workspace. */
     hasGraph: boolean;
+    /** Whether `.wingbox/map.html` exists inside the workspace `.wingbox/` directory. */
+    hasMap?: boolean;
     /** Active fail-on severity threshold. */
     failOn: "error" | "warning";
     /** Configured dispatch roots parsed from settings. */

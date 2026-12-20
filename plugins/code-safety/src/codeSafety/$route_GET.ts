@@ -1,4 +1,5 @@
-import { basename, dirname, resolve } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 /**
  * GET /codeSafety — renders the Code Safety dashboard with Wingbox status,
@@ -19,6 +20,8 @@ export default async function (
     const w = ctx.fns.w;
     const esc = (value: unknown): string => w.escape({ text: value });
     const url = new URL(opts.req.url);
+    const rawView = (url.searchParams.get("view") ?? "").trim().toLowerCase();
+    const activeView: "overview" | "map" = rawView === "map" ? "map" : "overview";
     const rawRequestedWorkspace = (url.searchParams.get("workspace") ?? "").trim();
     let requestedWorkspace = "";
     if (rawRequestedWorkspace) {
@@ -67,9 +70,9 @@ export default async function (
     const lastGate = isCancelledGate(rawLastGate) ? null : rawLastGate;
     const lastImpact = cachedState?.lastImpact ?? null;
 
-    // Auto-start a non-blocking diff gate when Wingbox is ready and this workspace has
+    // Auto-start a non-blocking diff gate on Overview when Wingbox is ready and this workspace has
     // neither a cached/persisted result nor an explicit user cancellation.
-    if (status.enabled && status.available && !running && !lastGate && !wasCancelled && activeWorkspace) {
+    if (activeView === "overview" && status.enabled && status.available && !running && !lastGate && !wasCancelled && activeWorkspace) {
         const startGateFn = (ctx.fns.codeSafety as {
             startGate?: (o: { workspace?: string }) => Promise<{ started: boolean; running: types.codeSafety.RunningGate; throttled?: boolean }>;
         })?.startGate;
@@ -87,9 +90,13 @@ export default async function (
     }
 
     const knownWorkspaces = await collectKnownWorkspaces(ctx, activeWorkspace, cachedState);
-    const workspacePills = renderWorkspacePills(ctx, knownWorkspaces, activeWorkspace, cachedState);
+    const workspacePills = renderWorkspacePills(ctx, knownWorkspaces, activeWorkspace, cachedState, activeView);
 
     const workspaceVal = requestedWorkspace || activeWorkspace;
+    const hasMap = status.hasMap !== undefined
+        ? Boolean(status.hasMap)
+        : (activeWorkspace ? hasSafeMapFile(activeWorkspace) : false);
+    const viewTabs = renderViewTabs(ctx, activeView, workspaceVal, hasMap);
     const guardWrites = (status as types.codeSafety.Status & { guardWrites?: boolean }).guardWrites ?? false;
     const guardInputId = "code-safety-guard-input";
     const guardToggle = w.form({
@@ -243,6 +250,7 @@ export default async function (
                     { key: "Source", value: status.binSource },
                     { key: "Config", value: status.hasConfig ? "Present (.wingbox/config.yaml)" : "Missing (.wingbox/config.yaml)" },
                     { key: "Graph", value: status.hasGraph ? "Present (.wingbox/index.sexp)" : "Missing (.wingbox/index.sexp)" },
+                    { key: "3D Map", value: hasMap ? "Present (.wingbox/map.html)" : "Missing (.wingbox/map.html)" },
                 ],
             }),
             status.error
@@ -312,6 +320,10 @@ export default async function (
         }),
     });
 
+    const pageSections = activeView === "map"
+        ? [workspacePills, viewTabs, renderMapViewer(ctx, workspaceVal, hasMap, status)]
+        : [workspacePills, viewTabs, overviewStats, findingsSection, runtimeCard, impactCard];
+
     const body = w.page({
         page: "code-safety",
         title: "Code Safety",
@@ -319,7 +331,7 @@ export default async function (
         actions,
         body: w.box({
             mix: { layout: "stack", gap: "s4" },
-            body: [workspacePills, overviewStats, findingsSection, runtimeCard, impactCard].filter(Boolean).join(""),
+            body: pageSections.filter(Boolean).join(""),
         }),
     });
 
@@ -375,6 +387,7 @@ function renderWorkspacePills(
     workspaces: string[],
     activeWorkspace: string,
     cachedState: types.codeSafety.State | undefined,
+    activeView: "overview" | "map",
 ): string {
     if (workspaces.length <= 1) return "";
     const w = ctx.fns.w;
@@ -390,6 +403,7 @@ function renderWorkspacePills(
         const label = (baseCounts.get(base) ?? 0) > 1 && parent ? `${parent}/${base}` : base;
         const isCurrent = ws === activeWorkspace;
         const isRunning = Boolean(cachedState?.runningByWorkspace?.[ws]);
+        const viewSuffix = activeView === "map" ? "&view=map" : "";
         return w.button({
             label: isRunning ? `${label} (scanning)` : label,
             icon: isRunning ? "spinner" : "folder",
@@ -398,7 +412,7 @@ function renderWorkspacePills(
             title: ws,
             marks: { role: "workspace-pill" },
             attrs: isCurrent ? { "aria-current": "page" } : undefined,
-            action: { href: `/codeSafety?workspace=${encodeURIComponent(ws)}` },
+            action: { href: `/codeSafety?workspace=${encodeURIComponent(ws)}${viewSuffix}` },
         });
     });
 
@@ -409,6 +423,154 @@ function renderWorkspacePills(
             ...pills,
         ].join(""),
     })}</nav>`;
+}
+
+function hasSafeMapFile(workspace: string): boolean {
+    const wingboxDir = join(workspace, ".wingbox");
+    const mapPath = join(wingboxDir, "map.html");
+    if (!existsSync(wingboxDir) || !existsSync(mapPath)) return false;
+    try {
+        const realDir = realpathSync(wingboxDir);
+        const realMap = realpathSync(mapPath);
+        const rel = relative(realDir, realMap);
+        if (!rel || rel === "." || rel.startsWith("..") || isAbsolute(rel)) return false;
+        return statSync(realMap).isFile();
+    } catch {
+        // Unreadable or dangling symlink; treat map as absent.
+        return false;
+    }
+}
+
+function renderIcon(ctx: Context, name: string, size: 12 | 14 | 16 = 14): string {
+    const iconFn = (ctx.fns.w as { icon?: (o: { name: string; size?: 12 | 14 | 16 }) => string }).icon;
+    return typeof iconFn === "function" ? iconFn({ name, size }) : "";
+}
+
+function renderViewTabs(
+    ctx: Context,
+    activeView: "overview" | "map",
+    workspace: string,
+    hasMap: boolean,
+): string {
+    const esc = (value: unknown): string => ctx.fns.w.escape({ text: value });
+    const wsQuery = workspace ? `workspace=${encodeURIComponent(workspace)}` : "";
+    const overviewHref = wsQuery ? `/codeSafety?${wsQuery}` : "/codeSafety";
+    const mapHref = wsQuery ? `/codeSafety?${wsQuery}&view=map` : "/codeSafety?view=map";
+    const overviewCurrent = activeView === "overview" ? ' aria-current="page"' : "";
+    const mapCurrent = activeView === "map" ? ' aria-current="page"' : "";
+    const mapBadge = hasMap
+        ? ctx.fns.w.badge({ text: "Ready", tone: "success" })
+        : "";
+
+    return `<nav class="cs-view-tabs" aria-label="Code Safety views"><a class="cs-view-tab" data-view="overview" href="${esc(overviewHref)}"${overviewCurrent}>${renderIcon(ctx, "shield-check", 14)}<span>Overview</span></a><a class="cs-view-tab" data-view="map" href="${esc(mapHref)}"${mapCurrent}>${renderIcon(ctx, "cube", 14)}<span>3D Map</span>${mapBadge}</a></nav>`;
+}
+
+function renderMapViewer(
+    ctx: Context,
+    workspace: string,
+    hasMap: boolean,
+    status: types.codeSafety.Status,
+): string {
+    const w = ctx.fns.w;
+    const esc = (value: unknown): string => w.escape({ text: value });
+    const mapUrl = workspace
+        ? `/codeSafety/map?workspace=${encodeURIComponent(workspace)}`
+        : "/codeSafety/map";
+    const busyIndicator = `<span id="code-safety-map-busy" class="htmx-indicator" aria-live="polite">${w.spinner({ size: 16 })}</span>`;
+
+    if (hasMap) {
+        const rebuildBtn = w.button({
+            label: "Rebuild Map",
+            icon: "arrows-clockwise",
+            size: "sm",
+            marks: { action: "build-map" },
+            title: "Run wingbox build offline to refresh .wingbox/map.html",
+            attrs: {
+                "hx-indicator": "#code-safety-map-busy",
+                "hx-disabled-elt": "this",
+            },
+            action: {
+                post: "/codeSafety/map",
+                ...(workspace ? { vals: { workspace } } : {}),
+                target: "#code-safety-map-viewer",
+                swap: "outerHTML",
+            },
+        });
+        const fullscreenLink = `<a class="w-btn" data-tone="neutral" data-size="sm" data-action="open-map-fullscreen" href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" title="Open 3D Surfaces and Layers Map in a new browser tab">${renderIcon(ctx, "arrow-square-out", 14)}<span>Open fullscreen</span></a>`;
+        const card = w.card({
+            title: "3D Surfaces & Layers Map",
+            icon: "cube",
+            actions: `<div class="cs-map-toolbar">${busyIndicator}${rebuildBtn}${fullscreenLink}</div>`,
+            body: `<div class="cs-map-frame-wrap"><iframe class="cs-map-frame" src="${esc(mapUrl)}" title="Wingbox 3D Surfaces and Layers Map" loading="lazy"></iframe></div>`,
+        });
+        return `<div id="code-safety-map-viewer">${card}</div>`;
+    }
+
+    if (!status.enabled) {
+        const card = w.card({
+            title: "3D Surfaces & Layers Map",
+            icon: "cube",
+            actions: w.badge({ text: "DISABLED", tone: "warning" }),
+            body: w.empty({
+                title: "Code Safety is disabled",
+                icon: "shield-slash",
+                hint: "Enable codeSafety.enabled in Settings to build the interactive 3D map with Wingbox.",
+            }),
+        });
+        return `<div id="code-safety-map-viewer">${card}</div>`;
+    }
+
+    if (!status.available) {
+        const card = w.card({
+            title: "3D Surfaces & Layers Map",
+            icon: "cube",
+            actions: w.badge({ text: "SETUP REQUIRED", tone: "warning" }),
+            body: w.empty({
+                title: "Wingbox CLI not detected",
+                icon: "wrench",
+                hint: status.error ?? "Install wingbox on PATH or configure codeSafety.wingboxBin in Settings to run wingbox build.",
+            }),
+        });
+        return `<div id="code-safety-map-viewer">${card}</div>`;
+    }
+
+    const buildCta = w.button({
+        label: "Build 3D Map",
+        icon: "cube",
+        tone: "primary",
+        size: "sm",
+        marks: { action: "build-map" },
+        title: "Run wingbox build offline to generate .wingbox/map.html",
+        attrs: {
+            "hx-indicator": "#code-safety-map-busy",
+            "hx-disabled-elt": "this",
+        },
+        action: {
+            post: "/codeSafety/map",
+            ...(workspace ? { vals: { workspace } } : {}),
+            target: "#code-safety-map-viewer",
+            swap: "outerHTML",
+        },
+    });
+
+    const card = w.card({
+        title: "3D Surfaces & Layers Map",
+        icon: "cube",
+        actions: `<div class="cs-map-toolbar">${busyIndicator}${w.badge({ text: "NOT BUILT", tone: "neutral" })}</div>`,
+        body: w.box({
+            mix: { layout: "stack", gap: "s3", align: "center" },
+            body: [
+                w.empty({
+                    title: "3D Map not built yet",
+                    icon: "cube",
+                    hint: "Run wingbox build to generate the offline interactive 3D Surfaces and 3D Layers visualization (.wingbox/map.html).",
+                }),
+                buildCta,
+            ].join(""),
+        }),
+    });
+
+    return `<div id="code-safety-map-viewer">${card}</div>`;
 }
 
 function renderProgressCard(

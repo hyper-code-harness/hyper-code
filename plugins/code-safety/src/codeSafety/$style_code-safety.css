@@ -60,8 +60,98 @@
   white-space: nowrap;
 }
 
-.w-page[data-page="code-safety"] #code-safety-running:not(.htmx-request) {
+.w-page[data-page="code-safety"] #code-safety-running:not(.htmx-request),
+.w-page[data-page="code-safety"] #code-safety-map-busy:not(.htmx-request) {
   display: none;
+}
+
+/* Primary view navigation strip (Overview | 3D Map).
+   Uses semantic navigation links with aria-current="page" (not role="tablist")
+   and draws the active indicator with a border pseudo-element so it survives
+   Forced Colors Mode without shifting link dimensions. */
+.w-page[data-page="code-safety"] .cs-view-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: var(--w-s4);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  border-block-end: var(--w-rule);
+}
+
+.w-page[data-page="code-safety"] .cs-view-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--w-s2);
+  flex: 0 0 auto;
+  min-block-size: 2.5rem;
+  padding-inline: var(--w-s1);
+  color: var(--w-ink-muted);
+  font-size: var(--w-text-ui);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] .cs-view-tab:hover {
+  color: var(--w-ink);
+}
+
+.w-page[data-page="code-safety"] .cs-view-tab:focus-visible {
+  outline: var(--w-focus-width, 2px) solid var(--w-focus, currentColor);
+  outline-offset: 2px;
+  border-radius: var(--w-radius-item);
+}
+
+.w-page[data-page="code-safety"] .cs-view-tab[aria-current="page"] {
+  color: var(--w-ink);
+}
+
+.w-page[data-page="code-safety"] .cs-view-tab[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  border-block-end: 2px solid currentColor;
+}
+
+@media (forced-colors: active) {
+  .w-page[data-page="code-safety"] .cs-view-tab[aria-current="page"]::after {
+    border-block-end-color: Highlight;
+  }
+}
+
+/* 3D Surfaces & Layers Map viewer: responsive full-width iframe without clipping zoom/scroll. */
+.w-page[data-page="code-safety"] .cs-map-toolbar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: var(--w-s2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] .cs-map-frame-wrap {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .cs-map-frame {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  block-size: clamp(26rem, 72dvh, 56rem);
+  border: var(--w-rule);
+  border-radius: var(--w-radius-item);
+  background: var(--w-surface-document);
+}
+
+@container code-safety (inline-size < 640px) {
+  .w-page[data-page="code-safety"] .cs-map-frame {
+    block-size: clamp(22rem, 65dvh, 42rem);
+  }
 }
 
 @container code-safety (inline-size < 760px) {

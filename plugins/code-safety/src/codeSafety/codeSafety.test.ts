@@ -13,6 +13,7 @@ import checkEdit from "./checkEdit";
 import createIssue from "./createIssue";
 import investigate from "./investigate";
 import toggleGuard from "./toggleGuard";
+import buildMap from "./buildMap";
 import validateWorkspace from "./validateWorkspace";
 import promptAugment from "./$hook_agent.promptAugment";
 import settingEnabled from "./$setting_enabled";
@@ -111,6 +112,7 @@ function makeCtx(opts?: {
             createIssue: async (o: Parameters<typeof createIssue>[2]) => createIssue(ctx, null, o),
             investigate: async (o: Parameters<typeof investigate>[2]) => investigate(ctx, null, o),
             toggleGuard: async (o?: Parameters<typeof toggleGuard>[2]) => toggleGuard(ctx, null, o),
+            buildMap: async (o?: Parameters<typeof buildMap>[2]) => buildMap(ctx, null, o),
         },
     };
     return ctx;
@@ -1453,5 +1455,113 @@ describe("validateWorkspace allowlist", () => {
         expect((await validateWorkspace(ctx, null, { workspace: "/tmp/unregistered" })).ok).toBe(false);
         expect((await validateWorkspace(ctx, null, { workspace: "/srv/remote-only" })).ok).toBe(false);
         expect((await validateWorkspace(ctx, null, { workspace: `${wsRoot}\u0000` })).ok).toBe(false);
+    });
+});
+
+describe("buildMap", () => {
+    test("runs wingbox build <workspace> and verifies .wingbox/map.html inside .wingbox/", async () => {
+        const binDir = makeTempDir("cs-buildmap-bin-");
+        const ws = makeTempDir("cs-buildmap-ws-");
+        const argsLog = join(binDir, "args.txt");
+        const script = makeFakeWingboxScript(
+            binDir,
+            "wingbox",
+            `if [ "$1" = "--version" ]; then echo "wingbox 0.27.0"; exit 0; fi
+printf '%s\\n' "$@" > "${argsLog}"
+mkdir -p "$2/.wingbox"
+printf '<!DOCTYPE html><html lang="en"><head><title>3D Map</title></head><body>3D Surfaces</body></html>' > "$2/.wingbox/map.html"
+exit 0`,
+        );
+
+        const ctx = makeCtx({
+            root: ws,
+            settings: { wingboxBin: script },
+        });
+        const res = await buildMap(ctx, null, { workspace: ws });
+        expect(res.ok).toBe(true);
+        expect(res.hasMap).toBe(true);
+        expect(res.exitCode).toBe(0);
+        expect(res.mapPath).toContain(".wingbox/map.html");
+
+        const logged = await Bun.file(argsLog).text();
+        expect(logged.trim().split("\n")).toEqual(["build", ws]);
+
+        // Status also reports hasMap: true when .wingbox/map.html exists.
+        const st = await status(ctx, null, { workspace: ws });
+        expect(st.hasMap).toBe(true);
+    });
+
+    test("handles missing binary, non-zero exit, and symlink escape cleanly", async () => {
+        const ws = makeTempDir("cs-buildmap-err-");
+        const outsideDir = makeTempDir("cs-buildmap-out-");
+        const secretFile = join(outsideDir, "outside.html");
+        writeFileSync(secretFile, "<html>secret</html>", "utf8");
+
+        const unavailCtx = makeCtx({
+            root: ws,
+            resolveBinResult: {
+                available: false,
+                cmd: [],
+                display: null,
+                source: "none",
+                version: null,
+                error: "Wingbox not installed.",
+            },
+        });
+        const unavailRes = await buildMap(unavailCtx, null, { workspace: ws });
+        expect(unavailRes.ok).toBe(false);
+        expect(unavailRes.hasMap).toBe(false);
+        expect(unavailRes.error).toContain("Wingbox not installed");
+
+        // Non-zero exit from wingbox build
+        const binDir = makeTempDir("cs-buildmap-fail-bin-");
+        const failScript = makeFakeWingboxScript(
+            binDir,
+            "wingbox",
+            `if [ "$1" = "--version" ]; then echo "wingbox 0.27.0"; exit 0; fi
+echo "build failed: bad config" >&2
+exit 2`,
+        );
+        const failCtx = makeCtx({ root: ws, settings: { wingboxBin: failScript } });
+        const failRes = await buildMap(failCtx, null, { workspace: ws });
+        expect(failRes.ok).toBe(false);
+        expect(failRes.exitCode).toBe(2);
+        expect(failRes.error).toContain("build failed: bad config");
+
+        // Symlink escape from .wingbox/map.html -> outside file must be rejected
+        const symlinkScript = makeFakeWingboxScript(
+            binDir,
+            "wingbox-symlink",
+            `if [ "$1" = "--version" ]; then echo "wingbox 0.27.0"; exit 0; fi
+mkdir -p "$2/.wingbox"
+ln -sf "${secretFile}" "$2/.wingbox/map.html"
+exit 0`,
+        );
+        const symCtx = makeCtx({ root: ws, settings: { wingboxBin: symlinkScript } });
+        const symRes = await buildMap(symCtx, null, { workspace: ws });
+        expect(symRes.ok).toBe(false);
+        expect(symRes.hasMap).toBe(false);
+        expect(symRes.mapPath).toBeNull();
+    });
+
+    test("escalates from SIGTERM to SIGKILL on timeout when wingbox build stalls", async () => {
+        const binDir = makeTempDir("cs-buildmap-hang-bin-");
+        const ws = makeTempDir("cs-buildmap-hang-ws-");
+        const hangScript = makeFakeWingboxScript(
+            binDir,
+            "wingbox",
+            `if [ "$1" = "--version" ]; then echo "wingbox 0.27.0"; exit 0; fi
+trap '' TERM
+sleep 10`,
+        );
+        const ctx = makeCtx({ root: ws, settings: { wingboxBin: hangScript } });
+        const t0 = Date.now();
+        const res = await buildMap(ctx, null, { workspace: ws, timeoutMs: 120 });
+        const elapsed = Date.now() - t0;
+
+        expect(res.ok).toBe(false);
+        expect(res.exitCode).toBeNull();
+        expect(res.error).toContain("timed out");
+        expect(elapsed).toBeLessThan(2_000);
     });
 });

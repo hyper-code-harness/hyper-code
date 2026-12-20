@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import routeGet from "./$route_GET";
@@ -10,6 +10,8 @@ import routeImpactPost from "./$route_impact_POST";
 import routeIssuePost from "./$route_issue_POST";
 import routeInvestigatePost from "./$route_investigate_POST";
 import routeTogglePost from "./$route_toggle_POST";
+import routeMapGet from "./$route_map_GET";
+import routeMapPost from "./$route_map_POST";
 import chatBadge from "./$chatbadge_safety";
 import chatCard from "./$chatcard_controls";
 import widget from "./$widget_safety";
@@ -77,6 +79,7 @@ interface MockStatus {
     workspace: string;
     hasConfig: boolean;
     hasGraph: boolean;
+    hasMap?: boolean;
     failOn: "error" | "warning";
     dispatchRoots: string[];
     guardWrites?: boolean;
@@ -282,6 +285,7 @@ function makeCtx(options: {
     guardWritesState?: boolean;
     lastImpact?: MockImpactResult | null;
     resolveBin?: () => Promise<{ available: boolean; cmd: string[]; display: string | null; source: "setting" | "path" | "venv" | "none"; version: string | null; error?: string }>;
+    buildMap?: (opts: { workspace?: string; timeoutMs?: number }) => Promise<types.codeSafety.BuildMapResult>;
     env?: Record<string, string>;
 } = {}): Context {
     const ctx = {
@@ -328,6 +332,14 @@ function makeCtx(options: {
                 })),
                 toggleGuard: options.toggleGuard ?? (async (opts) => ({
                     guardWrites: typeof opts.enabled === "boolean" ? opts.enabled : true,
+                })),
+                buildMap: options.buildMap ?? (async (opts) => ({
+                    ok: true,
+                    workspace: opts.workspace ?? "/tmp/demo-repo",
+                    mapPath: `${opts.workspace ?? "/tmp/demo-repo"}/.wingbox/map.html`,
+                    hasMap: true,
+                    elapsedMs: 145,
+                    exitCode: 0,
                 })),
                 createIssue: options.createIssue ?? (async () => ({
                     ok: true,
@@ -1846,6 +1858,20 @@ describe("HTTP workspace allowlist", () => {
                 }),
             });
             expect(cancelRes.status).toBe(400);
+
+            const mapGetRes = await routeMapGet(ctx, null, {
+                req: new Request(`http://127.0.0.1:3010/codeSafety/map?workspace=${encodeURIComponent(badPath)}`),
+            });
+            expect(mapGetRes.status).toBe(400);
+
+            const mapPostRes = await routeMapPost(ctx, null, {
+                req: new Request("http://127.0.0.1:3010/codeSafety/map", {
+                    method: "POST",
+                    headers: { "content-type": "application/x-www-form-urlencoded" },
+                    body: `workspace=${encodeURIComponent(badPath)}`,
+                }),
+            });
+            expect(mapPostRes.status).toBe(400);
         }
 
         // Registered project workspace is accepted on GET /codeSafety.
@@ -1882,5 +1908,222 @@ describe("$widget_safety", () => {
         expect(out.items?.length).toBe(3);
         expect(out.items?.[1]?.label).toContain("SEC001");
         expect(out.items?.[1]?.hint).toBe("src/<evil>.ts:14");
+    });
+});
+
+describe("3D Surfaces & Layers Map routes and UI", () => {
+    test("GET /codeSafety/map serves existing .wingbox/map.html (200), returns 404 when missing, and rejects unregistered or symlink-escaped paths (400)", async () => {
+        const ws = mkdtempSync(join(tmpdir(), "cs-map-get-ws-"));
+        const outside = mkdtempSync(join(tmpdir(), "cs-map-get-outside-"));
+        try {
+            const ctx = makeCtx({
+                projectList: async () => [{ defaultDir: ws, defaultHost: "" }],
+            });
+
+            // Missing map.html -> HTTP 404 with clean HTML placeholder
+            const missingRes = await routeMapGet(ctx, null, {
+                req: new Request(`http://127.0.0.1:3010/codeSafety/map?workspace=${encodeURIComponent(ws)}`),
+            });
+            expect(missingRes.status).toBe(404);
+            expect(missingRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+            expect(missingRes.headers.get("cache-control")).toBe("no-store");
+            const missingBody = await missingRes.text();
+            expect(missingBody).toContain("Build 3D Map");
+            expect(missingBody).toContain("wingbox build");
+
+            // Existing .wingbox/map.html -> HTTP 200 with offline HTML and Cache-Control: no-store
+            mkdirSync(join(ws, ".wingbox"), { recursive: true });
+            const sampleMapHtml = '<!DOCTYPE html><html lang="en"><head><title>Wingbox 3D Map</title></head><body><canvas id="surfaces-3d"></canvas></body></html>';
+            writeFileSync(join(ws, ".wingbox", "map.html"), sampleMapHtml, "utf8");
+
+            const okRes = await routeMapGet(ctx, null, {
+                req: new Request(`http://127.0.0.1:3010/codeSafety/map?workspace=${encodeURIComponent(ws)}`),
+            });
+            expect(okRes.status).toBe(200);
+            expect(okRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+            expect(okRes.headers.get("cache-control")).toBe("no-store");
+            expect(okRes.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+            expect(await okRes.text()).toBe(sampleMapHtml);
+
+            // Symlink escaping .wingbox/ -> HTTP 400
+            const secretPath = join(outside, "secret.html");
+            writeFileSync(secretPath, "<html>outside</html>", "utf8");
+            rmSync(join(ws, ".wingbox", "map.html"));
+            symlinkSync(secretPath, join(ws, ".wingbox", "map.html"));
+
+            const escapeRes = await routeMapGet(ctx, null, {
+                req: new Request(`http://127.0.0.1:3010/codeSafety/map?workspace=${encodeURIComponent(ws)}`),
+            });
+            expect(escapeRes.status).toBe(400);
+
+            // Unregistered workspace -> HTTP 400
+            const unregRes = await routeMapGet(ctx, null, {
+                req: new Request(`http://127.0.0.1:3010/codeSafety/map?workspace=${encodeURIComponent("/tmp/not-registered-ws")}`),
+            });
+            expect(unregRes.status).toBe(400);
+        } finally {
+            rmSync(ws, { recursive: true, force: true });
+            rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
+    test("POST /codeSafety/map invokes buildMap for validated workspace, returns updated viewer fragment, and rejects unregistered workspace", async () => {
+        const ws = "/tmp/registered-map-post-ws";
+        const buildCalls: Array<{ workspace?: string }> = [];
+        const ctx = makeCtx({
+            projectList: async () => [{ defaultDir: ws, defaultHost: "" }],
+            buildMap: async (opts) => {
+                buildCalls.push(opts);
+                return {
+                    ok: true,
+                    workspace: opts.workspace ?? ws,
+                    mapPath: `${ws}/.wingbox/map.html`,
+                    hasMap: true,
+                    elapsedMs: 312,
+                    exitCode: 0,
+                };
+            },
+        });
+
+        const res = await routeMapPost(ctx, null, {
+            req: new Request("http://127.0.0.1:3010/codeSafety/map", {
+                method: "POST",
+                headers: { "content-type": "application/x-www-form-urlencoded" },
+                body: `workspace=${encodeURIComponent(ws)}`,
+            }),
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(buildCalls).toEqual([{ workspace: ws }]);
+
+        const html = await res.text();
+        expect(html).toContain('id="code-safety-map-viewer"');
+        expect(html).toContain('class="cs-map-frame"');
+        expect(html).toContain('title="Wingbox 3D Surfaces and Layers Map"');
+        expect(html).toContain('loading="lazy"');
+        expect(html).toContain(`/codeSafety/map?workspace=${encodeURIComponent(ws)}`);
+        expect(html).toContain("Rebuild Map");
+        expect(html).toContain("Open fullscreen");
+        expect(html).toContain('target="_blank"');
+        expect(html).toContain("Built (312 ms)");
+
+        // Failure case renders danger alert and Build 3D Map retry CTA
+        const failCtx = makeCtx({
+            projectList: async () => [{ defaultDir: ws, defaultHost: "" }],
+            buildMap: async () => ({
+                ok: false,
+                workspace: ws,
+                mapPath: null,
+                hasMap: false,
+                elapsedMs: 42,
+                exitCode: 1,
+                error: "wingbox build failed: syntax error",
+            }),
+        });
+        const failRes = await routeMapPost(failCtx, null, {
+            req: new Request("http://127.0.0.1:3010/codeSafety/map", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ workspace: ws }),
+            }),
+        });
+        expect(failRes.status).toBe(200);
+        const failHtml = await failRes.text();
+        expect(failHtml).toContain("BUILD FAILED");
+        expect(failHtml).toContain("wingbox build failed: syntax error");
+        expect(failHtml).toContain("Build 3D Map");
+
+        // Unregistered workspace -> HTTP 400 without invoking buildMap
+        const badCalls: Array<{ workspace?: string }> = [];
+        const badCtx = makeCtx({
+            buildMap: async (opts) => {
+                badCalls.push(opts);
+                throw new Error("must not call buildMap for unregistered workspace");
+            },
+        });
+        const badRes = await routeMapPost(badCtx, null, {
+            req: new Request("http://127.0.0.1:3010/codeSafety/map", {
+                method: "POST",
+                headers: { "content-type": "application/x-www-form-urlencoded" },
+                body: `workspace=${encodeURIComponent("/etc")}`,
+            }),
+        });
+        expect(badRes.status).toBe(400);
+        expect(badCalls).toHaveLength(0);
+    });
+
+    test("GET /codeSafety?view=map renders iframe + toolbar when map.html exists, Build 3D Map CTA when absent, and accessible view tabs", async () => {
+        const ws = "/tmp/registered-map-view-ws";
+        const startCalls: Array<Record<string, unknown>> = [];
+
+        // Case 1: map.html exists
+        const withMapCtx = makeCtx({
+            projectList: async () => [
+                { defaultDir: ws, defaultHost: "" },
+                { defaultDir: "/tmp/second-registered-ws", defaultHost: "" },
+            ],
+            sessionList: async () => [
+                { workspaceDir: ws },
+                { workspaceDir: "/tmp/second-registered-ws" },
+            ],
+            status: async (o) => ({
+                ...sampleStatus(null),
+                workspace: o?.workspace ?? ws,
+                hasMap: true,
+            }),
+            startGate: async (opts) => {
+                startCalls.push(opts);
+                throw new Error("must not auto-start diff gate on ?view=map");
+            },
+        });
+
+        const pageWithMap = await expectPage(routeGet(withMapCtx, null, {
+            req: new Request(`http://127.0.0.1:3010/codeSafety?workspace=${encodeURIComponent(ws)}&view=map`),
+        }));
+        expect(startCalls).toHaveLength(0);
+        expect(pageWithMap.main).toContain('<nav class="cs-view-tabs" aria-label="Code Safety views">');
+        expect(pageWithMap.main).toMatch(/data-view="map"[^>]*aria-current="page"/);
+        expect(pageWithMap.main).not.toMatch(/data-view="overview"[^>]*aria-current="page"/);
+        expect(pageWithMap.main).not.toContain('role="tablist"');
+        expect(pageWithMap.main).toContain('<iframe class="cs-map-frame"');
+        expect(pageWithMap.main).toContain(`src="/codeSafety/map?workspace=${encodeURIComponent(ws)}"`);
+        expect(pageWithMap.main).toContain('title="Wingbox 3D Surfaces and Layers Map"');
+        expect(pageWithMap.main).toContain('loading="lazy"');
+        expect(pageWithMap.main).toContain("Open fullscreen");
+        expect(pageWithMap.main).toContain("Rebuild Map");
+        expect(pageWithMap.main).toContain('hx-post="/codeSafety/map"');
+        // Workspace switcher preserves view=map
+        expect(pageWithMap.main).toContain(`workspace=${encodeURIComponent("/tmp/second-registered-ws")}&amp;view=map`);
+
+        // Case 2: map.html absent -> renders Build 3D Map CTA without iframe
+        const withoutMapCtx = makeCtx({
+            projectList: async () => [{ defaultDir: ws, defaultHost: "" }],
+            status: async (o) => ({
+                ...sampleStatus(null),
+                workspace: o?.workspace ?? ws,
+                hasMap: false,
+            }),
+            startGate: async (opts) => {
+                startCalls.push(opts);
+                throw new Error("must not auto-start diff gate on ?view=map");
+            },
+        });
+
+        const pageWithoutMap = await expectPage(routeGet(withoutMapCtx, null, {
+            req: new Request(`http://127.0.0.1:3010/codeSafety?workspace=${encodeURIComponent(ws)}&view=map`),
+        }));
+        expect(startCalls).toHaveLength(0);
+        expect(pageWithoutMap.main).toContain("Build 3D Map");
+        expect(pageWithoutMap.main).toContain('hx-post="/codeSafety/map"');
+        expect(pageWithoutMap.main).toContain("wingbox build");
+        expect(pageWithoutMap.main).not.toContain("<iframe");
+
+        // Stylesheet covers accessible view tabs, forced-colors indicator, and non-overflowing iframe
+        const css = readFileSync(join(import.meta.dir, "$style_code-safety.css"), "utf8");
+        expect(css).toContain(".cs-view-tabs");
+        expect(css).toContain('.cs-view-tab[aria-current="page"]::after');
+        expect(css).toContain(".cs-map-frame");
+        expect(css).not.toMatch(/\.cs-map-frame\s*\{[^}]*overflow\s*:\s*hidden/);
     });
 });

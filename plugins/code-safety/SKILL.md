@@ -21,11 +21,12 @@ Integrates the local [Wingbox](https://wingbox.dev) CLI with Hyper for determini
 4. **Validate candidate edits before writing** with `codeSafety.checkEdit({ path, content, workspace? })`. Runs workspace containment verification, `Bun.Transpiler` syntax checking for JS/JSX/TS/TSX, Hyper `code.rules` when available, and Wingbox gate checks when a workspace graph exists.
 5. **Track and investigate findings** with `codeSafety.createIssue(...)` (deduplicated Hyper Issues) and `codeSafety.investigate(...)` (launches a workspace-scoped Hyper agent with a concrete remediation prompt).
 6. **Toggle write guarding** with `codeSafety.toggleGuard({ enabled? })` (`codeSafety.guardWrites`, default `false`), controlling pre-write checks and `agent.promptAugment` guidance.
+7. **Inspect and build the 3D Surfaces & Layers Map** on `/codeSafety?view=map` (served offline from `<workspace>/.wingbox/map.html` via `GET /codeSafety/map?workspace=...` and built/refreshed on demand via `POST /codeSafety/map` or `codeSafety.buildMap({ workspace? })`).
 
 ## Safety Boundaries
 
-- **Read-only analysis:** All functions inspect the workspace without mutating source files, git state, or `.wingbox/` configuration.
+- **Read-only analysis:** Gate, status, impact, and edit-check calls inspect the workspace without mutating source files or git state; `codeSafety.buildMap` (`POST /codeSafety/map`) runs `wingbox build` only on explicit request to update `.wingbox/` artifacts (`index.sexp`, `map.html`).
 - **No network calls:** Wingbox runs strictly offline against local files and graphs.
-- **Containment enforcement:** `codeSafety.checkEdit` rejects paths that escape the resolved workspace root, including symlink escapes on existing parent directories.
+- **Workspace allowlist & containment:** HTTP routes (`/codeSafety`, `/codeSafety/map`, `/codeSafety/run`, `/codeSafety/impact`) validate `workspace` against registered Hyper workspaces via `validateWorkspace`, `GET /codeSafety/map` verifies `.wingbox/map.html` stays inside `<workspace>/.wingbox/`, and `codeSafety.checkEdit` rejects paths that escape the workspace root.
 - **Graceful degradation:** Missing binaries or missing `.wingbox/index.sexp` graphs return structured error/unavailable results instead of crashing Hyper routes or widgets.
 - **Cached UI reads:** UI surfaces read `ctx.state.codeSafety.lastGate` and never spawn Wingbox during passive page or chat renders.

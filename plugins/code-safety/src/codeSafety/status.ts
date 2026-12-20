@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
 async function readSetting(ctx: Context, key: string): Promise<unknown> {
     const settingsGet = (ctx.fns as { settings?: { get?: (o: { module: string; scopeType: string; key: string }) => Promise<unknown> } })?.settings?.get;
@@ -90,6 +90,22 @@ function hydrateCache(ctx: Context, state: types.codeSafety.State): void {
     }
 }
 
+function hasSafeMapFile(workspace: string): boolean {
+    const wingboxDir = join(workspace, ".wingbox");
+    const mapPath = join(wingboxDir, "map.html");
+    if (!existsSync(wingboxDir) || !existsSync(mapPath)) return false;
+    try {
+        const realDir = realpathSync(wingboxDir);
+        const realMap = realpathSync(mapPath);
+        const rel = relative(realDir, realMap);
+        if (!rel || rel === "." || rel.startsWith("..") || isAbsolute(rel)) return false;
+        return statSync(realMap).isFile();
+    } catch {
+        // Unreadable or dangling symlink; report map absent.
+        return false;
+    }
+}
+
 function resolveCachedGate(
     state: types.codeSafety.State,
     workspace: string,
@@ -144,6 +160,7 @@ export default async function (
     const bin = await ctx.fns.codeSafety.resolveBin({});
     const hasConfig = existsSync(join(workspace, ".wingbox", "config.yaml"));
     const hasGraph = existsSync(join(workspace, ".wingbox", "index.sexp"));
+    const hasMap = hasSafeMapFile(workspace);
     const state = ((ctx.state.codeSafety ??= {}) as types.codeSafety.State);
     hydrateCache(ctx, state);
     state.guardWrites = guardWrites;
@@ -178,6 +195,7 @@ export default async function (
         workspace,
         hasConfig,
         hasGraph,
+        hasMap,
         failOn,
         dispatchRoots,
         lastGate,

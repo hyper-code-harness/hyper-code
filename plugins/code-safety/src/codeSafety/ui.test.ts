@@ -251,7 +251,7 @@ function sampleStatus(lastGate: MockGateResult | null = null): MockStatus {
 function makeCtx(options: {
     status?: (opts?: { workspace?: string }) => Promise<MockStatus>;
     gate?: (opts: Record<string, unknown>) => Promise<MockGateResult>;
-    startGate?: (opts: Record<string, unknown>) => Promise<{ started: boolean; running: MockRunningGate }>;
+    startGate?: (opts: Record<string, unknown>) => Promise<{ started: boolean; running: MockRunningGate; throttled?: boolean }>;
     impact?: (opts: Record<string, unknown>) => Promise<MockImpactResult>;
     toggleGuard?: (opts: Record<string, unknown>) => Promise<{ guardWrites: boolean; scanStarted?: boolean; running?: MockRunningGate }>;
     guardWritesSetting?: boolean;
@@ -415,7 +415,7 @@ describe("$route_GET", () => {
         expect(page.main).toContain("v0.26.1");
         expect(page.main).toContain("/tmp/demo-&lt;ws&gt;");
         expect(page.main).not.toContain("/tmp/demo-<ws>");
-        expect(page.main).toContain('class="cs-action-group"');
+        expect(page.main).toContain('class="cs-action-group" hx-sync="closest .cs-action-group:drop"');
         expect(page.main).toContain('class="cs-path"');
         expect(page.main).toContain("<dt>Config</dt><dd>Present (.wingbox/config.yaml)</dd>");
         expect(page.main).toContain("<dt>Graph</dt><dd>Present (.wingbox/index.sexp)</dd>");
@@ -436,7 +436,7 @@ describe("$route_GET", () => {
         expect(page.main).toContain('href="https://aileron-tech.com"');
         expect(page.main).toContain("Aileron Technologies");
         expect(page.main).toContain('hx-post="/codeSafety/toggle"');
-        expect(page.main).toContain('hx-trigger="change"');
+        expect(page.main).toContain('hx-trigger="change delay:250ms"');
         expect(page.main).toContain('type="checkbox"');
         expect(page.main).toContain("checked");
         expect(page.main).toContain('hx-post="/codeSafety/impact"');
@@ -525,7 +525,7 @@ describe("$route_GET", () => {
         expect(page2.main).not.toContain("UNAVAILABLE");
     });
 
-    test("ships scoped container-query stylesheet for responsive Code Safety layout", () => {
+    test("ships scoped container-query stylesheet for responsive Code Safety layout, accessible spinner, and status dots", () => {
         const css = readFileSync(join(import.meta.dir, "$style_code-safety.css"), "utf8");
         expect(css).toContain('container: code-safety / inline-size');
         expect(css).toContain('@container code-safety (inline-size >= 760px)');
@@ -533,6 +533,17 @@ describe("$route_GET", () => {
         expect(css).toContain('.cs-path');
         expect(css).toContain('text-overflow: ellipsis');
         expect(css).toContain('flex: 0 0 4.5rem');
+        expect(css).toContain('progress.cs-spinner:indeterminate');
+        expect(css).toContain('@supports (background-clip: border-area)');
+        expect(css).toContain('@supports not (background-clip: border-area)');
+        expect(css).toContain('@media (prefers-reduced-motion: reduce)');
+        expect(css).toContain('@media (forced-colors: active)');
+        expect(css).toContain('.cs-status-dot[data-state="pass"]');
+        expect(css).toContain('var(--w-success)');
+        expect(css).toContain('.cs-status-dot[data-state="warn"]');
+        expect(css).toContain('var(--w-warning)');
+        expect(css).toContain('.cs-status-dot[data-state="fail"]');
+        expect(css).toContain('var(--w-danger)');
     });
 
     test("renders escaped findings table when lastGate is populated", async () => {
@@ -658,6 +669,96 @@ describe("$route_progress_GET", () => {
         expect(doneHtml).toContain('<div id="code-safety-overview" hx-swap-oob="true">');
         expect(doneHtml).toContain("FAIL");
     });
+
+    test("supports surface=card polling with elapsed seconds and stops polling into colored status dot on completion", async () => {
+        const ws = "/tmp/card-repo";
+        const ctx = makeCtx({
+            runningByWorkspace: {
+                [ws]: {
+                    workspace: ws,
+                    mode: "diff",
+                    base: "HEAD",
+                    startedAt: Date.now() - 3_200,
+                    stage: "Running Wingbox checks...",
+                    logs: [],
+                },
+            },
+        });
+
+        const req = new Request(`http://127.0.0.1:3010/codeSafety/progress?surface=card&workspace=${encodeURIComponent(ws)}`);
+        const runningRes = await routeProgressGet(ctx, null, { req });
+        expect(runningRes.status).toBe(200);
+        const runningHtml = await runningRes.text();
+        expect(runningHtml).toContain('id="code-safety-card-actions"');
+        expect(runningHtml).toContain('aria-busy="true"');
+        expect(runningHtml).toContain(`hx-get="/codeSafety/progress?surface=card&amp;workspace=${encodeURIComponent(ws)}"`);
+        expect(runningHtml).toContain('hx-trigger="every 1s"');
+        expect(runningHtml).toContain('hx-sync="this:drop"');
+        expect(runningHtml).toContain('<progress class="cs-spinner');
+        expect(runningHtml).toContain("Scanning…");
+        expect(runningHtml).toMatch(/>[3-9]s<\/span>/);
+        expect(runningHtml).toContain('data-state="scanning"');
+        expect(runningHtml).not.toContain("aria-live=");
+
+        // Complete with PASS -> pure green dot, no verbose "pass (N files)" text in visible label, polling stopped.
+        const st = ctx.state.codeSafety as {
+            runningByWorkspace?: Record<string, MockRunningGate>;
+            byWorkspace?: Record<string, MockGateResult>;
+        };
+        delete st.runningByWorkspace?.[ws];
+        st.byWorkspace = {
+            [ws]: sampleGate({
+                workspace: ws,
+                ok: true,
+                status: "pass",
+                checkedFiles: 9,
+                counts: { total: 0, error: 0, warning: 0, info: 0 },
+                findings: [],
+            }),
+        };
+
+        const passRes = await routeProgressGet(ctx, null, { req });
+        expect(passRes.status).toBe(200);
+        const passHtml = await passRes.text();
+        expect(passHtml).toContain('id="code-safety-card-actions"');
+        expect(passHtml).not.toContain('aria-busy="true"');
+        expect(passHtml).not.toContain('hx-trigger="every 1s"');
+        expect(passHtml).toContain('hx-trigger="click delay:250ms"');
+        expect(passHtml).toContain('hx-sync="this:drop"');
+        expect(passHtml).toContain('hx-disabled-elt="this"');
+        expect(passHtml).toContain("Run gate");
+        expect(passHtml).toContain('data-state="pass"');
+        expect(passHtml).toContain('title="Pass (9 files, 0 errors)"');
+        expect(passHtml).toContain('aria-label="Open Code Safety — pass (9 files)"');
+        expect(passHtml).not.toContain("cs-card-count");
+
+        // Warn -> amber dot + compact count.
+        st.byWorkspace = {
+            [ws]: sampleGate({
+                workspace: ws,
+                ok: true,
+                status: "warn",
+                checkedFiles: 4,
+                counts: { total: 3, error: 0, warning: 3, info: 0 },
+            }),
+        };
+        const warnHtml = await (await routeProgressGet(ctx, null, { req })).text();
+        expect(warnHtml).toContain('data-state="warn"');
+        expect(warnHtml).toContain('<span class="cs-card-count font-mono text-3xs cs-tabular">3</span>');
+
+        // Fail -> red dot + compact error count.
+        st.byWorkspace = {
+            [ws]: sampleGate({
+                workspace: ws,
+                ok: false,
+                status: "fail",
+                counts: { total: 2, error: 2, warning: 1, info: 0 },
+            }),
+        };
+        const failHtml = await (await routeProgressGet(ctx, null, { req })).text();
+        expect(failHtml).toContain('data-state="fail"');
+        expect(failHtml).toContain('<span class="cs-card-count font-mono text-3xs cs-tabular">2</span>');
+    });
 });
 
 describe("$route_toggle_POST", () => {
@@ -744,6 +845,43 @@ describe("$route_toggle_POST", () => {
         expect(html).toContain(`hx-get="/codeSafety/progress?workspace=${encodeURIComponent(ws)}"`);
         expect(html).toContain('hx-trigger="every 1s"');
         expect(html).toContain("Scanning…");
+    });
+
+    test("appends OOB live scanning card actions when toggling Write guard ON inside chat card", async () => {
+        const ws = "/tmp/chat-toggle-ws";
+        const ctx = makeCtx({
+            toggleGuard: async () => ({
+                guardWrites: true,
+                scanStarted: true,
+                running: {
+                    workspace: ws,
+                    mode: "diff",
+                    base: "HEAD",
+                    startedAt: Date.now() - 1_500,
+                    stage: "Indexing code graph...",
+                    logs: [],
+                },
+            }),
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety/toggle", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: `submitted=1&surface=chatcard&enabled=1&workspace=${encodeURIComponent(ws)}`,
+        });
+        const res = await routeTogglePost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(html).toContain('id="code-safety-chat-guard-toggle"');
+        expect(html).toContain('hx-trigger="change delay:250ms"');
+        expect(html).toContain('id="code-safety-card-actions"');
+        expect(html).toContain('hx-swap-oob="outerHTML"');
+        expect(html).toContain('aria-busy="true"');
+        expect(html).toContain(`hx-get="/codeSafety/progress?surface=card&amp;workspace=${encodeURIComponent(ws)}"`);
+        expect(html).toContain('hx-trigger="every 1s"');
+        expect(html).toContain('<progress class="cs-spinner');
+        expect(html).toContain("Scanning…");
+        expect(html).toContain('data-state="scanning"');
+        expect(html).not.toContain("aria-live=");
     });
 });
 
@@ -900,6 +1038,102 @@ describe("$route_run_POST", () => {
         expect(syncHtml).toContain("Gate run failed");
         expect(syncHtml).toContain("sync-boom &lt;img src=y&gt;");
         expect(syncHtml).not.toContain("<img src=y>");
+    });
+
+    test("supports surface=card live progress response, throttled cooldown no-flicker response, and error recovery", async () => {
+        const ws = "/tmp/card-run-ws";
+        const startCalls: Array<Record<string, unknown>> = [];
+        const ctx = makeCtx({
+            startGate: async (opts) => {
+                startCalls.push(opts);
+                return {
+                    started: true,
+                    running: {
+                        workspace: ws,
+                        mode: "diff",
+                        base: "HEAD",
+                        startedAt: Date.now(),
+                        stage: "Indexing code graph...",
+                        logs: [],
+                    },
+                };
+            },
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety/run", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: `surface=card&workspace=${encodeURIComponent(ws)}`,
+        });
+        const res = await routeRunPost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(startCalls).toEqual([{ workspace: ws }]);
+        expect(html).toContain('id="code-safety-card-actions"');
+        expect(html).toContain('aria-busy="true"');
+        expect(html).toContain(`hx-get="/codeSafety/progress?surface=card&amp;workspace=${encodeURIComponent(ws)}"`);
+        expect(html).toContain('hx-trigger="every 1s"');
+        expect(html).toContain('<progress class="cs-spinner');
+        expect(html).toContain("Scanning…");
+        expect(html).toContain("disabled");
+        expect(html).toContain('data-state="scanning"');
+        expect(html).not.toContain("aria-live=");
+
+        // Throttled duplicate click returns idle card with fresh cached result and no polling flicker.
+        const throttledCtx = makeCtx({
+            byWorkspace: {
+                [ws]: sampleGate({
+                    workspace: ws,
+                    ok: true,
+                    status: "pass",
+                    checkedFiles: 6,
+                    counts: { total: 0, error: 0, warning: 0, info: 0 },
+                    findings: [],
+                }),
+            },
+            startGate: async () => ({
+                started: false,
+                throttled: true,
+                running: {
+                    workspace: ws,
+                    mode: "diff",
+                    base: "HEAD",
+                    startedAt: Date.now() - 100,
+                    stage: "Completed",
+                    logs: [],
+                },
+            }),
+        });
+        const throttledRes = await routeRunPost(throttledCtx, null, {
+            req: new Request("http://127.0.0.1:3010/codeSafety/run", {
+                method: "POST",
+                headers: { "content-type": "application/x-www-form-urlencoded" },
+                body: `surface=card&workspace=${encodeURIComponent(ws)}`,
+            }),
+        });
+        const throttledHtml = await throttledRes.text();
+        expect(throttledHtml).toContain('id="code-safety-card-actions"');
+        expect(throttledHtml).not.toContain('hx-trigger="every 1s"');
+        expect(throttledHtml).not.toContain('aria-busy="true"');
+        expect(throttledHtml).toContain('data-state="pass"');
+        expect(throttledHtml).toContain("Run gate");
+
+        // Error in startGate on card surface returns re-enabled button and fail status dot.
+        const errCtx = makeCtx({
+            startGate: async () => {
+                throw new Error("spawn <err>");
+            },
+        });
+        const errHtml = await (await routeRunPost(errCtx, null, {
+            req: new Request("http://127.0.0.1:3010/codeSafety/run", {
+                method: "POST",
+                headers: { "content-type": "application/x-www-form-urlencoded" },
+                body: `surface=card&workspace=${encodeURIComponent(ws)}`,
+            }),
+        })).text();
+        expect(errHtml).toContain('data-state="fail"');
+        expect(errHtml).toContain("Gate run failed: spawn &lt;err&gt;");
+        expect(errHtml).toContain("Run gate");
+        expect(errHtml).not.toContain('hx-trigger="every 1s"');
     });
 });
 
@@ -1309,7 +1543,7 @@ describe("$chatcard_controls", () => {
         inheritedCount: 0,
     } as unknown as types.chat.RenderContext;
 
-    test("renders Write guard toggle with workspace, Run gate action, and dashboard link without executing Wingbox", async () => {
+    test("renders debounced Write guard toggle, inline Run gate button, and colored status dot without executing Wingbox", async () => {
         const ctx = makeCtx({
             lastGate: sampleGate(),
             guardWritesSetting: false,
@@ -1322,23 +1556,45 @@ describe("$chatcard_controls", () => {
         expect(card.html).toContain('for="code-safety-chat-guard-input"');
         expect(card.html).toContain("ph-shield-check");
         expect(card.html).toContain('hx-post="/codeSafety/toggle"');
+        expect(card.html).toContain('hx-trigger="change delay:250ms"');
         expect(card.html).toContain("/tmp/demo-repo");
         expect(card.html).not.toContain(">OFF<");
         expect(card.html).not.toMatch(/name="enabled"[^>]*checked/);
-        expect(card.rows).toHaveLength(2);
-        expect(card.rows[0]).toMatchObject({
-            label: "Run gate",
-            post: "/codeSafety/run",
-            vals: { workspace: "/tmp/demo-repo" },
+        expect(card.rows).toHaveLength(0);
+        expect(card.html).toContain('id="code-safety-card-actions"');
+        expect(card.html).toContain('hx-post="/codeSafety/run"');
+        expect(card.html).toContain('hx-target="#code-safety-card-actions"');
+        expect(card.html).toContain('hx-swap="outerHTML"');
+        expect(card.html).toContain('hx-trigger="click delay:250ms"');
+        expect(card.html).toContain('hx-sync="this:drop"');
+        expect(card.html).toContain('hx-disabled-elt="this"');
+        expect(card.html).toContain('&quot;surface&quot;:&quot;card&quot;');
+        expect(card.html).toContain("Run gate");
+        expect(card.html).toContain('href="/codeSafety?workspace=%2Ftmp%2Fdemo-repo"');
+        expect(card.html).toContain("Open Code Safety");
+        expect(card.html).toContain('data-state="fail"');
+        expect(card.html).toContain('<span class="cs-card-count font-mono text-3xs cs-tabular">1</span>');
+
+        // Pass renders a pure green status dot with full details in title/aria-label and no verbose text.
+        const passCtx = makeCtx({
+            lastGate: sampleGate({
+                ok: true,
+                status: "pass",
+                checkedFiles: 12,
+                counts: { total: 0, error: 0, warning: 0, info: 0 },
+                findings: [],
+            }),
+            guardWritesSetting: false,
         });
-        expect(card.rows[1]).toMatchObject({
-            label: "Open Code Safety",
-            hint: "1 err",
-            href: "/codeSafety?workspace=%2Ftmp%2Fdemo-repo",
-        });
+        const passCard = await chatCard.render(passCtx, null, fakeRenderCtx);
+        expect(passCard.html).toContain('data-state="pass"');
+        expect(passCard.html).toContain('title="Pass (12 files, 0 errors)"');
+        expect(passCard.html).toContain('aria-label="Open Code Safety — pass (12 files)"');
+        expect(passCard.html).not.toContain(">pass (12 files)<");
+        expect(passCard.html).not.toContain("cs-card-count");
     });
 
-    test("shows scanning… hint when workspace scan is running and isolates per-workspace status", async () => {
+    test("renders live polling spinner when workspace scan is running and isolates per-workspace status", async () => {
         const wsWingbox = "/tmp/wingbox";
         const wingboxCtx = {
             agent: { id: "b", workspaceDir: wsWingbox },
@@ -1353,26 +1609,33 @@ describe("$chatcard_controls", () => {
                     workspace: wsWingbox,
                     mode: "diff",
                     base: "HEAD",
-                    startedAt: Date.now() - 1_000,
+                    startedAt: Date.now() - 2_000,
                     stage: "Indexing code graph...",
                     logs: [],
                 },
             },
         });
         const runningCard = await chatCard.render(runningCtx, null, wingboxCtx);
-        expect(runningCard.rows[0]?.hint).toBe("scanning…");
-        expect(runningCard.rows[1]?.hint).toBe("scanning…");
-        expect(runningCard.rows[1]?.href).toBe(`/codeSafety?workspace=${encodeURIComponent(wsWingbox)}`);
+        expect(runningCard.html).toContain('aria-busy="true"');
+        expect(runningCard.html).toContain(`hx-get="/codeSafety/progress?surface=card&amp;workspace=${encodeURIComponent(wsWingbox)}"`);
+        expect(runningCard.html).toContain('hx-trigger="every 1s"');
+        expect(runningCard.html).toContain('<progress class="cs-spinner');
+        expect(runningCard.html).toContain("Scanning…");
+        expect(runningCard.html).toContain('data-state="scanning"');
+        expect(runningCard.html).toContain(`href="/codeSafety?workspace=${encodeURIComponent(wsWingbox)}"`);
+        expect(runningCard.html).not.toContain("aria-live=");
 
         const idleOtherCtx = makeCtx({
             lastGate: sampleGate({ workspace: "/tmp/demo-repo" }),
             guardWritesSetting: false,
         });
         const idleCard = await chatCard.render(idleOtherCtx, null, wingboxCtx);
-        expect(idleCard.rows[1]?.hint).toBe("not run");
+        expect(idleCard.html).toContain('data-state="idle"');
+        expect(idleCard.html).toContain('title="Not run yet"');
+        expect(idleCard.html).not.toContain('hx-trigger="every 1s"');
     });
 
-    test("auto-starts non-blocking gate when Write guard is ON and Wingbox is available so chat card never shows 'not run'", async () => {
+    test("auto-starts non-blocking gate when Write guard is ON and cached lastBin is available, and never blocks render awaiting resolveBin", async () => {
         const wsWingbox = "/tmp/wingbox-auto";
         const wingboxCtx = {
             agent: { id: "b2", workspaceDir: wsWingbox },
@@ -1383,13 +1646,7 @@ describe("$chatcard_controls", () => {
         const startCalls: Array<Record<string, unknown>> = [];
         const autoCtx = makeCtx({
             guardWritesSetting: true,
-            resolveBin: async () => ({
-                available: true,
-                cmd: ["wingbox"],
-                display: "wingbox",
-                source: "path",
-                version: "0.26.1",
-            }),
+            lastBin: { available: true, version: "0.26.1", binSource: "path" },
             startGate: async (opts) => {
                 startCalls.push(opts);
                 const run = {
@@ -1408,9 +1665,46 @@ describe("$chatcard_controls", () => {
 
         const card1 = await chatCard.render(autoCtx, null, wingboxCtx);
         const card2 = await chatCard.render(autoCtx, null, wingboxCtx);
-        expect(card1.rows[1]?.hint).toBe("scanning…");
-        expect(card2.rows[1]?.hint).toBe("scanning…");
+        expect(card1.html).toContain("Scanning…");
+        expect(card1.html).toContain('hx-trigger="every 1s"');
+        expect(card2.html).toContain("Scanning…");
         expect(startCalls).toEqual([{ workspace: wsWingbox }]);
+
+        // Cold boot with slow resolveBin must NOT block chat card render (TTFB < 50ms); probes in background instead.
+        const coldCalls: Array<Record<string, unknown>> = [];
+        const coldCtx = makeCtx({
+            guardWritesSetting: true,
+            resolveBin: async () => {
+                await Bun.sleep(120);
+                return {
+                    available: true,
+                    cmd: ["wingbox"],
+                    display: "wingbox",
+                    source: "path",
+                    version: "0.26.1",
+                };
+            },
+            startGate: async (opts) => {
+                coldCalls.push(opts);
+                return {
+                    started: true,
+                    running: {
+                        workspace: wsWingbox,
+                        mode: "diff",
+                        base: "HEAD",
+                        startedAt: Date.now(),
+                        stage: "Indexing code graph...",
+                        logs: [],
+                    },
+                };
+            },
+        });
+        const t0 = Date.now();
+        const coldCard = await chatCard.render(coldCtx, null, wingboxCtx);
+        expect(Date.now() - t0).toBeLessThan(60);
+        expect(coldCard.html).toContain('id="code-safety-card-actions"');
+        await Bun.sleep(160);
+        expect(coldCalls).toEqual([{ workspace: wsWingbox }]);
 
         // Explicit cancel stays calm and does not auto-restart.
         const cancelledCtx = makeCtx({
@@ -1422,7 +1716,9 @@ describe("$chatcard_controls", () => {
             },
         });
         const cancelledCard = await chatCard.render(cancelledCtx, null, wingboxCtx);
-        expect(cancelledCard.rows[1]?.hint).toBe("cancelled");
+        expect(cancelledCard.html).toContain('data-state="idle"');
+        expect(cancelledCard.html).toContain('title="Last scan cancelled"');
+        expect(cancelledCard.html).not.toContain('hx-trigger="every 1s"');
     });
 });
 

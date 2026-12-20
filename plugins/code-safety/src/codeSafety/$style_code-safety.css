@@ -231,3 +231,206 @@
     padding: var(--w-s4);
   }
 }
+
+/* Chat panel Code Safety card: inline progress spinner, debounce feedback, and status dot. */
+@property --cs-arc-start {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --cs-arc-end {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --cs-progress-dash-animation {
+  syntax: "*";
+  inherits: false;
+  initial-value: , cs-progress-dash 3s ease-in-out infinite;
+}
+
+progress.cs-spinner:indeterminate::-webkit-progress-bar,
+progress.cs-spinner:indeterminate::-webkit-progress-value,
+progress.cs-spinner:indeterminate::-moz-progress-bar,
+progress.cs-spinner:indeterminate::slider-fill {
+  display: none;
+  background: none;
+}
+
+progress.cs-spinner:indeterminate {
+  --_from: calc(90deg + var(--cs-arc-start, 0deg));
+  --_to: calc(90deg + var(--cs-arc-end, 158deg));
+  --size: 14px;
+  --thickness: 2px;
+  --spinner-color: var(--w-live, var(--w-ink));
+  --track-color: var(--w-border);
+  --spinner-duration: 1.5s;
+  --_used-spinner-duration: var(--spinner-duration);
+
+  position: relative;
+  display: inline-block;
+  inline-size: var(--size);
+  block-size: var(--size);
+  border-radius: 50%;
+  appearance: none;
+  vertical-align: middle;
+  background: conic-gradient(
+      from var(--_from),
+      var(--spinner-color) calc(var(--_to) - var(--_from)),
+      transparent 0
+    )
+    var(--track-color);
+
+  @supports (background-clip: border-area) {
+    background-clip: border-area;
+    border: var(--thickness) solid transparent;
+    background-origin: border-box;
+  }
+
+  @supports not (background-clip: border-area) {
+    --clip-boundary: calc(100% - var(--thickness));
+    mask-image: radial-gradient(
+      farthest-side,
+      transparent var(--clip-boundary),
+      black var(--clip-boundary)
+    );
+    border: 0;
+  }
+
+  @media (forced-colors: active) {
+    forced-color-adjust: none;
+    --spinner-color: CanvasText;
+    --track-color: Canvas;
+  }
+
+  animation:
+    cs-progress-spin var(--_used-spinner-duration) linear infinite
+    var(--cs-progress-dash-animation, );
+}
+
+@keyframes cs-progress-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes cs-progress-dash {
+  from {
+    --cs-arc-start: 0deg;
+    --cs-arc-end: 3deg;
+  }
+  50% {
+    --cs-arc-start: 100deg;
+    --cs-arc-end: 358deg;
+  }
+  to {
+    --cs-arc-start: 360deg;
+    --cs-arc-end: 363deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.cs-spinner:indeterminate {
+    --_used-spinner-duration: 6s;
+    --cs-progress-dash-animation: ;
+    --cs-arc-end: 158deg;
+  }
+}
+
+.cs-card-run .cs-card-run-busy {
+  display: none;
+}
+
+.cs-card-run.htmx-request .cs-card-run-idle {
+  display: none;
+}
+
+.cs-card-run.htmx-request .cs-card-run-busy {
+  display: inline-flex;
+}
+
+.cs-card-run:disabled {
+  opacity: 0.78;
+  cursor: progress;
+}
+
+.cs-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-status-dot {
+  --cs-dot-color: var(--w-ink-faint);
+  display: inline-block;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 9999px;
+  flex: 0 0 auto;
+  background: var(--cs-dot-color);
+  border: 1px solid transparent;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--cs-dot-color) 18%, transparent);
+}
+
+.cs-status-dot[data-state="pass"] {
+  --cs-dot-color: var(--w-success);
+}
+
+.cs-status-dot[data-state="warn"] {
+  --cs-dot-color: var(--w-warning);
+}
+
+.cs-status-dot[data-state="fail"] {
+  --cs-dot-color: var(--w-danger);
+}
+
+.cs-status-dot[data-state="scanning"] {
+  --cs-dot-color: var(--w-live);
+  animation: cs-dot-pulse 1.4s ease-in-out infinite;
+}
+
+.cs-status-dot[data-state="idle"] {
+  background: transparent;
+  border-color: var(--w-ink-faint);
+  box-shadow: none;
+}
+
+@keyframes cs-dot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.cs-card-status[data-status="warn"] .cs-card-count {
+  color: var(--w-warning);
+}
+
+.cs-card-status[data-status="fail"] .cs-card-count {
+  color: var(--w-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-status-dot[data-state="scanning"] {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .cs-status-dot {
+    box-shadow: none;
+    border: 1.5px solid CanvasText;
+  }
+
+  .cs-status-dot[data-state="pass"],
+  .cs-status-dot[data-state="warn"],
+  .cs-status-dot[data-state="fail"],
+  .cs-status-dot[data-state="scanning"] {
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .cs-status-dot[data-state="idle"] {
+    background: Canvas;
+    border-color: GrayText;
+  }
+}

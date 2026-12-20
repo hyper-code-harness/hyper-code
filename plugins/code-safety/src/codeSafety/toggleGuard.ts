@@ -90,10 +90,16 @@ export default async function (
         const hasExistingGate = Boolean(st.byWorkspace?.[workspace]);
         const shouldAutoRun = !prevValue || !hasExistingGate;
         const startGateFn = (ctx.fns.codeSafety as {
-            startGate?: (o: { workspace?: string }) => Promise<{ started: boolean; running: types.codeSafety.RunningGate }>;
+            startGate?: (o: { workspace?: string }) => Promise<{ started: boolean; running: types.codeSafety.RunningGate; throttled?: boolean }>;
         })?.startGate;
         if (shouldAutoRun && typeof startGateFn === "function") {
             const scan = await startGateFn({ workspace });
+            if (scan.throttled) {
+                return {
+                    guardWrites: nextValue,
+                    scanStarted: false,
+                };
+            }
             return {
                 guardWrites: nextValue,
                 scanStarted: scan.started,

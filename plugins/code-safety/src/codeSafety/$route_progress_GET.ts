@@ -23,11 +23,23 @@ export default async function (
 ): Promise<Response> {
     const url = new URL(opts.req.url);
     const requestedWorkspace = (url.searchParams.get("workspace") ?? "").trim();
+    const surface = (url.searchParams.get("surface") ?? "").trim().toLowerCase();
+    const isCardSurface = surface === "card" || surface === "chatcard";
     const workspace = resolveWorkspace(ctx, requestedWorkspace || undefined);
+    const cardWorkspace = requestedWorkspace ? workspace : "";
     const state = (ctx.state as { codeSafety?: types.codeSafety.State }).codeSafety;
     const running = state?.runningByWorkspace?.[workspace] ?? null;
 
     if (running) {
+        if (isCardSurface) {
+            return new Response(
+                renderCardActions(ctx, cardWorkspace || running.workspace, running, null, false),
+                {
+                    status: 200,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                },
+            );
+        }
         const html = renderProgressCard(ctx, running);
         const oob = renderScanningOverviewOob(ctx, running);
         return new Response(html + oob, {
@@ -42,6 +54,16 @@ export default async function (
     const wasCancelled = Boolean(state?.cancelledByWorkspace?.[workspace] || isCancelledGate(rawGate));
     const gate = isCancelledGate(rawGate) ? null : rawGate;
 
+    if (isCardSurface) {
+        return new Response(
+            renderCardActions(ctx, cardWorkspace, null, gate, wasCancelled),
+            {
+                status: 200,
+                headers: { "content-type": "text/html; charset=utf-8" },
+            },
+        );
+    }
+
     const html = renderFindingsFragment(ctx, gate, wasCancelled);
     const oob = await renderFinalOverviewOob(ctx, workspace, gate, wasCancelled);
 
@@ -49,6 +71,122 @@ export default async function (
         status: 200,
         headers: { "content-type": "text/html; charset=utf-8" },
     });
+}
+
+type CardDotState = "scanning" | "pass" | "warn" | "fail" | "idle";
+
+function describeCardStatus(
+    running: types.codeSafety.RunningGate | null,
+    gate: types.codeSafety.GateResult | null,
+    wasCancelled: boolean,
+): { state: CardDotState; count: string; title: string; ariaLabel: string } {
+    if (running) {
+        const elapsedSec = Math.max(0, Math.floor((Date.now() - running.startedAt) / 1000));
+        return {
+            state: "scanning",
+            count: "",
+            title: `${running.stage} (${elapsedSec}s)`,
+            ariaLabel: `Open Code Safety — scanning (${elapsedSec}s)`,
+        };
+    }
+    if (wasCancelled && !gate) {
+        return {
+            state: "idle",
+            count: "",
+            title: "Last scan cancelled",
+            ariaLabel: "Open Code Safety — cancelled",
+        };
+    }
+    if (!gate) {
+        return {
+            state: "idle",
+            count: "",
+            title: "Not run yet",
+            ariaLabel: "Open Code Safety — not run",
+        };
+    }
+    if (gate.status === "disabled") {
+        return {
+            state: "idle",
+            count: "",
+            title: "Code Safety disabled",
+            ariaLabel: "Open Code Safety — disabled",
+        };
+    }
+    if (gate.status === "unavailable") {
+        return {
+            state: "fail",
+            count: "",
+            title: gate.error ? `Unavailable: ${gate.error}` : "Wingbox unavailable",
+            ariaLabel: "Open Code Safety — unavailable",
+        };
+    }
+    if (gate.status === "fail" || gate.counts.error > 0) {
+        const count = gate.counts.error > 0 ? String(gate.counts.error) : "";
+        return {
+            state: "fail",
+            count,
+            title: `Fail (${gate.counts.error} err, ${gate.counts.warning} warn, ${gate.checkedFiles} files)`,
+            ariaLabel: `Open Code Safety — fail (${gate.counts.error} errors)`,
+        };
+    }
+    if (gate.status === "warn" || gate.counts.warning > 0) {
+        const count = gate.counts.warning > 0 ? String(gate.counts.warning) : "";
+        return {
+            state: "warn",
+            count,
+            title: `Warn (${gate.counts.warning} warnings, ${gate.checkedFiles} files)`,
+            ariaLabel: `Open Code Safety — ${gate.counts.warning} warnings`,
+        };
+    }
+    return {
+        state: "pass",
+        count: "",
+        title: `Pass (${gate.checkedFiles} files, 0 errors)`,
+        ariaLabel: `Open Code Safety — pass (${gate.checkedFiles} files)`,
+    };
+}
+
+function renderCardActions(
+    ctx: Context,
+    workspace: string,
+    running: types.codeSafety.RunningGate | null,
+    gate: types.codeSafety.GateResult | null,
+    wasCancelled: boolean,
+): string {
+    const esc = (value: unknown): string => ctx.fns.w.escape({ text: value });
+    const rowBase = "chat-row flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted hover:bg-base-200 hover:text-base-content";
+    const status = describeCardStatus(running, gate, wasCancelled);
+    const dashboardHref = workspace
+        ? `/codeSafety?workspace=${encodeURIComponent(workspace)}`
+        : "/codeSafety";
+
+    let runRow: string;
+    if (running) {
+        const elapsedSec = Math.max(0, Math.floor((Date.now() - running.startedAt) / 1000));
+        runRow = `<button type="button" class="${rowBase} cs-card-run" data-action="run-gate-card" disabled aria-busy="true" title="${esc(`${running.stage} (${elapsedSec}s)`)}"><progress class="cs-spinner shrink-0" aria-label="Scanning workspace"></progress><span class="min-w-0 truncate">Scanning…</span><span class="ml-auto shrink-0 font-mono text-3xs text-faint cs-tabular">${elapsedSec}s</span></button>`;
+    } else {
+        const runVals: Record<string, string> = workspace
+            ? { surface: "card", workspace }
+            : { surface: "card" };
+        runRow = `<button type="button" class="${rowBase} cs-card-run" data-action="run-gate-card" title="Run Wingbox quality gate on this workspace" hx-post="/codeSafety/run" hx-vals="${esc(JSON.stringify(runVals))}" hx-target="#code-safety-card-actions" hx-swap="outerHTML" hx-trigger="click delay:250ms" hx-sync="this:drop" hx-disabled-elt="this" hx-indicator="this"><span class="cs-card-run-idle flex min-w-0 flex-1 items-center gap-2"><i class="ph ph-play shrink-0 text-sm" aria-hidden="true"></i><span class="min-w-0 truncate">Run gate</span></span><span class="cs-card-run-busy min-w-0 flex-1 items-center gap-2"><progress class="cs-spinner shrink-0" aria-label="Scanning workspace"></progress><span class="min-w-0 truncate">Scanning…</span></span></button>`;
+    }
+
+    const countHtml = status.count
+        ? `<span class="cs-card-count font-mono text-3xs cs-tabular">${esc(status.count)}</span>`
+        : "";
+    const statusIndicator = `<span class="cs-card-status ml-auto shrink-0 inline-flex items-center gap-1" data-status="${esc(status.state)}" aria-hidden="true">${countHtml}<span class="cs-status-dot" data-state="${esc(status.state)}"></span></span>`;
+    const openRow = `<a href="${esc(dashboardHref)}" class="${rowBase} cs-card-open" title="${esc(status.title)}" aria-label="${esc(status.ariaLabel)}"><i class="ph ph-shield-check shrink-0 text-sm" aria-hidden="true"></i><span class="min-w-0 flex-1 truncate">Open Code Safety</span>${statusIndicator}</a>`;
+
+    if (running) {
+        const pollWorkspace = running.workspace || workspace;
+        const progressUrl = pollWorkspace
+            ? `/codeSafety/progress?surface=card&workspace=${encodeURIComponent(pollWorkspace)}`
+            : "/codeSafety/progress?surface=card";
+        return `<div id="code-safety-card-actions" class="cs-card-actions flex flex-col" aria-busy="true" hx-get="${esc(progressUrl)}" hx-trigger="every 1s" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop">${runRow}${openRow}</div>`;
+    }
+
+    return `<div id="code-safety-card-actions" class="cs-card-actions flex flex-col">${runRow}${openRow}</div>`;
 }
 
 function resolveWorkspace(ctx: Context, explicit?: string): string {

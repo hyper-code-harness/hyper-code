@@ -721,6 +721,60 @@ exit 0`,
         expect(invocations).toHaveLength(1);
         expect((await Bun.file(envLog).text()).trim()).toBe("PYTHONUNBUFFERED=1");
     });
+
+    test("suppresses rapid duplicate startGate triggers within cooldown window after completion and allows re-run after cooldown", async () => {
+        const dir = makeTempDir("cs-cooldown-");
+        const ws = join(dir, "repo");
+        mkdirSync(ws, { recursive: true });
+
+        const countLog = join(dir, "invocations.txt");
+        const fakeBin = makeFakeWingboxScript(
+            dir,
+            "wingbox",
+            `echo "run" >> "${countLog}"
+echo '{"status":"pass","checked_files":["src/a.ts"],"checks_run":["arch"],"metrics":{"findings_by_family":{"arch":0},"elapsed_ms":10},"findings":[]}'
+exit 0`,
+        );
+
+        const ctx = makeCtx({
+            root: ws,
+            resolveBinResult: {
+                available: true,
+                cmd: [fakeBin],
+                display: fakeBin,
+                source: "setting",
+                version: "0.26.1",
+            },
+        });
+
+        const first = await startGate(ctx, null, { workspace: ws, cooldownMs: 500 });
+        expect(first.started).toBe(true);
+        expect(first.throttled).toBeUndefined();
+
+        for (let i = 0; i < 40; i++) {
+            if (!(ctx.state.codeSafety as types.codeSafety.State).runningByWorkspace?.[ws]) break;
+            await Bun.sleep(20);
+        }
+
+        // Immediate duplicate click within 500ms cooldown must be throttled without re-invoking Wingbox.
+        const duplicate = await startGate(ctx, null, { workspace: ws, cooldownMs: 500 });
+        expect(duplicate.started).toBe(false);
+        expect(duplicate.throttled).toBe(true);
+        expect((ctx.state.codeSafety as types.codeSafety.State).runningByWorkspace?.[ws]).toBeUndefined();
+
+        // After cooldown elapses (or with cooldownMs: 0), a new scan starts cleanly.
+        const afterCooldown = await startGate(ctx, null, { workspace: ws, cooldownMs: 0 });
+        expect(afterCooldown.started).toBe(true);
+        expect(afterCooldown.throttled).toBeUndefined();
+
+        for (let i = 0; i < 40; i++) {
+            if (!(ctx.state.codeSafety as types.codeSafety.State).runningByWorkspace?.[ws]) break;
+            await Bun.sleep(20);
+        }
+
+        const invocations = (await Bun.file(countLog).text()).trim().split("\n").filter(Boolean);
+        expect(invocations).toHaveLength(2);
+    });
 });
 
 describe("impact", () => {

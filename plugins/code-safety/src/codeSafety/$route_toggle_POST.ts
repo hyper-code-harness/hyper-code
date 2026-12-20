@@ -24,7 +24,8 @@ export default async function (
     const url = new URL(opts.req.url);
     const parsed = await parseToggleRequest(opts.req, url);
 
-    const surface = parsed.surface === "chatcard" ? "chatcard" : "dashboard";
+    const normSurface = parsed.surface.toLowerCase();
+    const surface = normSurface === "chatcard" || normSurface === "card" ? "chatcard" : "dashboard";
     const formId = surface === "chatcard"
         ? "code-safety-chat-guard-toggle"
         : "code-safety-guard-toggle";
@@ -73,17 +74,24 @@ export default async function (
         post: "/codeSafety/toggle",
         target: `#${formId}`,
         swap: "outerHTML",
-        trigger: "change",
+        trigger: "change delay:250ms",
         layout: "row",
         vals,
         body,
     });
 
-    if (surface === "dashboard" && guardWrites) {
+    if (guardWrites) {
         const state = (ctx.state as { codeSafety?: types.codeSafety.State }).codeSafety;
         const resolvedWs = parsed.workspace ? resolve(parsed.workspace) : "";
         const activeRun = running ?? (resolvedWs ? (state?.runningByWorkspace?.[resolvedWs] ?? null) : null);
         if (activeRun) {
+            if (surface === "chatcard") {
+                const oobCard = renderCardRunningOob(ctx, parsed.workspace ? resolvedWs : activeRun.workspace, activeRun);
+                return new Response(html + oobCard, {
+                    status: 200,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                });
+            }
             const oobProgress = renderRunningProgressOob(ctx, activeRun);
             const oobOverview = renderScanningOverviewOob(ctx, activeRun);
             return new Response(html + oobProgress + oobOverview, {
@@ -97,6 +105,27 @@ export default async function (
         status: 200,
         headers: { "content-type": "text/html; charset=utf-8" },
     });
+}
+
+function renderCardRunningOob(
+    ctx: Context,
+    workspace: string,
+    running: types.codeSafety.RunningGate,
+): string {
+    const esc = (value: unknown): string => ctx.fns.w.escape({ text: value });
+    const rowBase = "chat-row flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted hover:bg-base-200 hover:text-base-content";
+    const elapsedSec = Math.max(0, Math.floor((Date.now() - running.startedAt) / 1000));
+    const pollWorkspace = running.workspace || workspace;
+    const progressUrl = pollWorkspace
+        ? `/codeSafety/progress?surface=card&workspace=${encodeURIComponent(pollWorkspace)}`
+        : "/codeSafety/progress?surface=card";
+    const dashboardHref = workspace
+        ? `/codeSafety?workspace=${encodeURIComponent(workspace)}`
+        : "/codeSafety";
+    const runRow = `<button type="button" class="${rowBase} cs-card-run" data-action="run-gate-card" disabled aria-busy="true" title="${esc(`${running.stage} (${elapsedSec}s)`)}"><progress class="cs-spinner shrink-0" aria-label="Scanning workspace"></progress><span class="min-w-0 truncate">Scanning…</span><span class="ml-auto shrink-0 font-mono text-3xs text-faint cs-tabular">${elapsedSec}s</span></button>`;
+    const statusIndicator = `<span class="cs-card-status ml-auto shrink-0 inline-flex items-center gap-1" data-status="scanning" aria-hidden="true"><span class="cs-status-dot" data-state="scanning"></span></span>`;
+    const openRow = `<a href="${esc(dashboardHref)}" class="${rowBase} cs-card-open" title="${esc(`${running.stage} (${elapsedSec}s)`)}" aria-label="${esc(`Open Code Safety — scanning (${elapsedSec}s)`)}"><i class="ph ph-shield-check shrink-0 text-sm" aria-hidden="true"></i><span class="min-w-0 flex-1 truncate">Open Code Safety</span>${statusIndicator}</a>`;
+    return `<div id="code-safety-card-actions" class="cs-card-actions flex flex-col" hx-swap-oob="outerHTML" aria-busy="true" hx-get="${esc(progressUrl)}" hx-trigger="every 1s" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop">${runRow}${openRow}</div>`;
 }
 
 function renderRunningProgressOob(

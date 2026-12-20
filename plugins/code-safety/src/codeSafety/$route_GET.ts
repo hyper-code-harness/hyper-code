@@ -47,12 +47,14 @@ export default async function (
     // neither a cached/persisted result nor an explicit user cancellation.
     if (status.enabled && status.available && !running && !lastGate && !wasCancelled && activeWorkspace) {
         const startGateFn = (ctx.fns.codeSafety as {
-            startGate?: (o: { workspace?: string }) => Promise<{ started: boolean; running: types.codeSafety.RunningGate }>;
+            startGate?: (o: { workspace?: string }) => Promise<{ started: boolean; running: types.codeSafety.RunningGate; throttled?: boolean }>;
         })?.startGate;
         if (typeof startGateFn === "function") {
             try {
                 const started = await startGateFn({ workspace: activeWorkspace });
-                running = started.running;
+                if (!started.throttled) {
+                    running = started.running;
+                }
                 // Best-effort auto-start on dashboard load; fall back to idle state if startGate fails.
             } catch {
                 // ignore
@@ -72,7 +74,7 @@ export default async function (
         post: "/codeSafety/toggle",
         target: "#code-safety-guard-toggle",
         swap: "outerHTML",
-        trigger: "change",
+        trigger: "change delay:250ms",
         layout: "row",
         vals: {
             submitted: "1",
@@ -153,7 +155,7 @@ export default async function (
     const actions = [
         guardToggle,
         `<span id="code-safety-running" class="htmx-indicator" aria-live="polite">${w.spinner({ size: 16 })}</span>`,
-        `<div class="cs-action-group">${actionButtons}</div>`,
+        `<div class="cs-action-group" hx-sync="closest .cs-action-group:drop">${actionButtons}</div>`,
     ].join("");
 
     const wingboxStatTone: "success" | "warning" | "danger" = !status.enabled

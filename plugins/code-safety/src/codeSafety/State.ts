@@ -10,6 +10,8 @@ export type State = {
     cancelByWorkspace?: Record<string, () => void>;
     /** Workspaces whose most recent scan was explicitly cancelled by the user. */
     cancelledByWorkspace?: Record<string, boolean>;
+    /** Epoch timestamps (ms) of the last completed background scan per workspace for rapid-click cooldown. */
+    lastCompletedAtByWorkspace?: Record<string, number>;
     /** Whether persisted gate cache has been hydrated from disk in this process. */
     hydratedFromDisk?: boolean;
     /** Guards one-shot non-blocking binary probe from sync UI renderers. */

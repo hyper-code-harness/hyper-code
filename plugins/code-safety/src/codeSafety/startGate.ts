@@ -16,9 +16,12 @@ function resolveWorkspace(ctx: Context, explicit?: string): string {
     return resolve(process.cwd());
 }
 
+const DEFAULT_COOLDOWN_MS = 500;
+
 /**
  * Starts a Wingbox quality gate scan in the background for a workspace and returns immediately
- * with the live `running` snapshot (deduplicated per workspace if a scan is already in flight).
+ * with the live `running` snapshot (deduplicated per workspace if a scan is already in flight
+ * or completed within the rapid-click cooldown window).
  *
  * @param opts.workspace Optional workspace root directory; defaults to the Hyper project root.
  * @param opts.base Optional git base ref passed to `--diff`.
@@ -27,6 +30,7 @@ function resolveWorkspace(ctx: Context, explicit?: string): string {
  * @param opts.failOn Optional minimum severity threshold (`"error"` or `"warning"`).
  * @param opts.noRefresh Optional explicit override for `--no-refresh`.
  * @param opts.timeoutMs Optional CLI timeout in milliseconds.
+ * @param opts.cooldownMs Optional server-side cooldown window in milliseconds after a finished scan (default 500).
  */
 export default async function (
     ctx: Context,
@@ -46,13 +50,19 @@ export default async function (
         noRefresh?: boolean;
         /** Optional subprocess timeout in milliseconds. */
         timeoutMs?: number;
+        /** Optional server-side cooldown in milliseconds after a finished scan (default 500). */
+        cooldownMs?: number;
     },
-): Promise<{ started: boolean; running: types.codeSafety.RunningGate }> {
+): Promise<{ started: boolean; running: types.codeSafety.RunningGate; throttled?: boolean }> {
     const workspace = resolveWorkspace(ctx, opts?.workspace);
     const st = ((ctx.state.codeSafety ??= {}) as types.codeSafety.State);
     st.runningByWorkspace ??= {};
-    if (st.cancelledByWorkspace?.[workspace]) {
+    const wasCancelled = Boolean(st.cancelledByWorkspace?.[workspace]);
+    if (wasCancelled && st.cancelledByWorkspace) {
         delete st.cancelledByWorkspace[workspace];
+        if (st.lastCompletedAtByWorkspace) {
+            delete st.lastCompletedAtByWorkspace[workspace];
+        }
     }
 
     const existing = st.runningByWorkspace[workspace];
@@ -63,6 +73,24 @@ export default async function (
     const isFullRepo = Boolean(opts?.fullRepo);
     const explicitBase = opts?.base?.trim() ? opts.base.trim() : null;
     const base = explicitBase ?? (!isFullRepo && existsSync(join(workspace, ".git")) ? "HEAD" : null);
+
+    const cooldownMs = opts?.cooldownMs !== undefined ? Math.max(0, opts.cooldownMs) : DEFAULT_COOLDOWN_MS;
+    const lastCompletedAt = st.lastCompletedAtByWorkspace?.[workspace];
+    if (!wasCancelled && cooldownMs > 0 && typeof lastCompletedAt === "number" && (Date.now() - lastCompletedAt) < cooldownMs) {
+        return {
+            started: false,
+            throttled: true,
+            running: {
+                workspace,
+                mode: isFullRepo ? "full" : "diff",
+                base,
+                startedAt: lastCompletedAt,
+                stage: "Completed",
+                logs: [],
+            },
+        };
+    }
+
     const hasGraph = existsSync(join(workspace, ".wingbox", "index.sexp"));
     const shouldNoRefresh = opts?.noRefresh !== undefined ? opts.noRefresh : (isFullRepo && hasGraph);
     const initialStage = !hasGraph || !shouldNoRefresh
@@ -133,8 +161,16 @@ export default async function (
             })
             .finally(() => {
                 const cur = (ctx.state.codeSafety as types.codeSafety.State | undefined);
-                if (cur?.runningByWorkspace?.[workspace] === running) {
+                if (!cur) return;
+                const active = cur.runningByWorkspace?.[workspace];
+                if (active === running && cur.runningByWorkspace) {
                     delete cur.runningByWorkspace[workspace];
+                }
+                if ((!active || active === running) && !cur.cancelledByWorkspace?.[workspace]) {
+                    cur.lastCompletedAtByWorkspace = {
+                        ...(cur.lastCompletedAtByWorkspace ?? {}),
+                        [workspace]: Date.now(),
+                    };
                 }
             });
     } else {

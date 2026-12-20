@@ -51,7 +51,8 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         });
         return {
             agentId,
-            heading: `Queued (${items.length})`,
+            heading: `Queued · ${items.length}`,
+            hint: "⌘⇧↵ steer next",
             items,
         };
     }

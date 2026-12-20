@@ -136,19 +136,11 @@
                 const stopIt = () => { event.preventDefault(); event.stopImmediatePropagation(); };
                 if (!this.input.value.trim() && !this.fileInput?.files?.length) return stopIt();
                 if (this.editingQueueId) {
-                    const submitMode = event.submitter?.dataset?.submitMode;
-                    if (submitMode === 'steer') {
-                        const oldId = this.editingQueueId;
-                        this.cancelQueueEdit(false);
-                        void fetch('/agent/' + encodeURIComponent(this.agentId) + '/queue/' + encodeURIComponent(oldId) + '/remove', {
-                            method: 'POST',
-                            headers: window.hyperRpcCsrfHeaders?.() || {},
-                        }).catch(() => undefined);
-                    } else {
-                        stopIt();
-                        void this.saveQueueEdit();
-                        return;
-                    }
+                    const submitMode = event.submitter?.dataset?.submitMode || this.modeInput()?.value;
+                    stopIt();
+                    if (submitMode === 'steer') void this.steerQueueEdit();
+                    else void this.saveQueueEdit();
+                    return;
                 }
                 if (this.submitting) return stopIt();
                 this.submitting = true;
@@ -157,7 +149,7 @@
                 this.submitTimer = setTimeout(() => { this.submitting = false; }, 30000);
                 const requestId = this.form.elements.requestId;
                 if (requestId && !requestId.value) requestId.value = crypto.randomUUID();
-                const modeInput = this.form.elements.mode;
+                const modeInput = this.modeInput();
                 if (modeInput) {
                     const submitMode = event.submitter?.dataset?.submitMode;
                     if (submitMode) modeInput.value = submitMode;
@@ -169,7 +161,7 @@
                 const ctx = event.detail?.ctx;
                 if (ctx?.sourceElement !== this.form) return;
                 this.submitting = false; clearTimeout(this.submitTimer);
-                const modeInput = this.form.elements.mode;
+                const modeInput = this.modeInput();
                 if (modeInput) modeInput.value = '';
                 if (!(ctx?.response?.status < 400)) return;
                 const requestId = this.form.elements.requestId;
@@ -371,8 +363,12 @@
             return this.form?.querySelector('button[data-opposite-mode]')?.dataset.oppositeMode || '';
         }
 
+        modeInput() {
+            return this.form?.querySelector('input[name="mode"]') || null;
+        }
+
         submitWithMode(mode) {
-            const modeInput = this.form.elements.mode;
+            const modeInput = this.modeInput();
             if (modeInput) modeInput.value = mode || '';
             const btn = mode ? this.form.querySelector(`button[data-submit-mode="${mode}"]`) : null;
             if (btn) this.form.requestSubmit(btn);
@@ -419,12 +415,57 @@
                 });
             } catch {}
             this.submitting = false;
+            const modeInput = this.modeInput();
+            if (modeInput) modeInput.value = '';
             if (!res?.ok) {
                 window.toast?.({ level: 'error', message: 'Could not update queued message' });
                 return;
             }
             if (!this.alive()) return;
             this.cancelQueueEdit(true);
+            this.input.focus();
+        }
+
+        async steerQueueEdit() {
+            const itemId = this.editingQueueId;
+            const text = this.input.value.trim();
+            if (!itemId || !text || this.submitting) return;
+            this.submitting = true;
+            const csrf = window.hyperRpcCsrfHeaders?.() || {};
+            const base = '/agent/' + encodeURIComponent(this.agentId) + '/queue/' + encodeURIComponent(itemId);
+            let editRes = null;
+            try {
+                editRes = await fetch(base + '/edit', {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/x-www-form-urlencoded', 'hx-request': 'true', ...csrf },
+                    body: new URLSearchParams({ text }),
+                });
+            } catch {}
+            if (!editRes?.ok) {
+                this.submitting = false;
+                const modeInput = this.modeInput();
+                if (modeInput) modeInput.value = '';
+                window.toast?.({ level: 'error', message: 'Could not update queued message' });
+                return;
+            }
+            let steerRes = null;
+            try {
+                steerRes = await fetch(base + '/steer', {
+                    method: 'POST',
+                    headers: { 'hx-request': 'true', ...csrf },
+                });
+            } catch {}
+            this.submitting = false;
+            const modeInput = this.modeInput();
+            if (modeInput) modeInput.value = '';
+            if (!steerRes?.ok) {
+                window.toast?.({ level: 'error', message: 'Could not steer queued message' });
+                return;
+            }
+            if (!this.alive()) return;
+            this.cancelQueueEdit(true);
+            this.shouldStick = true;
+            this.scrollBottom();
             this.input.focus();
         }
 
@@ -554,6 +595,11 @@
             } else {
                 if (hasNewAssistant) this.lastAssistant = latestAssistant;
                 if ((target === this.messages || target?.id === 'msg-tail') && this.shouldStick) this.scrollBottom();
+            }
+            if (target?.id === 'chat-queue-tray' && this.editingQueueId) {
+                const editingRow = this.panel.querySelector(`[data-queue-item="${CSS.escape(this.editingQueueId)}"]`);
+                if (editingRow) editingRow.setAttribute('data-editing', '');
+                else this.cancelQueueEdit(false);
             }
             if (target?.id === 'msg-head') {
                 if (this.historyAnchor?.isConnected && this.historyAnchorTop != null) {

@@ -5,7 +5,8 @@
  * decides nothing. Returns an empty string when there are no queued items so the outer live region
  * collapses without shifting layout.
  * @param opts.agentId Chat whose queue actions the buttons address.
- * @param opts.heading Header text, e.g. "Queued (2)".
+ * @param opts.heading Header text, e.g. "Queued · 2".
+ * @param opts.hint Optional compact keyboard shortcut hint shown on the right of the header.
  * @param opts.items Queued follow-up items in FIFO order.
  */
 export default function (
@@ -14,8 +15,10 @@ export default function (
     opts: {
         /** Chat whose queue actions the buttons address. */
         agentId: string;
-        /** Header text, e.g. "Queued (2)". */
+        /** Header text, e.g. "Queued · 2". */
         heading: string;
+        /** Optional compact keyboard shortcut hint shown on the right of the header. */
+        hint?: string;
         /** Queued follow-up items in FIFO order. */
         items: Array<{
             /** Stable queued item identifier. */
@@ -43,37 +46,41 @@ export default function (
     const agentPath = encodeURIComponent(opts.agentId);
     const rows = opts.items.map((item) => {
         const itemPath = encodeURIComponent(item.id);
-        const editBtn = w.iconButton({
-            icon: "pencil-simple",
-            size: 24,
-            label: item.editLabel ?? `Edit queued message: ${item.preview}`,
-            marks: { action: "queue-edit", entity: "queue-item", id: item.id },
-        });
-        const steerBtn = w.button({
-            label: "Steer",
-            size: "sm",
-            tone: "neutral",
-            action: { post: `/agent/${agentPath}/queue/${itemPath}/steer`, swap: "none" },
+        const editLabel = item.editLabel ?? `Edit queued message: ${item.preview}`;
+        const steerBtn = w.pressable({
+            html: `${w.icon({ name: "lightning", size: 12 })}<span>Steer</span>`,
+            label: item.steerLabel,
             title: "Send now and steer the active turn (⌘⇧Enter / Ctrl+Shift+Enter steers oldest)",
+            action: { post: `/agent/${agentPath}/queue/${itemPath}/steer`, swap: "none" },
             marks: { action: "queue-steer", entity: "queue-item", id: item.id },
-            attrs: { "aria-label": item.steerLabel },
+            attrs: { "data-label": "" },
+            class: "w-queue-act",
         });
-        const removeBtn = w.iconButton({
-            icon: "x",
-            size: 24,
+        const editBtn = w.pressable({
+            html: w.icon({ name: "pencil-simple", size: 12 }),
+            label: editLabel,
+            marks: { action: "queue-edit", entity: "queue-item", id: item.id },
+            class: "w-queue-act",
+        });
+        const removeBtn = w.pressable({
+            html: w.icon({ name: "x", size: 12 }),
             label: item.removeLabel,
             action: { post: `/agent/${agentPath}/queue/${itemPath}/remove`, swap: "none" },
             marks: { action: "queue-remove", entity: "queue-item", id: item.id },
+            attrs: { "data-tone": "danger" },
+            class: "w-queue-act",
         });
         const meta = item.attachmentsLabel ? `<span class="w-queue-meta">${esc(item.attachmentsLabel)}</span>` : "";
         return `<li class="w-queue-item" data-queue-item="${esc(item.id)}" data-queue-text="${esc(item.rawText ?? item.fullText)}">`
+            + `<span class="w-queue-lead" aria-hidden="true">${w.icon({ name: "arrow-elbow-down-right", size: 12 })}</span>`
             + `<span class="w-queue-text" title="${esc(item.fullText)}">${esc(item.preview)}</span>`
             + meta
-            + `<span class="w-queue-actions">${editBtn}${steerBtn}${removeBtn}</span>`
+            + `<span class="w-queue-actions">${steerBtn}${editBtn}${removeBtn}</span>`
             + `</li>`;
     }).join("");
+    const hint = opts.hint ? `<span class="w-queue-hint">${esc(opts.hint)}</span>` : "";
     return `<div class="w-queue-tray" data-queue-tray>`
-        + `<div class="w-queue-head"><span class="w-queue-title">${esc(opts.heading)}</span></div>`
+        + `<div class="w-queue-head"><span class="w-queue-title">${w.icon({ name: "queue", size: 12 })}<span>${esc(opts.heading)}</span></span>${hint}</div>`
         + `<ol class="w-queue-list" role="list">${rows}</ol>`
         + `</div>`;
 }

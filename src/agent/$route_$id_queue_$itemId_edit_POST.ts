@@ -38,7 +38,7 @@ export default async function (
         if (error?.code === "bad_input") return Response.json({ error: String(error.message) }, { status: 400 });
         throw error;
     }
-    if (opts.req.headers.get("hx-request") === "true") return new Response(null, { status: 204 });
     if (!out.updated) return Response.json({ error: "not found" }, { status: 404 });
+    if (opts.req.headers.get("hx-request") === "true") return new Response(null, { status: 204 });
     return Response.json({ ok: true, item: out.item });
 }

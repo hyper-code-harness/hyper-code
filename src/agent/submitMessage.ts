@@ -89,13 +89,13 @@ export default async function (
     }
     const context = String(opts.context ?? "").trim();
 
-    // Determine whether the agent is busy: actively running, already holding queued items, or
-    // sitting in a clean debounce window for an unconsumed user message.
+    // Determine whether the agent is actively busy: running now or sitting in a clean debounce
+    // window for an unconsumed user message. Leftover queued rows on an idle agent (after Stop or
+    // an LLM error) must not strand new messages in an unwoken queue.
     let dbBusy: any = null;
     try {
         const rows = (await ctx.fns.procs.db.select({
             sql: `SELECT run_state, next_run_at, last_error, last_processed_msg_idx,
-                         EXISTS (SELECT 1 FROM agent_message_queue q WHERE q.agent_id = agents.id) AS has_queue,
                          EXISTS (SELECT 1 FROM messages m
                                  WHERE m.agent_id = agents.id AND m.role = 'user' AND m.excluded_from_cursor = 0
                                    AND m.idx > COALESCE(agents.last_processed_msg_idx, -1)) AS has_pending_user
@@ -108,9 +108,8 @@ export default async function (
         dbBusy = null;
     }
     const running = dbBusy?.run_state === "running" || agent.isStreaming === true;
-    const hasQueue = Boolean(dbBusy?.has_queue);
     const hasScheduledPending = dbBusy?.next_run_at != null && !dbBusy?.last_error && Boolean(dbBusy?.has_pending_user);
-    const isBusy = running || hasQueue || hasScheduledPending;
+    const isBusy = running || hasScheduledPending;
 
     const resolvedMode: "immediate" | "queue" | "steer" =
         mode === "auto"

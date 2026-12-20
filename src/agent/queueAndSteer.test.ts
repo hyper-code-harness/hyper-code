@@ -341,10 +341,11 @@ describe("agent Queue + Steer pipeline", () => {
 
     test("queueTray model, pure queueTrayDraw, GET /agent/:id/queue, and busy statusBarDraw controls", async () => {
         const drawCtx = await mkDrawCtx();
-        expect(drawCtx.fns.agent.queueTrayDraw({ agentId: "a1", heading: "Queued (0)", items: [] })).toBe("");
+        expect(drawCtx.fns.agent.queueTrayDraw({ agentId: "a1", heading: "Queued · 0", items: [] })).toBe("");
         const drawn = drawCtx.fns.agent.queueTrayDraw({
             agentId: "a/1",
-            heading: "Queued (1)",
+            heading: "Queued · 1",
+            hint: "⌘⇧↵ steer next",
             items: [{
                 id: "q1",
                 preview: "check <build>",
@@ -353,7 +354,8 @@ describe("agent Queue + Steer pipeline", () => {
                 removeLabel: "Remove queued message: check <build>",
             }],
         });
-        expect(drawn).toContain("Queued (1)");
+        expect(drawn).toContain("Queued · 1");
+        expect(drawn).toContain("⌘⇧↵ steer next");
         expect(drawn).toContain('<ol class="w-queue-list" role="list">');
         expect(drawn).toContain('hx-post="/agent/a%2F1/queue/q1/steer"');
         expect(drawn).toContain('hx-post="/agent/a%2F1/queue/q1/remove"');
@@ -361,11 +363,22 @@ describe("agent Queue + Steer pipeline", () => {
         expect(drawn).toContain('aria-label="Remove queued message: check &lt;build&gt;"');
 
         const busyStop = drawCtx.fns.agent.statusBarDraw({ agentId: "a/1", part: "stop", busy: true });
+        expect(busyStop).toContain('class="w-mode-split" data-mode="queue"');
         expect(busyStop).toContain('data-action="queue-send"');
-        expect(busyStop).toContain('data-action="steer-send"');
+        expect(busyStop).toContain('data-action="toggle-follow-up-mode"');
         expect(busyStop).toContain('data-action="stop"');
         expect(busyStop).toContain('name="mode" value="queue"');
-        expect(busyStop).toContain('name="mode" value="steer"');
+        expect(busyStop).toContain('data-default-mode="queue"');
+        expect(busyStop).toContain('data-opposite-mode="steer"');
+        expect(busyStop).not.toContain('data-action="steer-send"');
+
+        const busySteer = drawCtx.fns.agent.statusBarDraw({ agentId: "a/1", part: "stop", busy: true, followUpMode: "steer" });
+        expect(busySteer).toContain('class="w-mode-split" data-mode="steer"');
+        expect(busySteer).toContain('data-action="steer-send"');
+        expect(busySteer).toContain('name="mode" value="steer"');
+        expect(busySteer).toContain('data-default-mode="steer"');
+        expect(busySteer).toContain('data-opposite-mode="queue"');
+        expect(busySteer).not.toContain('data-action="queue-send"');
 
         const idleStop = drawCtx.fns.agent.statusBarDraw({ agentId: "a/1", part: "stop", busy: false });
         expect(idleStop).not.toContain('data-action="queue-send"');
@@ -378,7 +391,8 @@ describe("agent Queue + Steer pipeline", () => {
         await ctx.fns.procs.db.run({ sql: "UPDATE agents SET run_state = 'running', run_started_at = ? WHERE id = ?", params: [Date.now(), agent.id] });
         await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "queued item one" });
         const model = await ctx.fns.agent.queueTray({ agentId: agent.id, onlyModel: true });
-        expect(model?.heading).toBe("Queued (1)");
+        expect(model?.heading).toBe("Queued · 1");
+        expect(model?.hint).toBe("⌘⇧↵ steer next");
         expect(model?.items[0]?.preview).toBe("queued item one");
         const res = await ctx.fns.procs.http.dispatch({ method: "GET", url: `/agent/${agent.id}/queue` });
         expect(res.status).toBe(200);
@@ -427,5 +441,102 @@ describe("agent Queue + Steer pipeline", () => {
         const explicitQ = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "explicit queue", mode: "queue" });
         expect(explicitQ.queued).toBe(true);
         expect((await ctx.fns.agent.listQueuedMessages({ agentId: agent.id })).map((q: any) => q.text)).toEqual(["first edited", "second draft", "explicit queue"]);
+    });
+
+    test("idle agent with leftover queued items after Stop does not deadlock new messages, and parked retry timers are not busy", async () => {
+        const ctx: any = await mkTestCtx();
+        const agent = await ctx.fns.agent.start({ model: "mock:test", title: "no-deadlock", systemPrompt: "" });
+        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET run_state = 'running', run_started_at = ? WHERE id = ?", params: [Date.now(), agent.id] });
+        const q1 = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "leftover after stop" });
+        expect(q1.queued).toBe(true);
+
+        // Stop leaves the agent idle (next_run_at = NULL) while keeping the queue row intact.
+        await ctx.fns.agent.stop({ agent, clearQueue: false });
+        const [afterStop] = await ctx.fns.procs.db.select({ sql: "SELECT run_state, next_run_at FROM agents WHERE id = ?", params: [agent.id] });
+        expect(afterStop).toMatchObject({ run_state: "idle", next_run_at: null });
+
+        // Sending a new message while idle must run immediately and schedule next_run_at rather than stranding in queue.
+        const fresh = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "wake back up", debounceMs: 0 });
+        expect(fresh.queued).toBe(false);
+        expect(fresh.sendAt).not.toBeNull();
+        const [afterSubmit] = await ctx.fns.procs.db.select({ sql: "SELECT next_run_at FROM agents WHERE id = ?", params: [agent.id] });
+        expect(afterSubmit.next_run_at).not.toBeNull();
+
+        // Parked/errored agent with a future retry timer must not show busy stop controls.
+        const now = Date.now();
+        await ctx.fns.procs.db.run({
+            sql: "UPDATE agents SET run_state = 'idle', next_run_at = ?, last_error = 'rate limited' WHERE id = ?",
+            params: [now + 300_000, agent.id],
+        });
+        const stopModel = await ctx.fns.agent.renderStatusBar({ agentId: agent.id, part: "stop", now, onlyModel: true });
+        expect(stopModel).toEqual({ agentId: agent.id, part: "stop", busy: false });
+    });
+
+    test("queue HTTP routes return 404 before 204 even when hx-request is true if item is missing", async () => {
+        const ctx: any = await mkTestCtx();
+        const agent = await ctx.fns.agent.start({ model: "mock:test", title: "hx-404" });
+        const hxHeaders = { "hx-request": "true" };
+
+        const editRes = await ctx.fns.procs.http.dispatch({
+            method: "POST",
+            url: `/agent/${agent.id}/queue/missing-item/edit`,
+            headers: { ...hxHeaders, "content-type": "application/x-www-form-urlencoded" },
+            body: "text=updated",
+        });
+        expect(editRes.status).toBe(404);
+
+        const removeRes = await ctx.fns.procs.http.dispatch({
+            method: "POST",
+            url: `/agent/${agent.id}/queue/missing-item/remove`,
+            headers: hxHeaders,
+        });
+        expect(removeRes.status).toBe(404);
+
+        const deleteRes = await ctx.fns.procs.http.dispatch({
+            method: "DELETE",
+            url: `/agent/${agent.id}/queue/missing-item`,
+            headers: hxHeaders,
+        });
+        expect(deleteRes.status).toBe(404);
+
+        const steerRes = await ctx.fns.procs.http.dispatch({
+            method: "POST",
+            url: `/agent/${agent.id}/queue/missing-item/steer`,
+            headers: hxHeaders,
+        });
+        expect(steerRes.status).toBe(404);
+    });
+
+    test("concurrent dispatchNextQueued pops strictly one item, and errors in submitMessage restore popped queue items", async () => {
+        const ctx: any = await mkTestCtx();
+        const agent = await ctx.fns.agent.start({ model: "mock:test", title: "concurrent-pop" });
+        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET run_state = 'running', run_started_at = ? WHERE id = ?", params: [Date.now(), agent.id] });
+        await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "first queued" });
+        await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "second queued" });
+        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET run_state = 'idle', next_run_at = NULL WHERE id = ?", params: [agent.id] });
+
+        const [d1, d2] = await Promise.all([
+            ctx.fns.agent.dispatchNextQueued({ agentId: agent.id }),
+            ctx.fns.agent.dispatchNextQueued({ agentId: agent.id }),
+        ]);
+        expect([d1.dispatched, d2.dispatched].filter(Boolean)).toHaveLength(1);
+        expect((await ctx.fns.agent.listQueuedMessages({ agentId: agent.id })).map((q: any) => q.text)).toEqual(["second queued"]);
+
+        // Simulate submitMessage failure during dispatchNextQueued and steerQueuedMessage: row must be restored.
+        await ctx.fns.procs.db.run({ sql: "UPDATE agents SET run_state = 'idle', next_run_at = NULL WHERE id = ?", params: [agent.id] });
+        const origSubmit = ctx.state.registry.agent.submitMessage;
+        ctx.state.registry.agent.submitMessage = async () => { throw new Error("db_blip"); };
+        try {
+            await expect(ctx.fns.agent.dispatchNextQueued({ agentId: agent.id })).rejects.toThrow("db_blip");
+            const remaining = await ctx.fns.agent.listQueuedMessages({ agentId: agent.id });
+            expect(remaining.map((q: any) => q.text)).toEqual(["second queued"]);
+            const [row] = await ctx.fns.procs.db.select({ sql: "SELECT next_run_at FROM agents WHERE id = ?", params: [agent.id] });
+            expect(row.next_run_at).toBeNull();
+
+            await expect(ctx.fns.agent.steerQueuedMessage({ agentId: agent.id, itemId: remaining[0]!.id })).rejects.toThrow("db_blip");
+            expect((await ctx.fns.agent.listQueuedMessages({ agentId: agent.id })).map((q: any) => q.text)).toEqual(["second queued"]);
+        } finally {
+            ctx.state.registry.agent.submitMessage = origSubmit;
+        }
     });
 });

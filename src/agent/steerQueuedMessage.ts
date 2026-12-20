@@ -30,17 +30,40 @@ export default async function (
     if (!row) return { found: false, steered: false };
 
     const attachments = parseAttachments(row.attachments);
-    const out = await ctx.fns.agent.submitMessage({
-        agentId,
-        text: String(row.text ?? ""),
-        context: row.context == null ? undefined : String(row.context),
-        caption: row.caption == null ? undefined : String(row.caption),
-        captionTitle: row.caption_title == null ? undefined : String(row.caption_title),
-        requestId: row.request_id == null ? undefined : String(row.request_id),
-        committedAttachments: attachments,
-        mode: "steer",
-        debounceMs: 0,
-    });
+    let out: Awaited<ReturnType<typeof ctx.fns.agent.submitMessage>>;
+    try {
+        out = await ctx.fns.agent.submitMessage({
+            agentId,
+            text: String(row.text ?? ""),
+            context: row.context == null ? undefined : String(row.context),
+            caption: row.caption == null ? undefined : String(row.caption),
+            captionTitle: row.caption_title == null ? undefined : String(row.caption_title),
+            requestId: row.request_id == null ? undefined : String(row.request_id),
+            committedAttachments: attachments,
+            mode: "steer",
+            debounceMs: 0,
+        });
+    } catch (error) {
+        await ctx.fns.procs.db.run({
+            sql: `INSERT INTO agent_message_queue
+                  (id, agent_id, text, context, caption, caption_title, request_id, attachments, position, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT (id) DO NOTHING`,
+            params: [
+                String(row.id),
+                agentId,
+                String(row.text ?? ""),
+                row.context ?? null,
+                row.caption ?? null,
+                row.caption_title ?? null,
+                row.request_id ?? null,
+                typeof row.attachments === "string" ? row.attachments : JSON.stringify(attachments),
+                Number(row.position ?? 0),
+                Number(row.created_at ?? Date.now()),
+            ],
+        }).catch(() => undefined);
+        throw error;
+    }
 
     // Best-effort live refresh; the steered turn is already persisted.
     try { ctx.fns.procs.events?.refresh?.({ topic: `agent:${agentId}`, reason: "queue-steered" }); } catch {}

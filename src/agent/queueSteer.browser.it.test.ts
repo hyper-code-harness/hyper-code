@@ -56,8 +56,11 @@ async function openChat(path: string) {
         await Bun.sleep(50);
     }
     await Bun.sleep(400);
+    const setViewport = async (width: number, height: number) => {
+        await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    };
     const close = async () => { ws.close(); await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null); };
-    return { evaluate, consoleErrors, pageErrors, close };
+    return { evaluate, setViewport, consoleErrors, pageErrors, close };
 }
 
 const until = async (fn: () => Promise<boolean>, ms = 10_000) => {
@@ -70,7 +73,7 @@ const until = async (fn: () => Promise<boolean>, ms = 10_000) => {
 };
 
 test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enqueue/remove/steer with zero errors or overflow", async () => {
-    const agent = await ctx.fns.agent.start({ model: "mock:test", title: "cdp-queue-steer" });
+    const agent = await ctx.fns.agent.start({ model: "anthropic:claude-opus-4-6", title: "cdp-queue-steer" });
     const page = await openChat(`/agent/${agent.id}`);
     try {
         // 1. Idle state: clean Send button only, no Queue/Steer controls, empty queue tray.
@@ -89,7 +92,7 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
             overflow: false,
         });
 
-        // 2. Mark agent busy and broadcast run-start: Queue + Steer + Stop appear live.
+        // 2. Mark agent busy and broadcast run-start: compact Queue split-button + Stop appear live.
         await ctx.fns.procs.db.run({
             sql: "UPDATE agents SET run_state = 'running', run_started_at = ? WHERE id = ?",
             params: [Date.now(), agent.id],
@@ -97,8 +100,10 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
         ctx.fns.procs.events.refresh({ topic: `agent:${agent.id}`, reason: "run-start" });
 
         expect(await until(async () => await page.evaluate(`!!(
-            document.querySelector('#chat-stop-control button[data-action="queue-send"]')
-            && document.querySelector('#chat-stop-control button[data-action="steer-send"]')
+            document.querySelector('#chat-stop-control .w-mode-split[data-mode="queue"]')
+            && document.querySelector('#chat-stop-control button[data-action="queue-send"]')
+            && document.querySelector('#chat-stop-control button[data-action="toggle-follow-up-mode"]')
+            && !document.querySelector('#chat-stop-control button[data-action="steer-send"]')
             && document.querySelector('#chat-stop-control button[data-action="stop"]')
         )`))).toBe(true);
 
@@ -121,24 +126,67 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
         })()`);
         expect(await until(async () => await page.evaluate(`document.querySelectorAll('[data-queue-item]').length === 2`))).toBe(true);
 
-        const trayCheck = await page.evaluate(`({
-            ariaLive: document.querySelector('#chat-queue-tray')?.getAttribute('aria-live'),
-            listRole: document.querySelector('.w-queue-list')?.getAttribute('role'),
-            title: document.querySelector('.w-queue-title')?.textContent?.trim(),
-            items: [...document.querySelectorAll('.w-queue-text')].map(el => el.textContent.trim()),
-            overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-            panelOverflow: document.querySelector('#chat-panel').scrollWidth > document.querySelector('#chat-panel').clientWidth,
-        })`);
+        const trayCheck = await page.evaluate(`(() => {
+            const tray = document.querySelector('.w-queue-tray');
+            const row = document.querySelector('.w-queue-item');
+            const textEl = row?.querySelector('.w-queue-text');
+            const actsEl = row?.querySelector('.w-queue-actions');
+            const trayRect = tray?.getBoundingClientRect();
+            const textRect = textEl?.getBoundingClientRect();
+            const actsRect = actsEl?.getBoundingClientRect();
+            const trayStyle = tray ? getComputedStyle(tray) : null;
+            return {
+                ariaLive: document.querySelector('#chat-queue-tray')?.getAttribute('aria-live'),
+                listRole: document.querySelector('.w-queue-list')?.getAttribute('role'),
+                title: document.querySelector('.w-queue-title')?.textContent?.trim(),
+                items: [...document.querySelectorAll('.w-queue-text')].map(el => el.textContent.trim()),
+                hasCardBorder: !!trayStyle && parseFloat(trayStyle.borderTopWidth) >= 1 && parseFloat(trayStyle.borderTopLeftRadius) >= 8,
+                actionsRightAligned: !!trayRect && !!textRect && !!actsRect && actsRect.left >= textRect.right && Math.abs(trayRect.right - actsRect.right) <= 24,
+                overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+                panelOverflow: document.querySelector('#chat-panel').scrollWidth > document.querySelector('#chat-panel').clientWidth,
+            };
+        })()`);
         expect(trayCheck).toEqual({
             ariaLive: "polite",
             listRole: "list",
-            title: "Queued (2)",
+            title: "Queued · 2",
             items: ["First queued follow-up", "Second queued follow-up"],
+            hasCardBorder: true,
+            actionsRightAligned: true,
             overflow: false,
             panelOverflow: false,
         });
 
-        // 4. Press Alt+ArrowUp to load and edit the last queued message in place.
+        // 3b. Narrow 560px sidebar-desktop viewport: model & effort chips keep full breathing room without truncation.
+        const narrow = await openChat(`/agent/${agent.id}?presentation=sidebar&layout=desktop`);
+        try {
+            await narrow.setViewport(560, 720);
+            await Bun.sleep(150);
+            const narrowCheck = await narrow.evaluate(`(() => {
+                const modelLbl = document.querySelector('[data-chat-part="model"] .w-disclosure-label');
+                const effortLbl = document.querySelector('[data-chat-part="effort"] .w-disclosure-label');
+                const panel = document.querySelector('#chat-panel');
+                return {
+                    hasModel: !!modelLbl,
+                    modelTrunc: modelLbl ? modelLbl.scrollWidth > modelLbl.clientWidth : true,
+                    effortText: effortLbl?.textContent?.trim() ?? null,
+                    effortTrunc: effortLbl ? effortLbl.scrollWidth > effortLbl.clientWidth : null,
+                    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+                    panelOverflow: panel ? panel.scrollWidth > panel.clientWidth : true,
+                };
+            })()`);
+            expect(narrowCheck.hasModel).toBe(true);
+            expect(narrowCheck.modelTrunc).toBe(false);
+            if (narrowCheck.effortText) expect(narrowCheck.effortTrunc).toBe(false);
+            expect(narrowCheck.overflow).toBe(false);
+            expect(narrowCheck.panelOverflow).toBe(false);
+            expect(narrow.consoleErrors).toEqual([]);
+            expect(narrow.pageErrors).toEqual([]);
+        } finally {
+            await narrow.close();
+        }
+
+        // 4. Press Alt+ArrowUp to load and edit the last queued message in place; SSE tray swap preserves [data-editing].
         await page.evaluate(`(() => {
             const input = document.querySelector('#input');
             input.focus();
@@ -146,6 +194,9 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
             return true;
         })()`);
         expect(await page.evaluate(`document.querySelector('#input').value`)).toBe("Second queued follow-up");
+        ctx.fns.procs.events.refresh({ topic: `agent:${agent.id}`, reason: "tool-run-tail" });
+        await Bun.sleep(250);
+        expect(await page.evaluate(`document.querySelectorAll('[data-queue-item][data-editing]').length`)).toBe(1);
         await page.evaluate(`(() => {
             const input = document.querySelector('#input');
             input.value = 'Second edited follow-up';
@@ -161,7 +212,7 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
             title: document.querySelector('.w-queue-title')?.textContent?.trim(),
             items: [...document.querySelectorAll('.w-queue-text')].map(el => el.textContent.trim()),
         })`)).toEqual({
-            title: "Queued (1)",
+            title: "Queued · 1",
             items: ["First queued follow-up"],
         });
 
@@ -215,6 +266,22 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
             return true;
         })()`);
         expect(await until(async () => await page.evaluate(`document.querySelector('.w-queue-text')?.textContent?.trim() === 'Cmd+Enter opposite queues when default is steer'`))).toBe(true);
+
+        // 10. Edit that queued item and press Enter (default=steer) -> edits in place and steers cleanly without leaving it queued.
+        await page.evaluate(`(() => {
+            const input = document.querySelector('#input');
+            input.focus();
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+            return true;
+        })()`);
+        expect(await page.evaluate(`document.querySelector('#input').value`)).toBe("Cmd+Enter opposite queues when default is steer");
+        await page.evaluate(`(() => {
+            const input = document.querySelector('#input');
+            input.value = 'Edited then steered in place';
+            document.querySelector('#chat-stop-control button[data-action="steer-send"]').click();
+            return true;
+        })()`);
+        expect(await until(async () => await page.evaluate(`document.querySelectorAll('[data-queue-item]').length === 0 && document.querySelector('#messages')?.textContent?.includes('Edited then steered in place')`))).toBe(true);
 
         const finalOverflow = await page.evaluate(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
         expect(finalOverflow).toBe(false);

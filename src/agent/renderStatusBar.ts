@@ -51,12 +51,14 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
             usage = lastEvent ? JSON.parse(lastEvent.payload).usage : null;
         }
         const running = row?.run_state === 'running';
-        const busy = running || !!row?.next_run_at;
+        const scheduled = !!row?.next_run_at;
+        const activeBusy = running || (scheduled && !row?.last_error && !parked);
+        const busy = running || scheduled;
         if (opts.part === 'stop') {
-            const followUpMode = busy ? await ctx.fns.agent.followUpMode?.({ agentId }) : "queue";
+            const followUpMode = activeBusy ? await ctx.fns.agent.followUpMode?.({ agentId }) : "queue";
             return followUpMode === "steer"
-                ? { agentId, part: 'stop', busy, followUpMode: 'steer' }
-                : { agentId, part: 'stop', busy };
+                ? { agentId, part: 'stop', busy: activeBusy, followUpMode: 'steer' }
+                : { agentId, part: 'stop', busy: activeBusy };
         }
 
         // One quiet badge says what is unusual; a normal run says nothing here (the arc around the stop button

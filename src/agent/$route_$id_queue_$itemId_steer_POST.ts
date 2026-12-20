@@ -18,7 +18,7 @@ export default async function (
     const known = ((await ctx.fns.procs.db.select({ sql: "SELECT 1 FROM agents WHERE id = ?", params: [id] })) as any[])[0];
     if (!known) return Response.json({ error: "not found" }, { status: 404 });
     const out = await ctx.fns.agent.steerQueuedMessage({ agentId: id, itemId });
-    if (opts.req.headers.get("hx-request") === "true") return new Response(null, { status: 204 });
     if (!out.found) return Response.json({ error: "not found" }, { status: 404 });
+    if (opts.req.headers.get("hx-request") === "true") return new Response(null, { status: 204 });
     return Response.json({ ok: true, steered: out.steered, messageIdx: out.messageIdx, sendAt: out.sendAt });
 }

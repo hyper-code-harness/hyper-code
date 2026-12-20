@@ -149,6 +149,9 @@
       },
       "mattpocock-skills": {
         "path": "plugins/mattpocock-skills"
+      },
+      "code-safety": {
+        "path": "plugins/code-safety"
       }
     }
   }

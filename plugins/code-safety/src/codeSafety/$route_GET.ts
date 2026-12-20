@@ -1,0 +1,706 @@
+import { basename, dirname, resolve } from "node:path";
+
+/**
+ * GET /codeSafety — renders the Code Safety dashboard with Wingbox status,
+ * workspace switcher pills (when multiple workspaces exist), Run Gate / Full Scan actions,
+ * live scan progress polling when a run is in flight, Impact lookup form, and latest findings.
+ *
+ * @param ctx - Runtime context providing `ctx.fns.codeSafety`, `ctx.fns.w`, and cached state.
+ * @param _session - Unused request session.
+ * @param opts - HTTP route options.
+ * @param opts.req - Incoming HTTP request (supports optional `?workspace=` query parameter).
+ * @returns Page payload `{ title, main }` wrapped by `ctx.fns.ui.layout`.
+ */
+export default async function (
+    ctx: Context,
+    _session: Session | null,
+    opts: { req: Request },
+): Promise<{ title: string; main: string }> {
+    const w = ctx.fns.w;
+    const esc = (value: unknown): string => w.escape({ text: value });
+    const url = new URL(opts.req.url);
+    const requestedWorkspace = (url.searchParams.get("workspace") ?? "").trim();
+
+    const status = await ctx.fns.codeSafety.status(
+        requestedWorkspace ? { workspace: requestedWorkspace } : {},
+    );
+    const activeWorkspace = status.workspace ? resolve(status.workspace) : "";
+    const cachedState = (ctx.state as { codeSafety?: types.codeSafety.State }).codeSafety;
+    const running = (activeWorkspace ? cachedState?.runningByWorkspace?.[activeWorkspace] : null)
+        ?? status.running
+        ?? null;
+
+    const fallbackGate = cachedState?.lastGate ?? null;
+    const lastGate = status.lastGate
+        ?? (activeWorkspace ? cachedState?.byWorkspace?.[activeWorkspace] : null)
+        ?? (fallbackGate && (!activeWorkspace || !fallbackGate.workspace || resolve(fallbackGate.workspace) === activeWorkspace)
+            ? fallbackGate
+            : null);
+    const lastImpact = cachedState?.lastImpact ?? null;
+
+    const knownWorkspaces = await collectKnownWorkspaces(ctx, activeWorkspace, cachedState);
+    const workspacePills = renderWorkspacePills(ctx, knownWorkspaces, activeWorkspace, cachedState);
+
+    const workspaceVal = requestedWorkspace || activeWorkspace;
+    const guardWrites = (status as types.codeSafety.Status & { guardWrites?: boolean }).guardWrites ?? true;
+    const guardInputId = "code-safety-guard-input";
+    const guardToggle = w.form({
+        id: "code-safety-guard-toggle",
+        form: "code-safety-guard",
+        post: "/codeSafety/toggle",
+        target: "#code-safety-guard-toggle",
+        swap: "outerHTML",
+        trigger: "change",
+        layout: "row",
+        vals: {
+            submitted: "1",
+            surface: "dashboard",
+            ...(workspaceVal ? { workspace: workspaceVal } : {}),
+        },
+        body: `<label for="${guardInputId}" class="w-switch" title="Pre-check agent code edits before saving to disk"><span class="w-switch-text"><span>Write guard</span></span><input id="${guardInputId}" type="checkbox" switch role="switch" data-field="enabled" name="enabled" value="1"${guardWrites ? " checked" : ""}><span class="w-switch-track" aria-hidden="true"></span></label>`,
+    });
+
+    const actions = [
+        guardToggle,
+        `<span id="code-safety-running" class="htmx-indicator" aria-live="polite">${w.spinner({ size: 16 })}</span>`,
+        w.button({
+            label: "Run Gate",
+            icon: "play",
+            tone: "primary",
+            size: "sm",
+            marks: { action: "run-gate" },
+            title: "Run Wingbox quality gate on working-tree changes",
+            attrs: {
+                "hx-indicator": "#code-safety-running",
+                "hx-disabled-elt": "this",
+            },
+            action: {
+                post: "/codeSafety/run",
+                ...(workspaceVal ? { vals: { workspace: workspaceVal } } : {}),
+                target: "#code-safety-findings",
+                swap: "outerHTML",
+            },
+        }),
+        w.button({
+            label: "vs origin/main",
+            icon: "git-diff",
+            size: "sm",
+            marks: { action: "run-gate-main" },
+            title: "Run Wingbox quality gate against origin/main",
+            attrs: {
+                "hx-indicator": "#code-safety-running",
+                "hx-disabled-elt": "this",
+            },
+            action: {
+                post: "/codeSafety/run",
+                vals: {
+                    base: "origin/main",
+                    ...(workspaceVal ? { workspace: workspaceVal } : {}),
+                },
+                target: "#code-safety-findings",
+                swap: "outerHTML",
+            },
+        }),
+        w.button({
+            label: "Full Scan",
+            icon: "magnifying-glass",
+            size: "sm",
+            marks: { action: "run-gate-full" },
+            title: "Run full-repository Wingbox baseline scan",
+            attrs: {
+                "hx-indicator": "#code-safety-running",
+                "hx-disabled-elt": "this",
+            },
+            action: {
+                post: "/codeSafety/run",
+                vals: {
+                    fullRepo: "true",
+                    ...(workspaceVal ? { workspace: workspaceVal } : {}),
+                },
+                target: "#code-safety-findings",
+                swap: "outerHTML",
+            },
+        }),
+        w.button({
+            label: "Settings",
+            icon: "gear-six",
+            size: "sm",
+            marks: { action: "open-settings" },
+            action: { href: "/plugins/code-safety?tab=settings" },
+        }),
+    ].join(" ");
+
+    const wingboxStatTone: "success" | "warning" | "danger" = !status.enabled
+        ? "warning"
+        : status.available
+            ? "success"
+            : "danger";
+    const wingboxStatValue = !status.enabled
+        ? "Disabled"
+        : status.available
+            ? "Available"
+            : "Unavailable";
+    const wingboxStatSub = status.version
+        ? `v${status.version} (${status.binSource})`
+        : status.binSource === "none"
+            ? "binary not found"
+            : status.binSource;
+
+    const gateSummaryStat = gateStat(lastGate, running);
+
+    const overviewStats = `<div id="code-safety-overview">${w.stats({
+        items: [
+            {
+                label: "Wingbox",
+                value: wingboxStatValue,
+                sub: wingboxStatSub,
+                tone: wingboxStatTone,
+                role: "wingbox-status",
+            },
+            {
+                label: "Code Graph",
+                value: status.hasGraph ? "Indexed" : (running ? "Indexing…" : "Not indexed"),
+                sub: status.hasConfig ? ".wingbox/config.yaml" : "default config",
+                tone: status.hasGraph ? "success" : (running ? "info" : "warning"),
+                role: "graph-status",
+            },
+            {
+                label: "Fail Threshold",
+                value: status.failOn,
+                sub: status.dispatchRoots.length
+                    ? `dispatch: ${status.dispatchRoots.join(", ")}`
+                    : "no dispatch roots",
+                tone: "info",
+                role: "fail-threshold",
+            },
+            gateSummaryStat,
+        ],
+    })}</div>`;
+
+    const runtimeCard = w.card({
+        title: "Workspace & Runtime",
+        icon: "folder-open",
+        body: [
+            w.keyValue({
+                cols: 2,
+                items: [
+                    { key: "Workspace", html: `<code>${esc(status.workspace)}</code>` },
+                    { key: "Binary", html: `<code>${esc(status.binDisplay ?? "Not detected")}</code>` },
+                    { key: "Version", value: status.version ?? "Unknown" },
+                    { key: "Source", value: status.binSource },
+                    { key: "Config (.wingbox/config.yaml)", value: status.hasConfig ? "Present" : "Missing" },
+                    { key: "Graph (.wingbox/index.sexp)", value: status.hasGraph ? "Present" : "Missing" },
+                ],
+            }),
+            status.error
+                ? w.empty({
+                    title: "Wingbox diagnostic",
+                    icon: "warning",
+                    hint: status.error,
+                    tone: "danger",
+                })
+                : "",
+        ].filter(Boolean).join(""),
+    });
+
+    const findingsSection = running
+        ? renderProgressCard(ctx, running)
+        : renderFindingsFragment(ctx, lastGate);
+
+    const impactForm = w.form({
+        form: "code-safety-impact",
+        post: "/codeSafety/impact",
+        target: "#code-safety-impact",
+        swap: "innerHTML",
+        layout: "row",
+        ...(workspaceVal ? { vals: { workspace: workspaceVal } } : {}),
+        body: [
+            w.input({
+                name: "target",
+                label: "File path or symbol",
+                placeholder: "src/agent/run.ts or ctx.fns.codeSafety.gate",
+                required: true,
+                mono: true,
+            }),
+            w.input({
+                name: "depth",
+                type: "number",
+                label: "Traversal depth",
+                value: 2,
+                min: 1,
+                max: 6,
+                width: "short",
+            }),
+            w.button({
+                label: "Analyze Impact",
+                icon: "graph",
+                submit: true,
+                marks: { action: "analyze-impact" },
+            }),
+        ].join(" "),
+    });
+
+    const impactInitial = lastImpact
+        ? renderCachedImpact(ctx, lastImpact)
+        : w.empty({
+            title: "Blast-radius lookup",
+            icon: "graph",
+            hint: "Enter a file path or symbol name to inspect impacted files and callers.",
+        });
+
+    const impactCard = w.card({
+        title: "Impact & Callers Lookup",
+        icon: "graph",
+        body: w.box({
+            mix: { layout: "stack", gap: "s3" },
+            body: `${impactForm}<div id="code-safety-impact">${impactInitial}</div>`,
+        }),
+    });
+
+    const body = w.page({
+        page: "code-safety",
+        title: "Code Safety",
+        lead: 'Deterministic quality gates, findings and impact analysis powered by <a href="https://wingbox.dev" target="_blank" rel="noopener noreferrer">Wingbox</a>.',
+        actions,
+        body: w.box({
+            mix: { layout: "stack", gap: "s4" },
+            body: [workspacePills, overviewStats, findingsSection, runtimeCard, impactCard].filter(Boolean).join(""),
+        }),
+    });
+
+    return {
+        title: "Code Safety",
+        main: body,
+    };
+}
+
+async function collectKnownWorkspaces(
+    ctx: Context,
+    activeWorkspace: string,
+    cachedState: types.codeSafety.State | undefined,
+): Promise<string[]> {
+    const known = new Set<string>();
+    if (activeWorkspace) known.add(activeWorkspace);
+    for (const ws of Object.keys(cachedState?.byWorkspace ?? {})) {
+        if (ws.trim()) known.add(resolve(ws));
+    }
+    for (const ws of Object.keys(cachedState?.runningByWorkspace ?? {})) {
+        if (ws.trim()) known.add(resolve(ws));
+    }
+
+    const sessionList = (ctx.fns as {
+        session?: { list?: (o: { includeArchived?: boolean }) => Promise<Array<{ workspaceDir?: string }>> };
+    })?.session?.list;
+    if (typeof sessionList === "function") {
+        try {
+            const agents = await sessionList({ includeArchived: false });
+            for (const agent of agents) {
+                const dir = String(agent?.workspaceDir ?? "").trim();
+                if (dir) known.add(resolve(dir));
+            }
+            // Best-effort agent workspace discovery; cached workspaces are still shown.
+        } catch {
+            // ignore
+        }
+    }
+
+    const agentState = (ctx.state as { agent?: Record<string, { workspaceDir?: string }> }).agent;
+    if (agentState && typeof agentState === "object") {
+        for (const agent of Object.values(agentState)) {
+            const dir = String(agent?.workspaceDir ?? "").trim();
+            if (dir) known.add(resolve(dir));
+        }
+    }
+
+    return [...known];
+}
+
+function renderWorkspacePills(
+    ctx: Context,
+    workspaces: string[],
+    activeWorkspace: string,
+    cachedState: types.codeSafety.State | undefined,
+): string {
+    if (workspaces.length <= 1) return "";
+    const w = ctx.fns.w;
+    const baseCounts = new Map<string, number>();
+    for (const ws of workspaces) {
+        const base = basename(ws) || ws;
+        baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1);
+    }
+
+    const pills = workspaces.map((ws) => {
+        const base = basename(ws) || ws;
+        const parent = basename(dirname(ws));
+        const label = (baseCounts.get(base) ?? 0) > 1 && parent ? `${parent}/${base}` : base;
+        const isCurrent = ws === activeWorkspace;
+        const isRunning = Boolean(cachedState?.runningByWorkspace?.[ws]);
+        return w.button({
+            label: isRunning ? `${label} (scanning)` : label,
+            icon: isRunning ? "spinner" : "folder",
+            size: "sm",
+            tone: isCurrent ? "primary" : "neutral",
+            title: ws,
+            marks: { role: "workspace-pill" },
+            attrs: isCurrent ? { "aria-current": "page" } : undefined,
+            action: { href: `/codeSafety?workspace=${encodeURIComponent(ws)}` },
+        });
+    });
+
+    return `<nav aria-label="Workspaces">${w.box({
+        mix: { layout: "row", gap: "s2", wrap: true, align: "center" },
+        body: [
+            w.box({ tag: "span", mix: { text: "small", ink: "muted" }, body: "Workspaces:" }),
+            ...pills,
+        ].join(""),
+    })}</nav>`;
+}
+
+function renderProgressCard(
+    ctx: Context,
+    running: types.codeSafety.RunningGate,
+): string {
+    const w = ctx.fns.w;
+    const esc = (value: unknown): string => w.escape({ text: value });
+    const elapsedSec = Math.max(0, Math.floor((Date.now() - running.startedAt) / 1000));
+    const modeLabel = running.mode === "full"
+        ? "Full Scan"
+        : running.base
+            ? `Diff (${running.base})`
+            : "Diff";
+    const progressUrl = `/codeSafety/progress?workspace=${encodeURIComponent(running.workspace)}`;
+
+    const headingLine = w.box({
+        mix: { layout: "row", gap: "s2", align: "center", wrap: true },
+        body: [
+            w.spinner({ size: 16 }),
+            w.box({
+                tag: "span",
+                mix: { weight: "strong", text: "ui" },
+                body: esc(`Indexing & running Wingbox gate (${modeLabel}) · ${elapsedSec}s`),
+            }),
+        ].join(""),
+    });
+
+    const stageLine = w.box({
+        mix: { text: "small", ink: "muted" },
+        body: esc(`${running.stage} · ${running.workspace}`),
+    });
+
+    const logLines = running.logs.length > 0
+        ? running.logs.join("\n")
+        : "Analyzing workspace offline (Wingbox emits results on completion)...";
+    const logBlock = `<div class="w-code"><div class="w-code-head"><span>Wingbox output</span></div><pre>${esc(logLines)}</pre></div>`;
+
+    const card = w.card({
+        title: "Latest Gate Findings",
+        icon: "shield-check",
+        actions: [
+            w.badge({ text: "SCANNING", tone: "info" }),
+            w.button({
+                label: "Cancel",
+                icon: "x",
+                size: "sm",
+                tone: "danger",
+                marks: { action: "cancel-gate" },
+                action: {
+                    post: "/codeSafety/cancel",
+                    vals: { workspace: running.workspace },
+                    target: "#code-safety-findings",
+                    swap: "outerHTML",
+                },
+            }),
+        ].join(" "),
+        body: w.box({
+            mix: { layout: "stack", gap: "s3" },
+            body: [headingLine, stageLine, logBlock].join(""),
+        }),
+    });
+
+    return `<div id="code-safety-findings" aria-busy="true" hx-get="${esc(progressUrl)}" hx-trigger="every 1s" hx-target="this" hx-swap="outerHTML">${card}</div>`;
+}
+
+function gateStat(
+    lastGate: types.codeSafety.GateResult | null,
+    running: types.codeSafety.RunningGate | null,
+): {
+    label: string;
+    value: string | number;
+    sub?: string;
+    tone?: "info" | "success" | "warning" | "danger";
+    role?: string;
+} {
+    if (running) {
+        const elapsedSec = Math.max(0, Math.floor((Date.now() - running.startedAt) / 1000));
+        return {
+            label: "Latest Gate",
+            value: "Scanning…",
+            sub: `${running.stage} · ${elapsedSec}s`,
+            tone: "info",
+            role: "gate-status",
+        };
+    }
+    if (!lastGate) {
+        return {
+            label: "Latest Gate",
+            value: "Not run",
+            sub: "Click Run Gate",
+            role: "gate-status",
+        };
+    }
+    const tone: "success" | "warning" | "danger" = lastGate.status === "pass"
+        ? "success"
+        : lastGate.status === "warn" || lastGate.status === "disabled"
+            ? "warning"
+            : "danger";
+    return {
+        label: "Latest Gate",
+        value: lastGate.status.toUpperCase(),
+        sub: `${lastGate.counts.error} err / ${lastGate.counts.warning} warn (${lastGate.checkedFiles} files)`,
+        tone,
+        role: "gate-status",
+    };
+}
+
+function severityTone(severity: "error" | "warning" | "info"): types.w.Tone {
+    if (severity === "error") return "danger";
+    if (severity === "warning") return "warning";
+    return "info";
+}
+
+function statusTone(status: types.codeSafety.GateResult["status"]): types.w.Tone {
+    if (status === "pass") return "success";
+    if (status === "warn") return "warning";
+    if (status === "fail" || status === "unavailable") return "danger";
+    return "neutral";
+}
+
+function renderFindingsFragment(
+    ctx: Context,
+    gate: types.codeSafety.GateResult | null,
+): string {
+    const w = ctx.fns.w;
+    const esc = (value: unknown): string => w.escape({ text: value });
+    if (!gate) {
+        return `<div id="code-safety-findings">${w.card({
+            title: "Latest Gate Findings",
+            icon: "shield-check",
+            body: w.empty({
+                title: "No gate run yet",
+                icon: "shield-check",
+                hint: "Click Run Gate to evaluate this workspace with Wingbox.",
+            }),
+        })}</div>`;
+    }
+
+    const headerBadges = [
+        w.badge({ text: gate.status.toUpperCase(), tone: statusTone(gate.status) }),
+        w.badge({ text: `${gate.counts.error} errors`, tone: gate.counts.error > 0 ? "danger" : "neutral" }),
+        w.badge({ text: `${gate.counts.warning} warnings`, tone: gate.counts.warning > 0 ? "warning" : "neutral" }),
+        w.badge({ text: `${gate.checkedFiles} files`, tone: "neutral" }),
+    ].join(" ");
+
+    const familyBadges = Object.entries(gate.findingsByFamily)
+        .filter(([, count]) => count > 0)
+        .map(([family, count]) => w.badge({ text: `${family}: ${count}`, tone: "neutral" }))
+        .join(" ");
+
+    const metaParts = [
+        `Ran ${gate.ranAt}`,
+        `${gate.elapsedMs} ms`,
+        `fail-on: ${gate.failOn}`,
+        ...(gate.base ? [`diff: ${gate.base}`] : []),
+        ...(gate.quality
+            ? [`hotspots: ${gate.quality.complexityHotspots}`, `duplicates: ${gate.quality.duplicateBlocks}`]
+            : []),
+        ...(gate.deadCount !== null ? [`dead exports: ${gate.deadCount}`] : []),
+    ];
+
+    const metaRow = w.box({
+        mix: { layout: "row", gap: "s2", wrap: true, text: "small", ink: "muted" },
+        body: `<span>${esc(metaParts.join(" · "))}</span>${familyBadges ? `<span>${familyBadges}</span>` : ""}`,
+    });
+
+    const errorBlock = gate.error
+        ? w.empty({
+            title: "Gate execution issue",
+            icon: "warning",
+            hint: gate.error,
+            tone: "danger",
+        })
+        : "";
+
+    const severityRank = (sev: "error" | "warning" | "info"): number =>
+        sev === "error" ? 0 : sev === "warning" ? 1 : 2;
+    const MAX_DISPLAY_FINDINGS = 200;
+    const sortedFindings = [...gate.findings].sort(
+        (a, b) => severityRank(a.severity) - severityRank(b.severity),
+    );
+    const displayedFindings = sortedFindings.slice(0, MAX_DISPLAY_FINDINGS);
+    const truncatedNote = gate.findings.length > MAX_DISPLAY_FINDINGS
+        ? w.box({
+            mix: { text: "small", ink: "muted" },
+            body: esc(`Showing top ${MAX_DISPLAY_FINDINGS} of ${gate.findings.length} findings (errors prioritized)`),
+        })
+        : "";
+
+    const rowItems = displayedFindings.map((finding, index) => {
+        const range = finding.endLine && finding.endLine > finding.line
+            ? `${finding.file}:${finding.line}-${finding.endLine}`
+            : `${finding.file}:${finding.line}`;
+        const rowVals: Record<string, string | number> = {
+            ruleId: finding.ruleId,
+            family: finding.family,
+            severity: finding.severity,
+            file: finding.file,
+            line: finding.line,
+            message: finding.message.slice(0, 500),
+            ...(finding.hint ? { hint: finding.hint.slice(0, 300) } : {}),
+            workspace: gate.workspace,
+            rowId: String(index),
+        };
+        const headerLeft = w.box({
+            mix: { layout: "row", gap: "s2", align: "center", wrap: true, grow: true },
+            body: [
+                w.badge({ text: finding.severity, tone: severityTone(finding.severity) }),
+                w.box({ tag: "span", mix: { weight: "strong", mono: true, text: "ui" }, body: esc(finding.ruleId) }),
+                w.box({ tag: "span", mix: { ink: "muted", text: "small" }, body: esc(finding.family) }),
+                w.box({
+                    tag: "span",
+                    mix: { mono: true, text: "small", ink: "muted", truncate: true },
+                    body: `<code title="${esc(range)}">${esc(range)}</code>`,
+                }),
+            ].join(""),
+        });
+        const actionCell = `<div id="finding-actions-${index}">${w.box({
+            mix: { layout: "row", gap: "s1", wrap: true, align: "center" },
+            body: [
+                w.button({
+                    label: "+ Issue",
+                    icon: "plus-circle",
+                    size: "sm",
+                    marks: { action: "create-finding-issue" },
+                    title: "Create Hyper Issue for this finding",
+                    attrs: { "hx-disabled-elt": "this" },
+                    action: {
+                        post: "/codeSafety/issue",
+                        vals: rowVals,
+                        target: `#finding-actions-${index}`,
+                        swap: "innerHTML",
+                    },
+                }),
+                w.button({
+                    label: "Investigate",
+                    icon: "sparkle",
+                    size: "sm",
+                    marks: { action: "investigate-finding" },
+                    title: "Create Issue and launch a Hyper agent to investigate",
+                    attrs: { "hx-disabled-elt": "this" },
+                    action: {
+                        post: "/codeSafety/investigate",
+                        vals: rowVals,
+                        target: `#finding-actions-${index}`,
+                        swap: "innerHTML",
+                    },
+                }),
+            ].join(""),
+        })}</div>`;
+        const line1 = w.box({
+            mix: { layout: "row", gap: "s2", align: "center", justify: "between", wrap: true },
+            body: `${headerLeft}${actionCell}`,
+        });
+        const line2 = w.box({
+            mix: { layout: "stack", gap: "s1", text: "ui" },
+            body: [
+                w.box({ mix: { text: "ui", pre: true }, body: esc(finding.message) }),
+                finding.hint
+                    ? w.box({ mix: { text: "small", ink: "muted", pre: true }, body: esc(finding.hint) })
+                    : "",
+            ].filter(Boolean).join(""),
+        });
+        return w.box({
+            mix: { layout: "stack", gap: "s1", padY: "s2" },
+            body: `${line1}${line2}`,
+        });
+    });
+
+    const findingsList = gate.error && rowItems.length === 0
+        ? ""
+        : rowItems.length === 0
+            ? w.empty({ title: "No findings reported", icon: "shield-check" })
+            : w.box({
+                mix: { layout: "stack", line: "between" },
+                body: rowItems.join(""),
+            });
+
+    const card = w.card({
+        title: "Latest Gate Findings",
+        icon: "shield-check",
+        actions: headerBadges,
+        tone: gate.status === "fail" || gate.status === "unavailable" ? "danger" : undefined,
+        body: w.box({
+            mix: { layout: "stack", gap: "s3" },
+            body: [metaRow, errorBlock, truncatedNote, findingsList].filter(Boolean).join(""),
+        }),
+    });
+
+    return `<div id="code-safety-findings">${card}</div>`;
+}
+
+function renderCachedImpact(
+    ctx: Context,
+    impact: types.codeSafety.ImpactResult,
+): string {
+    const w = ctx.fns.w;
+    const esc = (value: unknown): string => w.escape({ text: value });
+    if (!impact.ok && impact.error) {
+        return w.empty({
+            title: `Impact error for ${impact.target}`,
+            icon: "warning",
+            hint: impact.error,
+            tone: "danger",
+        });
+    }
+    const targetDisplay = impact.normalizedTarget || impact.target;
+    const targetRow = w.box({
+        mix: { layout: "row", gap: "s2", align: "center", text: "small", ink: "muted" },
+        body: [
+            `<span>Target:</span>`,
+            w.box({
+                tag: "span",
+                mix: { grow: true, truncate: true, mono: true },
+                body: `<code title="${esc(targetDisplay)}">${esc(targetDisplay)}</code>`,
+            }),
+            impact.dispatchRootsInConfig
+                ? w.badge({ text: "dispatch_roots", tone: "info" })
+                : "",
+        ].filter(Boolean).join(""),
+    });
+
+    return w.box({
+        mix: { layout: "stack", gap: "s2" },
+        body: [
+            targetRow,
+            w.stats({
+                items: [
+                    { label: "Direct Dependents", value: impact.directCount },
+                    { label: "Total Impacted", value: impact.totalCount },
+                    { label: "Call Sites", value: impact.callers.length },
+                ],
+            }),
+            w.table({
+                columns: [
+                    { key: "file", label: "Impacted File" },
+                    { key: "depth", label: "Depth" },
+                    { key: "via", label: "Via" },
+                ],
+                rows: impact.impactedFiles.map((item) => ({
+                    file: { html: `<code>${esc(item.file)}</code>` },
+                    depth: item.depth,
+                    via: item.via,
+                })),
+                empty: "No impacted files found",
+            }),
+        ].join(""),
+    });
+}

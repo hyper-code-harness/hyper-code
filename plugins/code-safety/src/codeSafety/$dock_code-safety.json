@@ -1,0 +1,7 @@
+{
+  "icon": "ph-shield-check",
+  "label": "Code Safety",
+  "href": "/codeSafety",
+  "zone": "top",
+  "order": 60
+}

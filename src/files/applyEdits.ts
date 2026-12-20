@@ -83,6 +83,9 @@ export default async function (
             code: `--- ${path}\n+++ ${path}\n${before}\n---\n${literalContent}`,
             lang: "diff",
         }).catch(() => "");
+        if (!opts.host && typeof ctx.fns.tools?.guardWrite === "function") {
+            await ctx.fns.tools.guardWrite({ path, content: literalContent });
+        }
         const res = await ctx.fns.files.write({ path, host: opts.host, content: literalContent, expectedContent: opts.host ? before : undefined });
         return { path: path, bytes: res.bytes, diff, content: literalContent };
     }
@@ -176,6 +179,9 @@ export default async function (
         code: `--- ${path}\n+++ ${path}\n${before}\n---\n${content}`,
         lang: "diff",
     }).catch(() => "");
+    if (!opts.host && typeof ctx.fns.tools?.guardWrite === "function") {
+        await ctx.fns.tools.guardWrite({ path, content });
+    }
     const res = await ctx.fns.files.write({ path, host: opts.host, content, expectedContent: opts.host ? before : undefined });
     return { path: path, bytes: res.bytes, diff, content };
 }

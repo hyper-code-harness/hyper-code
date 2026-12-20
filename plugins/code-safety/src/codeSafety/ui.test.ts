@@ -1,0 +1,1177 @@
+import { describe, expect, test } from "bun:test";
+import routeGet from "./$route_GET";
+import routeProgressGet from "./$route_progress_GET";
+import routeRunPost from "./$route_run_POST";
+import routeCancelPost from "./$route_cancel_POST";
+import routeImpactPost from "./$route_impact_POST";
+import routeIssuePost from "./$route_issue_POST";
+import routeInvestigatePost from "./$route_investigate_POST";
+import routeTogglePost from "./$route_toggle_POST";
+import chatBadge from "./$chatbadge_safety";
+import chatCard from "./$chatcard_controls";
+import widget from "./$widget_safety";
+import appManifest from "./$app_code-safety.json";
+import dockManifest from "./$dock_code-safety.json";
+
+const ESC_MAP: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+};
+
+function esc(value: unknown): string {
+    return String(value ?? "").replace(/[&<>"']/g, (ch) => ESC_MAP[ch] ?? ch);
+}
+
+interface MockGateResult {
+    ok: boolean;
+    status: "pass" | "warn" | "fail" | "unavailable" | "disabled";
+    workspace: string;
+    ranAt: string;
+    elapsedMs: number;
+    failOn: "error" | "warning";
+    base: string | null;
+    checksRun: string[];
+    checkedFiles: number;
+    counts: { total: number; error: number; warning: number; info: number };
+    findingsByFamily: Record<string, number>;
+    findings: Array<{
+        ruleId: string;
+        family: string;
+        severity: "error" | "warning" | "info";
+        file: string;
+        line: number;
+        endLine?: number;
+        symbol?: string;
+        message: string;
+        hint?: string;
+    }>;
+    quality: { complexityHotspots: number; duplicateBlocks: number; deadSymbols: number } | null;
+    deadCount: number | null;
+    exitCode: number | null;
+    error?: string;
+}
+
+interface MockRunningGate {
+    workspace: string;
+    mode: "diff" | "full";
+    base: string | null;
+    startedAt: number;
+    stage: string;
+    logs: string[];
+}
+
+interface MockStatus {
+    enabled: boolean;
+    available: boolean;
+    bin: string[];
+    binDisplay: string | null;
+    binSource: "setting" | "path" | "venv" | "none";
+    version: string | null;
+    workspace: string;
+    hasConfig: boolean;
+    hasGraph: boolean;
+    failOn: "error" | "warning";
+    dispatchRoots: string[];
+    guardWrites?: boolean;
+    lastGate: MockGateResult | null;
+    running?: MockRunningGate | null;
+    error?: string;
+}
+
+interface MockImpactResult {
+    ok: boolean;
+    target: string;
+    normalizedTarget: string;
+    workspace: string;
+    depth: number;
+    dispatchRoots: string[];
+    dispatchRootsInConfig: boolean;
+    directCount: number;
+    totalCount: number;
+    impactedFiles: Array<{ file: string; depth: number; via: string; through: string | null }>;
+    callers: Array<{
+        callerQualified: string;
+        callerModule: string;
+        callerFn: string;
+        targetQualified: string;
+        file: string;
+        line: number;
+        col: number;
+        depth: number;
+        via: string;
+        snippet: string;
+    }>;
+    suggestions: string[];
+    error?: string;
+}
+
+function makeW() {
+    return {
+        escape: (opts: { text: unknown }) => esc(opts.text),
+        spinner: (opts: { size?: number } = {}) =>
+            `<span class="w-arc" data-size="${esc(opts.size ?? 16)}" role="status" aria-label="working"></span>`,
+        page: (opts: { page: string; title?: string; lead?: string; actions?: string; body: string }) =>
+            `<section class="w-page" data-page="${esc(opts.page)}"><h1>${esc(opts.title)}</h1><p>${opts.lead ?? ""}</p><div class="w-page-actions">${opts.actions ?? ""}</div>${opts.body}</section>`,
+        box: (opts: { body: string; tag?: string; mix?: Record<string, unknown> }) => {
+            const tag = opts.tag ?? "div";
+            const classes = ["wx-box"];
+            if (opts.mix?.truncate) classes.push("wx-truncate");
+            if (opts.mix?.grow) classes.push("wx-grow");
+            if (opts.mix?.mono) classes.push("wx-mono");
+            if (opts.mix?.pre) classes.push("wx-pre");
+            if (opts.mix?.line === "between") classes.push("wx-line-between");
+            return `<${tag} class="${classes.join(" ")}">${opts.body}</${tag}>`;
+        },
+        card: (opts: { title?: string; actions?: string; body: string; tone?: string }) =>
+            `<section class="w-card"${opts.tone ? ` data-tone="${esc(opts.tone)}"` : ""}><div class="w-card-head">${esc(opts.title ?? "")}${opts.actions ?? ""}</div><div class="w-card-body">${opts.body}</div></section>`,
+        stats: (opts: { items: Array<{ label: string; value: string | number; sub?: string; tone?: string; role?: string }> }) =>
+            `<div class="w-stats">${opts.items.map((it) => `<div class="w-stat"${it.role ? ` data-role="${esc(it.role)}"` : ""}><span>${esc(it.label)}</span><strong>${esc(it.value)}</strong>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}</div>`).join("")}</div>`,
+        keyValue: (opts: { items: Array<{ key: string; value?: string | number; html?: string }> }) =>
+            `<dl class="w-kv">${opts.items.map((it) => `<dt>${esc(it.key)}</dt><dd>${it.html ?? esc(it.value ?? "—")}</dd>`).join("")}</dl>`,
+        badge: (opts: { text: string | number; tone?: string }) =>
+            `<span class="w-badge" data-tone="${esc(opts.tone ?? "neutral")}">${esc(opts.text)}</span>`,
+        empty: (opts: { title: string; hint?: string; tone?: string }) =>
+            `<div class="w-empty"${opts.tone === "danger" ? ' data-tone="danger" role="alert"' : ""}><div>${esc(opts.title)}</div>${opts.hint ? `<div>${esc(opts.hint)}</div>` : ""}</div>`,
+        button: (opts: {
+            label: string;
+            submit?: boolean;
+            attrs?: Record<string, string | number | boolean | null | undefined>;
+            action?: { href?: string; post?: string; target?: string; swap?: string; vals?: Record<string, unknown> };
+        }) => {
+            const extra = Object.entries(opts.attrs ?? {})
+                .filter(([, value]) => value !== undefined && value !== null && value !== false)
+                .map(([key, value]) => value === true ? ` ${esc(key)}` : ` ${esc(key)}="${esc(value)}"`)
+                .join("");
+            if (opts.submit) return `<button type="submit" class="w-btn"${extra}>${esc(opts.label)}</button>`;
+            const act = opts.action;
+            if (act?.href) return `<a class="w-btn" href="${esc(act.href)}"${extra}>${esc(opts.label)}</a>`;
+            if (act?.post) {
+                const target = act.target ? ` hx-target="${esc(act.target)}"` : "";
+                const swap = act.swap ? ` hx-swap="${esc(act.swap)}"` : "";
+                const vals = act.vals ? ` hx-vals="${esc(JSON.stringify(act.vals))}"` : "";
+                return `<button type="button" class="w-btn" hx-post="${esc(act.post)}"${target}${swap}${vals}${extra}>${esc(opts.label)}</button>`;
+            }
+            return `<button type="button" class="w-btn"${extra}>${esc(opts.label)}</button>`;
+        },
+        form: (opts: {
+            form: string;
+            id?: string;
+            post?: string;
+            target?: string;
+            swap?: string;
+            trigger?: string;
+            vals?: Record<string, unknown>;
+            body: string;
+        }) =>
+            `<form class="w-form" data-form="${esc(opts.form)}"${opts.id ? ` id="${esc(opts.id)}"` : ""} hx-post="${esc(opts.post ?? "")}" hx-target="${esc(opts.target ?? "#main")}" hx-swap="${esc(opts.swap ?? "innerHTML")}"${opts.trigger ? ` hx-trigger="${esc(opts.trigger)}"` : ""}${opts.vals ? ` hx-vals="${esc(JSON.stringify(opts.vals))}"` : ""}>${opts.body}</form>`,
+        switch: (opts: { name: string; on?: boolean; label: string; title?: string }) =>
+            `<label class="w-switch"${opts.title ? ` title="${esc(opts.title)}"` : ""}><span>${esc(opts.label)}</span><input type="checkbox" role="switch" name="${esc(opts.name)}" value="1"${opts.on ? " checked" : ""}></label>`,
+        input: (opts: { name: string; type?: string; value?: string | number; placeholder?: string }) =>
+            `<input class="w-input" name="${esc(opts.name)}" type="${esc(opts.type ?? "text")}" value="${esc(opts.value ?? "")}" placeholder="${esc(opts.placeholder ?? "")}">`,
+        table: (opts: { rows: Array<Record<string, unknown>>; columns?: Array<{ key: string; label?: string }>; empty?: string }) => {
+            if (!opts.rows.length) return `<div class="w-empty">${esc(opts.empty ?? "No rows")}</div>`;
+            const cols = opts.columns ?? Object.keys(opts.rows[0] ?? {}).map((key) => ({ key, label: key }));
+            const head = cols.map((c) => `<th>${esc(c.label ?? c.key)}</th>`).join("");
+            const body = opts.rows.map((r) => `<tr>${cols.map((c) => {
+                const v = r[c.key];
+                if (v && typeof v === "object" && "html" in v && typeof (v as { html?: unknown }).html === "string") {
+                    return `<td>${(v as { html: string }).html}</td>`;
+                }
+                return `<td>${esc(v)}</td>`;
+            }).join("")}</tr>`).join("");
+            return `<div class="w-table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+        },
+    };
+}
+
+function sampleGate(overrides: Partial<MockGateResult> = {}): MockGateResult {
+    return {
+        ok: false,
+        status: "fail",
+        workspace: "/tmp/demo-repo",
+        ranAt: "2026-12-20T12:00:00.000Z",
+        elapsedMs: 420,
+        failOn: "error",
+        base: null,
+        checksRun: ["arch", "security"],
+        checkedFiles: 12,
+        counts: { total: 2, error: 1, warning: 1, info: 0 },
+        findingsByFamily: { arch: 1, security: 1 },
+        findings: [
+            {
+                ruleId: "SEC001",
+                family: "security",
+                severity: "error",
+                file: "src/<evil>.ts",
+                line: 14,
+                endLine: 18,
+                message: "Unsafe <script>alert(1)</script> sink",
+                hint: "Escape <input> before rendering",
+            },
+            {
+                ruleId: "ARCH002",
+                family: "arch",
+                severity: "warning",
+                file: "src/app/router.ts",
+                line: 42,
+                message: "Layer boundary crossed",
+            },
+        ],
+        quality: { complexityHotspots: 2, duplicateBlocks: 0, deadSymbols: 1 },
+        deadCount: 1,
+        exitCode: 1,
+        ...overrides,
+    };
+}
+
+function sampleStatus(lastGate: MockGateResult | null = null): MockStatus {
+    return {
+        enabled: true,
+        available: true,
+        bin: ["wingbox"],
+        binDisplay: "wingbox",
+        binSource: "path",
+        version: "0.26.1",
+        workspace: "/tmp/demo-<ws>",
+        hasConfig: true,
+        hasGraph: true,
+        failOn: "error",
+        dispatchRoots: ["ctx.fns"],
+        guardWrites: true,
+        lastGate,
+    };
+}
+
+function makeCtx(options: {
+    status?: (opts?: { workspace?: string }) => Promise<MockStatus>;
+    gate?: (opts: Record<string, unknown>) => Promise<MockGateResult>;
+    startGate?: (opts: Record<string, unknown>) => Promise<{ started: boolean; running: MockRunningGate }>;
+    impact?: (opts: Record<string, unknown>) => Promise<MockImpactResult>;
+    toggleGuard?: (opts: Record<string, unknown>) => Promise<{ guardWrites: boolean; scanStarted?: boolean; running?: MockRunningGate }>;
+    guardWritesSetting?: boolean;
+    sessionList?: () => Promise<Array<{ workspaceDir?: string }>>;
+    createIssue?: (opts: Record<string, unknown>) => Promise<{
+        ok: boolean;
+        created: boolean;
+        issueId: string | null;
+        issueHref: string | null;
+        title: string;
+        error?: string;
+    }>;
+    investigate?: (opts: Record<string, unknown>) => Promise<{
+        ok: boolean;
+        issueId: string | null;
+        issueHref: string | null;
+        agentId: string | null;
+        agentHref: string | null;
+        error?: string;
+    }>;
+    lastGate?: MockGateResult | null;
+    byWorkspace?: Record<string, MockGateResult>;
+    runningByWorkspace?: Record<string, MockRunningGate>;
+    lastImpact?: MockImpactResult | null;
+} = {}): Context {
+    const ctx = {
+        state: {
+            codeSafety: {
+                lastGate: options.lastGate ?? null,
+                ...(options.byWorkspace ? { byWorkspace: options.byWorkspace } : {}),
+                ...(options.runningByWorkspace ? { runningByWorkspace: options.runningByWorkspace } : {}),
+                lastImpact: options.lastImpact ?? null,
+            },
+        },
+        fns: {
+            w: makeW(),
+            settings: {
+                get: async () => options.guardWritesSetting ?? true,
+            },
+            ...(options.sessionList ? { session: { list: options.sessionList } } : {}),
+            codeSafety: {
+                status: options.status ?? (async (o?: { workspace?: string }) => ({
+                    ...sampleStatus(options.lastGate ?? null),
+                    ...(o?.workspace ? { workspace: o.workspace } : {}),
+                })),
+                gate: options.gate ?? (async () => sampleGate()),
+                startGate: options.startGate ?? (async (opts) => ({
+                    started: true,
+                    running: {
+                        workspace: String(opts.workspace ?? "/tmp/demo-repo"),
+                        mode: opts.fullRepo ? "full" : "diff",
+                        base: typeof opts.base === "string" ? opts.base : null,
+                        startedAt: Date.now() - 3_000,
+                        stage: "Indexing code graph...",
+                        logs: ["[code-graph] Loaded 42 files"],
+                    },
+                })),
+                toggleGuard: options.toggleGuard ?? (async (opts) => ({
+                    guardWrites: typeof opts.enabled === "boolean" ? opts.enabled : true,
+                })),
+                createIssue: options.createIssue ?? (async () => ({
+                    ok: true,
+                    created: true,
+                    issueId: "GEN-42",
+                    issueHref: "/issues/GEN-42",
+                    title: "[Wingbox SEC001] src/app.ts:14",
+                })),
+                investigate: options.investigate ?? (async () => ({
+                    ok: true,
+                    issueId: "GEN-42",
+                    issueHref: "/issues/GEN-42",
+                    agentId: "ag-99",
+                    agentHref: "/agent/ag-99",
+                })),
+                impact: options.impact ?? (async () => ({
+                    ok: true,
+                    target: "src/agent/run.ts",
+                    normalizedTarget: "src/agent/run.ts",
+                    workspace: "/tmp/demo-repo",
+                    depth: 2,
+                    dispatchRoots: ["ctx.fns"],
+                    dispatchRootsInConfig: true,
+                    directCount: 1,
+                    totalCount: 2,
+                    impactedFiles: [
+                        { file: "src/agent/workerLoop.ts", depth: 1, via: "call", through: null },
+                    ],
+                    callers: [
+                        {
+                            callerQualified: "agent.workerLoop",
+                            callerModule: "agent",
+                            callerFn: "workerLoop",
+                            targetQualified: "agent.run",
+                            file: "src/agent/workerLoop.ts",
+                            line: 88,
+                            col: 5,
+                            depth: 1,
+                            via: "dispatch",
+                            snippet: "await ctx.fns.agent.run(<tag>)",
+                        },
+                    ],
+                    suggestions: [],
+                })),
+            },
+        },
+    };
+    return ctx as unknown as Context;
+}
+
+describe("code-safety manifests", () => {
+    test("$app_code-safety.json and $dock_code-safety.json target /codeSafety", () => {
+        expect(appManifest.href).toBe("/codeSafety");
+        expect(appManifest.label).toBe("Code Safety");
+        expect(appManifest.icon).toBe("ph-shield-check");
+        expect(appManifest.group).toBe("Development");
+
+        expect(dockManifest.href).toBe("/codeSafety");
+        expect(dockManifest.label).toBe("Code Safety");
+        expect(dockManifest.icon).toBe("ph-shield-check");
+    });
+});
+
+describe("$route_GET", () => {
+    test("renders dashboard cleanly when lastGate is empty", async () => {
+        const ctx = makeCtx({ lastGate: null });
+        const req = new Request("http://127.0.0.1:3010/codeSafety");
+        const page = await routeGet(ctx, null, { req });
+
+        expect(page.title).toBe("Code Safety");
+        expect(page.main).toContain("v0.26.1");
+        expect(page.main).toContain("/tmp/demo-&lt;ws&gt;");
+        expect(page.main).not.toContain("/tmp/demo-<ws>");
+        expect(page.main).toContain('hx-post="/codeSafety/run"');
+        expect(page.main).toContain('hx-indicator="#code-safety-running"');
+        expect(page.main).toContain('hx-disabled-elt="this"');
+        expect(page.main).toContain('<div id="code-safety-overview">');
+        expect(page.main).toContain("vs origin/main");
+        expect(page.main).toContain("Full Scan");
+        expect(page.main).toContain("fullRepo");
+        expect(page.main).toContain("Write guard");
+        expect(page.main).toContain('for="code-safety-guard-input"');
+        expect(page.main).toContain('id="code-safety-guard-input"');
+        expect(page.main).toContain('role="switch"');
+        expect(page.main).not.toContain('data-role="guard-writes-badge"');
+        expect(page.main).toContain('href="https://wingbox.dev"');
+        expect(page.main).toContain('hx-post="/codeSafety/toggle"');
+        expect(page.main).toContain('hx-trigger="change"');
+        expect(page.main).toContain('type="checkbox"');
+        expect(page.main).toContain("checked");
+        expect(page.main).toContain('hx-post="/codeSafety/impact"');
+        expect(page.main).toContain('<div id="code-safety-findings">');
+        expect(page.main).toContain("No gate run yet");
+        // Container divs must never carry inherited hx-target or hx-swap
+        expect(page.main).not.toMatch(/<div id="code-safety-findings"[^>]*hx-/);
+        expect(page.main).not.toMatch(/<div id="code-safety-impact"[^>]*hx-/);
+    });
+
+    test("renders escaped findings table when lastGate is populated", async () => {
+        const gate = sampleGate();
+        const ctx = makeCtx({ lastGate: gate });
+        const req = new Request("http://127.0.0.1:3010/codeSafety");
+        const page = await routeGet(ctx, null, { req });
+
+        expect(page.main).toContain("SEC001");
+        expect(page.main).toContain("ARCH002");
+        expect(page.main).toContain("src/&lt;evil&gt;.ts:14-18");
+        expect(page.main).toContain("Unsafe &lt;script&gt;alert(1)&lt;/script&gt; sink");
+        expect(page.main).not.toContain("<script>alert(1)</script>");
+        expect(page.main).toContain("wx-pre");
+        expect(page.main).toContain("wx-line-between");
+        expect(page.main).toContain("+ Issue");
+        expect(page.main).toContain("Investigate");
+        expect(page.main).toContain('hx-post="/codeSafety/issue"');
+        expect(page.main).toContain('hx-post="/codeSafety/investigate"');
+        expect(page.main).toContain('<div id="finding-actions-0">');
+        expect(page.main).not.toMatch(/<div id="finding-actions-0"[^>]*hx-/);
+    });
+
+    test("renders Write Guard OFF state when status.guardWrites is false", async () => {
+        const ctx = makeCtx({
+            status: async () => ({ ...sampleStatus(null), guardWrites: false }),
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety");
+        const page = await routeGet(ctx, null, { req });
+        expect(page.main).toContain("Write guard");
+        expect(page.main).not.toContain(">OFF<");
+        expect(page.main).not.toMatch(/name="enabled"[^>]*checked/);
+    });
+
+    test("renders workspace switcher pills and live progress card when a scan is running", async () => {
+        const wsMain = "/tmp/hyper-code2";
+        const wsWingbox = "/tmp/wingbox";
+        const ctx = makeCtx({
+            status: async (o) => ({
+                ...sampleStatus(null),
+                workspace: o?.workspace ?? wsMain,
+            }),
+            byWorkspace: {
+                [wsMain]: sampleGate({ workspace: wsMain, status: "pass", ok: true, counts: { total: 0, error: 0, warning: 0, info: 0 }, findings: [] }),
+            },
+            runningByWorkspace: {
+                [wsWingbox]: {
+                    workspace: wsWingbox,
+                    mode: "full",
+                    base: null,
+                    startedAt: Date.now() - 4_000,
+                    stage: "Indexing code graph...",
+                    logs: ["[code-graph] Loaded 100 files", "Syntax pass <ok>"],
+                },
+            },
+            sessionList: async () => [{ workspaceDir: wsMain }, { workspaceDir: wsWingbox }],
+        });
+
+        const req = new Request(`http://127.0.0.1:3010/codeSafety?workspace=${encodeURIComponent(wsWingbox)}`);
+        const page = await routeGet(ctx, null, { req });
+
+        expect(page.main).toContain('<nav aria-label="Workspaces">');
+        expect(page.main).toContain(`/codeSafety?workspace=${encodeURIComponent(wsMain)}`);
+        expect(page.main).toContain(`/codeSafety?workspace=${encodeURIComponent(wsWingbox)}`);
+        expect(page.main).toContain('aria-current="page"');
+        expect(page.main).toContain("Scanning…");
+        expect(page.main).toContain(`hx-get="/codeSafety/progress?workspace=${encodeURIComponent(wsWingbox)}"`);
+        expect(page.main).toContain('hx-trigger="every 1s"');
+        expect(page.main).toContain('hx-target="this"');
+        expect(page.main).toContain("Indexing &amp; running Wingbox gate (Full Scan)");
+        expect(page.main).toContain("Syntax pass &lt;ok&gt;");
+        expect(page.main).not.toContain("Syntax pass <ok>");
+    });
+});
+
+describe("$route_progress_GET", () => {
+    test("returns live polling progress card and Scanning overview while running, then stops polling once finished", async () => {
+        const ws = "/tmp/wingbox";
+        const ctx = makeCtx({
+            status: async () => ({ ...sampleStatus(null), workspace: ws }),
+            runningByWorkspace: {
+                [ws]: {
+                    workspace: ws,
+                    mode: "full",
+                    base: null,
+                    startedAt: Date.now() - 5_000,
+                    stage: "Indexing code graph...",
+                    logs: ["[code-graph] Loaded 88 files", "Dispatch roots: <ctx.fns>"],
+                },
+            },
+        });
+
+        const req = new Request(`http://127.0.0.1:3010/codeSafety/progress?workspace=${encodeURIComponent(ws)}`);
+        const runningRes = await routeProgressGet(ctx, null, { req });
+        expect(runningRes.status).toBe(200);
+        const runningHtml = await runningRes.text();
+        expect(runningHtml).toContain(`hx-get="/codeSafety/progress?workspace=${encodeURIComponent(ws)}"`);
+        expect(runningHtml).toContain('hx-trigger="every 1s"');
+        expect(runningHtml).toContain('hx-swap="outerHTML"');
+        expect(runningHtml).toContain('aria-busy="true"');
+        expect(runningHtml).toContain("w-arc");
+        expect(runningHtml).toContain("Indexing &amp; running Wingbox gate (Full Scan)");
+        expect(runningHtml).toContain("Dispatch roots: &lt;ctx.fns&gt;");
+        expect(runningHtml).not.toContain("<ctx.fns>");
+        expect(runningHtml).toContain('<div id="code-safety-overview" hx-swap-oob="true">');
+        expect(runningHtml).toContain("Scanning…");
+
+        // Simulate completion: clear runningByWorkspace and store final result in byWorkspace.
+        const st = ctx.state.codeSafety as {
+            runningByWorkspace?: Record<string, MockRunningGate>;
+            byWorkspace?: Record<string, MockGateResult>;
+        };
+        delete st.runningByWorkspace?.[ws];
+        st.byWorkspace = { [ws]: sampleGate({ workspace: ws }) };
+
+        const doneRes = await routeProgressGet(ctx, null, { req });
+        expect(doneRes.status).toBe(200);
+        const doneHtml = await doneRes.text();
+        expect(doneHtml).toContain('<div id="code-safety-findings">');
+        expect(doneHtml).not.toContain("hx-trigger=");
+        expect(doneHtml).not.toMatch(/<div id="code-safety-findings"[^>]*hx-/);
+        expect(doneHtml).toContain("SEC001");
+        expect(doneHtml).toContain('<div id="code-safety-overview" hx-swap-oob="true">');
+        expect(doneHtml).toContain("FAIL");
+    });
+});
+
+describe("$route_toggle_POST", () => {
+    test("handles checked checkbox submit -> ON and unchecked form submit -> OFF", async () => {
+        const calls: Array<Record<string, unknown>> = [];
+        const ctx = makeCtx({
+            toggleGuard: async (opts) => {
+                calls.push(opts);
+                return { guardWrites: Boolean(opts.enabled) };
+            },
+        });
+
+        const checkedReq = new Request("http://127.0.0.1:3010/codeSafety/toggle", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: "submitted=1&surface=dashboard&enabled=1",
+        });
+        const checkedRes = await routeTogglePost(ctx, null, { req: checkedReq });
+        expect(checkedRes.status).toBe(200);
+        const checkedHtml = await checkedRes.text();
+        expect(checkedHtml).toContain('id="code-safety-guard-toggle"');
+        expect(checkedHtml).toContain('for="code-safety-guard-input"');
+        expect(checkedHtml).toContain('role="switch"');
+        expect(checkedHtml).toContain("checked");
+        expect(checkedHtml).not.toContain(">ON<");
+
+        const uncheckedReq = new Request("http://127.0.0.1:3010/codeSafety/toggle", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: "submitted=1&surface=chatcard",
+        });
+        const uncheckedRes = await routeTogglePost(ctx, null, { req: uncheckedReq });
+        expect(uncheckedRes.status).toBe(200);
+        const uncheckedHtml = await uncheckedRes.text();
+        expect(uncheckedHtml).toContain('id="code-safety-chat-guard-toggle"');
+        expect(uncheckedHtml).toContain('for="code-safety-chat-guard-input"');
+        expect(uncheckedHtml).toContain("ph-shield-check");
+        expect(uncheckedHtml).not.toContain(">OFF<");
+        expect(uncheckedHtml).not.toMatch(/name="enabled"[^>]*checked/);
+
+        const jsonReq = new Request("http://127.0.0.1:3010/codeSafety/toggle", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ enabled: true, workspace: "/tmp/wingbox" }),
+        });
+        const jsonRes = await routeTogglePost(ctx, null, { req: jsonReq });
+        expect(jsonRes.status).toBe(200);
+        const jsonHtml = await jsonRes.text();
+        expect(jsonHtml).toContain("/tmp/wingbox");
+
+        expect(calls).toEqual([
+            { enabled: true },
+            { enabled: false },
+            { enabled: true, workspace: "/tmp/wingbox" },
+        ]);
+    });
+
+    test("forwards workspace and appends OOB live progress when toggling ON starts a scan on dashboard", async () => {
+        const ws = "/tmp/wingbox";
+        const ctx = makeCtx({
+            toggleGuard: async () => ({
+                guardWrites: true,
+                scanStarted: true,
+                running: {
+                    workspace: ws,
+                    mode: "diff",
+                    base: "HEAD",
+                    startedAt: Date.now() - 1_000,
+                    stage: "Indexing code graph...",
+                    logs: ["[code-graph] Building index"],
+                },
+            }),
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety/toggle", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: `submitted=1&surface=dashboard&enabled=1&workspace=${encodeURIComponent(ws)}`,
+        });
+        const res = await routeTogglePost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(html).toContain('id="code-safety-guard-toggle"');
+        expect(html).toContain('hx-swap-oob="outerHTML"');
+        expect(html).toContain(`hx-get="/codeSafety/progress?workspace=${encodeURIComponent(ws)}"`);
+        expect(html).toContain('hx-trigger="every 1s"');
+        expect(html).toContain("Scanning…");
+    });
+});
+
+describe("$route_run_POST", () => {
+    test("runs gate synchronously when sync=true and returns escaped findings fragment", async () => {
+        const calls: Array<Record<string, unknown>> = [];
+        const ctx = makeCtx({
+            gate: async (opts) => {
+                calls.push(opts);
+                return sampleGate();
+            },
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety/run", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: "workspace=%2Ftmp%2Frepo&failOn=warning&sync=true",
+        });
+
+        const res = await routeRunPost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("content-type")).toContain("text/html");
+        const html = await res.text();
+        expect(calls).toEqual([{ workspace: "/tmp/repo", failOn: "warning" }]);
+        expect(html).toContain('<div id="code-safety-findings">');
+        expect(html).toContain('<div id="code-safety-overview" hx-swap-oob="true">');
+        expect(html).toContain("SEC001");
+        expect(html).not.toContain("<script>alert(1)</script>");
+    });
+
+    test("splits comma-separated checks query param and runs all modes via non-blocking startGate by default (sync=true runs inline)", async () => {
+        const gateCalls: Array<Record<string, unknown>> = [];
+        const startCalls: Array<Record<string, unknown>> = [];
+        const ctx = makeCtx({
+            gate: async (opts) => {
+                gateCalls.push(opts);
+                return sampleGate();
+            },
+            startGate: async (opts) => {
+                startCalls.push(opts);
+                return {
+                    started: true,
+                    running: {
+                        workspace: String(opts.workspace ?? "/tmp/demo-repo"),
+                        mode: opts.fullRepo ? "full" : "diff",
+                        base: typeof opts.base === "string" ? opts.base : null,
+                        startedAt: Date.now(),
+                        stage: "Indexing code graph...",
+                        logs: [],
+                    },
+                };
+            },
+        });
+
+        const queryReq = new Request("http://127.0.0.1:3010/codeSafety/run?checks=arch,%20security&base=origin/main", {
+            method: "POST",
+        });
+        const queryRes = await routeRunPost(ctx, null, { req: queryReq });
+        expect(queryRes.status).toBe(200);
+        expect(await queryRes.text()).toContain("Indexing &amp; running Wingbox gate (Diff (origin/main))");
+
+        const syncReq = new Request("http://127.0.0.1:3010/codeSafety/run?checks=arch,%20security&base=origin/main&sync=true", {
+            method: "POST",
+        });
+        const syncRes = await routeRunPost(ctx, null, { req: syncReq });
+        expect(syncRes.status).toBe(200);
+        expect(await syncRes.text()).toContain("SEC001");
+
+        const jsonReq = new Request("http://127.0.0.1:3010/codeSafety/run", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ checks: ["arch", "wiring"], base: "HEAD", fullRepo: true, workspace: "/tmp/wingbox" }),
+        });
+        const jsonRes = await routeRunPost(ctx, null, { req: jsonReq });
+        expect(jsonRes.status).toBe(200);
+        const jsonHtml = await jsonRes.text();
+        expect(jsonHtml).toContain('hx-trigger="every 1s"');
+        expect(jsonHtml).toContain("/codeSafety/progress?workspace=%2Ftmp%2Fwingbox");
+        expect(jsonHtml).toContain("Scanning…");
+
+        const formFullReq = new Request("http://127.0.0.1:3010/codeSafety/run", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: "fullRepo=true",
+        });
+        const formFullRes = await routeRunPost(ctx, null, { req: formFullReq });
+        expect(formFullRes.status).toBe(200);
+        expect(await formFullRes.text()).toContain("Indexing &amp; running Wingbox gate (Full Scan)");
+
+        expect(gateCalls).toEqual([
+            { base: "origin/main", checks: ["arch", "security"] },
+        ]);
+        expect(startCalls).toEqual([
+            { base: "origin/main", checks: ["arch", "security"] },
+            { workspace: "/tmp/wingbox", base: "HEAD", checks: ["arch", "wiring"], fullRepo: true },
+            { fullRepo: true },
+        ]);
+    });
+
+    test("returns live progress card immediately when a scan is already running for the workspace", async () => {
+        const ws = "/tmp/wingbox";
+        const ctx = makeCtx({
+            runningByWorkspace: {
+                [ws]: {
+                    workspace: ws,
+                    mode: "full",
+                    base: null,
+                    startedAt: Date.now() - 2_000,
+                    stage: "Running Wingbox checks...",
+                    logs: ["Checking arch rules"],
+                },
+            },
+            gate: async () => {
+                throw new Error("should not call gate while already running");
+            },
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety/run", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: `workspace=${encodeURIComponent(ws)}`,
+        });
+        const res = await routeRunPost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(html).toContain('hx-trigger="every 1s"');
+        expect(html).toContain("Checking arch rules");
+        expect(html).toContain('hx-post="/codeSafety/cancel"');
+    });
+
+    test("handles thrown startGate and sync gate errors gracefully without crashing", async () => {
+        const ctxAsync = makeCtx({
+            startGate: async () => {
+                throw new Error("boom <img src=x>");
+            },
+        });
+        const asyncRes = await routeRunPost(ctxAsync, null, {
+            req: new Request("http://127.0.0.1:3010/codeSafety/run", { method: "POST" }),
+        });
+        expect(asyncRes.status).toBe(200);
+        const asyncHtml = await asyncRes.text();
+        expect(asyncHtml).toContain("Gate run failed");
+        expect(asyncHtml).toContain("boom &lt;img src=x&gt;");
+        expect(asyncHtml).not.toContain("<img src=x>");
+
+        const ctxSync = makeCtx({
+            gate: async () => {
+                throw new Error("sync-boom <img src=y>");
+            },
+        });
+        const syncRes = await routeRunPost(ctxSync, null, {
+            req: new Request("http://127.0.0.1:3010/codeSafety/run?sync=true", { method: "POST" }),
+        });
+        expect(syncRes.status).toBe(200);
+        const syncHtml = await syncRes.text();
+        expect(syncHtml).toContain("Gate run failed");
+        expect(syncHtml).toContain("sync-boom &lt;img src=y&gt;");
+        expect(syncHtml).not.toContain("<img src=y>");
+    });
+});
+
+describe("$route_cancel_POST", () => {
+    test("calls cancelGate, stops polling, and renders cancelled state without hx-trigger", async () => {
+        const ws = "/tmp/wingbox";
+        const cancelCalls: Array<{ workspace?: string }> = [];
+        const ctx = makeCtx({
+            runningByWorkspace: {
+                [ws]: {
+                    workspace: ws,
+                    mode: "full",
+                    base: null,
+                    startedAt: Date.now() - 3_000,
+                    stage: "Running Wingbox checks...",
+                    logs: [],
+                },
+            },
+        });
+        (ctx.fns as unknown as { codeSafety: Record<string, unknown> }).codeSafety.cancelGate = async (o: { workspace?: string }) => {
+            cancelCalls.push(o);
+            const st = ctx.state.codeSafety as types.codeSafety.State;
+            if (st.runningByWorkspace) delete st.runningByWorkspace[ws];
+            return { cancelled: true, workspace: ws };
+        };
+
+        const req = new Request("http://127.0.0.1:3010/codeSafety/cancel", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: `workspace=${encodeURIComponent(ws)}`,
+        });
+        const res = await routeCancelPost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(cancelCalls).toEqual([{ workspace: ws }]);
+        expect(html).toContain("Scan cancelled");
+        expect(html).not.toContain("hx-trigger=");
+        expect(html).toContain('id="code-safety-overview" hx-swap-oob="true"');
+    });
+});
+
+describe("$route_impact_POST", () => {
+    test("returns validation message when target is missing", async () => {
+        const ctx = makeCtx();
+        const req = new Request("http://127.0.0.1:3010/codeSafety/impact", { method: "POST" });
+        const res = await routeImpactPost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        expect(await res.text()).toContain("Target required");
+    });
+
+    test("renders impacted files and escaped caller snippets", async () => {
+        const calls: Array<Record<string, unknown>> = [];
+        const ctx = makeCtx({
+            impact: async (opts) => {
+                calls.push(opts);
+                return {
+                    ok: true,
+                    target: "src/agent/run.ts",
+                    normalizedTarget: "src/agent/run.ts",
+                    workspace: "/tmp/demo-repo",
+                    depth: 3,
+                    dispatchRoots: ["ctx.fns"],
+                    dispatchRootsInConfig: true,
+                    directCount: 1,
+                    totalCount: 1,
+                    impactedFiles: [{ file: "src/agent/workerLoop.ts", depth: 1, via: "call", through: null }],
+                    callers: [{
+                        callerQualified: "agent.workerLoop",
+                        callerModule: "agent",
+                        callerFn: "workerLoop",
+                        targetQualified: "agent.run",
+                        file: "src/agent/workerLoop.ts",
+                        line: 88,
+                        col: 5,
+                        depth: 1,
+                        via: "dispatch",
+                        snippet: "run(<b>unsafe</b>)",
+                    }],
+                    suggestions: [],
+                };
+            },
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety/impact", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: "target=src%2Fagent%2Frun.ts&depth=3",
+        });
+        const res = await routeImpactPost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(calls).toEqual([{ target: "src/agent/run.ts", depth: 3 }]);
+        expect(html).toContain('wx-truncate');
+        expect(html).toContain('title="src/agent/run.ts"');
+        expect(html).toContain("src/agent/workerLoop.ts:88");
+        expect(html).toContain("run(&lt;b&gt;unsafe&lt;/b&gt;)");
+        expect(html).not.toContain("<b>unsafe</b>");
+    });
+});
+
+describe("$route_issue_POST", () => {
+    test("returns danger badge when required finding fields are missing", async () => {
+        const ctx = makeCtx();
+        const req = new Request("http://127.0.0.1:3010/codeSafety/issue", { method: "POST" });
+        const res = await routeIssuePost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        expect(await res.text()).toContain("Missing finding fields");
+    });
+
+    test("creates issue and renders clickable issue link plus Investigate action", async () => {
+        const calls: Array<Record<string, unknown>> = [];
+        const ctx = makeCtx({
+            createIssue: async (opts) => {
+                calls.push(opts);
+                return {
+                    ok: true,
+                    created: true,
+                    issueId: "GEN-77",
+                    issueHref: "/issues/GEN-77",
+                    title: "[Wingbox SEC001] src/app.ts:14",
+                };
+            },
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety/issue", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: "ruleId=SEC001&family=security&severity=error&file=src%2Fapp.ts&line=14&message=Unsafe+sink&rowId=0",
+        });
+        const res = await routeIssuePost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(calls).toEqual([{
+            ruleId: "SEC001",
+            family: "security",
+            severity: "error",
+            file: "src/app.ts",
+            line: 14,
+            message: "Unsafe sink",
+        }]);
+        expect(html).toContain('href="/issues/GEN-77"');
+        expect(html).toContain("Created GEN-77");
+        expect(html).toContain('hx-post="/codeSafety/investigate"');
+        expect(html).toContain('hx-target="#finding-actions-0"');
+    });
+
+    test("escapes error message when createIssue fails", async () => {
+        const ctx = makeCtx({
+            createIssue: async () => ({
+                ok: false,
+                created: false,
+                issueId: null,
+                issueHref: null,
+                title: "",
+                error: "issues <module> missing",
+            }),
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety/issue", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ruleId: "SEC001", file: "src/a.ts", line: 3, message: "Bad" }),
+        });
+        const res = await routeIssuePost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(html).toContain("Issue failed");
+        expect(html).toContain("issues &lt;module&gt; missing");
+        expect(html).not.toContain("<module>");
+    });
+});
+
+describe("$route_investigate_POST", () => {
+    test("returns danger badge when required finding fields are missing", async () => {
+        const ctx = makeCtx();
+        const req = new Request("http://127.0.0.1:3010/codeSafety/investigate", { method: "POST" });
+        const res = await routeInvestigatePost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        expect(await res.text()).toContain("Missing finding fields");
+    });
+
+    test("launches investigation and renders clickable links to both Issue and Agent", async () => {
+        const calls: Array<Record<string, unknown>> = [];
+        const ctx = makeCtx({
+            investigate: async (opts) => {
+                calls.push(opts);
+                return {
+                    ok: true,
+                    issueId: "GEN-88",
+                    issueHref: "/issues/GEN-88",
+                    agentId: "ag-123",
+                    agentHref: "/agent/ag-123",
+                };
+            },
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety/investigate", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: "ruleId=ARCH002&family=arch&severity=warning&file=src%2Frouter.ts&line=42&message=Layer+crossed",
+        });
+        const res = await routeInvestigatePost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(calls).toEqual([{
+            ruleId: "ARCH002",
+            family: "arch",
+            severity: "warning",
+            file: "src/router.ts",
+            line: 42,
+            message: "Layer crossed",
+            createIssue: true,
+        }]);
+        expect(html).toContain('href="/issues/GEN-88"');
+        expect(html).toContain('href="/agent/ag-123"');
+        expect(html).toContain("Open agent -&gt;");
+    });
+
+    test("escapes error message when investigate throws", async () => {
+        const ctx = makeCtx({
+            investigate: async () => {
+                throw new Error("no <model> configured");
+            },
+        });
+        const req = new Request("http://127.0.0.1:3010/codeSafety/investigate", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ruleId: "SEC001", file: "src/a.ts", line: 9, message: "Bad" }),
+        });
+        const res = await routeInvestigatePost(ctx, null, { req });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(html).toContain("Investigate failed");
+        expect(html).toContain("no &lt;model&gt; configured");
+        expect(html).not.toContain("<model>");
+    });
+});
+
+describe("$chatbadge_safety", () => {
+    const fakeRenderCtx = {
+        agent: { id: "a1", workspaceDir: "/tmp/demo-repo" },
+        parent: null,
+        inheritedCount: 0,
+    } as unknown as types.chat.RenderContext;
+
+    test("returns null when lastGate is empty and never calls Wingbox", () => {
+        const ctx = makeCtx({
+            lastGate: null,
+            gate: async () => {
+                throw new Error("badge must not run gate");
+            },
+            status: async () => {
+                throw new Error("badge must not run status");
+            },
+        });
+        expect(chatBadge.render(ctx, null, fakeRenderCtx)).toBeNull();
+    });
+
+    test("renders danger badge on failed gate, pass badge on clean gate, and isolates per-workspace / scanning state", () => {
+        const failCtx = makeCtx({ lastGate: sampleGate() });
+        const failItem = chatBadge.render(failCtx, null, fakeRenderCtx);
+        expect(failItem).toMatchObject({
+            icon: "ph-shield-warning",
+            label: "1 err",
+            href: "/codeSafety?workspace=%2Ftmp%2Fdemo-repo",
+            tone: "danger",
+        });
+
+        const passCtx = makeCtx({
+            lastGate: sampleGate({
+                ok: true,
+                status: "pass",
+                counts: { total: 0, error: 0, warning: 0, info: 0 },
+                findings: [],
+            }),
+        });
+        const passItem = chatBadge.render(passCtx, null, fakeRenderCtx);
+        expect(passItem).toMatchObject({
+            icon: "ph-shield-check",
+            label: "Pass",
+            href: "/codeSafety?workspace=%2Ftmp%2Fdemo-repo",
+            tone: "default",
+        });
+
+        // Different workspace must NOT inherit another workspace's lastGate.
+        const otherRenderCtx = {
+            agent: { id: "a2", workspaceDir: "/tmp/other-repo" },
+            parent: null,
+            inheritedCount: 0,
+        } as unknown as types.chat.RenderContext;
+        expect(chatBadge.render(failCtx, null, otherRenderCtx)).toBeNull();
+
+        // Active running scan shows Scanning… badge linked to that workspace.
+        const scanningCtx = makeCtx({
+            runningByWorkspace: {
+                "/tmp/other-repo": {
+                    workspace: "/tmp/other-repo",
+                    mode: "full",
+                    base: null,
+                    startedAt: Date.now() - 2_000,
+                    stage: "Indexing code graph...",
+                    logs: [],
+                },
+            },
+        });
+        expect(chatBadge.render(scanningCtx, null, otherRenderCtx)).toMatchObject({
+            icon: "ph-spinner",
+            label: "Scanning…",
+            href: "/codeSafety?workspace=%2Ftmp%2Fother-repo",
+            tone: "primary",
+        });
+    });
+});
+
+describe("$chatcard_controls", () => {
+    const fakeRenderCtx = {
+        agent: { id: "a1", workspaceDir: "/tmp/demo-repo" },
+        parent: null,
+        inheritedCount: 0,
+    } as unknown as types.chat.RenderContext;
+
+    test("renders Write guard toggle with workspace, Run gate action, and dashboard link without executing Wingbox", async () => {
+        const ctx = makeCtx({
+            lastGate: sampleGate(),
+            guardWritesSetting: false,
+            gate: async () => {
+                throw new Error("card must not execute gate on render");
+            },
+        });
+        const card = await chatCard.render(ctx, null, fakeRenderCtx);
+        expect(card.html).toContain("Write guard");
+        expect(card.html).toContain('for="code-safety-chat-guard-input"');
+        expect(card.html).toContain("ph-shield-check");
+        expect(card.html).toContain('hx-post="/codeSafety/toggle"');
+        expect(card.html).toContain("/tmp/demo-repo");
+        expect(card.html).not.toContain(">OFF<");
+        expect(card.html).not.toMatch(/name="enabled"[^>]*checked/);
+        expect(card.rows).toHaveLength(2);
+        expect(card.rows[0]).toMatchObject({
+            label: "Run gate",
+            post: "/codeSafety/run",
+            vals: { workspace: "/tmp/demo-repo" },
+        });
+        expect(card.rows[1]).toMatchObject({
+            label: "Open Code Safety",
+            hint: "1 err",
+            href: "/codeSafety?workspace=%2Ftmp%2Fdemo-repo",
+        });
+    });
+
+    test("shows scanning… hint when workspace scan is running and isolates per-workspace status", async () => {
+        const wsWingbox = "/tmp/wingbox";
+        const wingboxCtx = {
+            agent: { id: "b", workspaceDir: wsWingbox },
+            parent: null,
+            inheritedCount: 0,
+        } as unknown as types.chat.RenderContext;
+
+        const runningCtx = makeCtx({
+            lastGate: sampleGate({ workspace: "/tmp/demo-repo" }),
+            runningByWorkspace: {
+                [wsWingbox]: {
+                    workspace: wsWingbox,
+                    mode: "diff",
+                    base: "HEAD",
+                    startedAt: Date.now() - 1_000,
+                    stage: "Indexing code graph...",
+                    logs: [],
+                },
+            },
+        });
+        const runningCard = await chatCard.render(runningCtx, null, wingboxCtx);
+        expect(runningCard.rows[0]?.hint).toBe("scanning…");
+        expect(runningCard.rows[1]?.hint).toBe("scanning…");
+        expect(runningCard.rows[1]?.href).toBe(`/codeSafety?workspace=${encodeURIComponent(wsWingbox)}`);
+
+        const idleOtherCtx = makeCtx({
+            lastGate: sampleGate({ workspace: "/tmp/demo-repo" }),
+        });
+        const idleCard = await chatCard.render(idleOtherCtx, null, wingboxCtx);
+        expect(idleCard.rows[1]?.hint).toBe("not run");
+    });
+});
+
+describe("$widget_safety", () => {
+    test("has ttl: 60 and renders empty state without calling Wingbox", () => {
+        expect(widget.ttl).toBe(60);
+        const ctx = makeCtx({
+            lastGate: null,
+            gate: async () => {
+                throw new Error("widget must not run gate");
+            },
+        });
+        const out = widget.render(ctx, null, { size: "M", config: {} });
+        expect(out.items).toHaveLength(1);
+        expect(out.items?.[0]?.href).toBe("/codeSafety");
+    });
+
+    test("renders cached gate summary and findings bounded by widget size", () => {
+        const ctx = makeCtx({ lastGate: sampleGate() });
+        const out = widget.render(ctx, null, { size: "S", config: {} });
+        expect(out.items?.[0]?.label).toContain("Gate failed: 1 err, 1 warn");
+        expect(out.items?.[0]?.href).toBe("/codeSafety");
+        expect(out.items?.length).toBe(3);
+        expect(out.items?.[1]?.label).toContain("SEC001");
+        expect(out.items?.[1]?.hint).toBe("src/<evil>.ts:14");
+    });
+});

@@ -1,0 +1,23 @@
+{
+  "name": "code-safety",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline Wingbox quality gates, blast-radius impact analysis, and pre-write edit validation for Hyper.",
+  "procs": {
+    "src": "src",
+    "label": "Code Safety",
+    "icon": "ph-shield-check",
+    "optional": true,
+    "description": "Run offline Wingbox quality gates, inspect blast radius and callers, and validate candidate edits before writing.",
+    "configuration": {
+      "settings": [
+        "codeSafety.enabled",
+        "codeSafety.guardWrites",
+        "codeSafety.wingboxBin",
+        "codeSafety.failOn",
+        "codeSafety.dispatchRoots"
+      ]
+    }
+  }
+}

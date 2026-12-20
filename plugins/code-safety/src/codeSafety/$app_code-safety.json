@@ -1,0 +1,8 @@
+{
+  "label": "Code Safety",
+  "href": "/codeSafety",
+  "hint": "Wingbox quality gates, findings and impact analysis",
+  "icon": "ph-shield-check",
+  "group": "Development",
+  "order": 60
+}

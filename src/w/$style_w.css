@@ -362,13 +362,13 @@ details.w-section > .w-section-head { cursor: pointer; } details.w-section > .w-
 @media (prefers-reduced-motion: no-preference) { .w-selection-pill:is(:popover-open, .\:popover-open, [data-open]) { transform: scale(1); @starting-style { transform: scale(.96); } } }
 @media (prefers-reduced-motion: reduce) { .w-selection-pill { transition-duration: .08s; } }
 @supports not selector(:popover-open) { .w-selection-pill:not(.\:popover-open):not([data-open]) { display: none; } }
-.w-selection-pill-btn { display: inline-flex; align-items: center; gap: 6px; min-block-size: var(--w-control); min-inline-size: var(--w-control); padding: 0 10px; border: 0; border-radius: var(--w-radius-round); background: transparent; color: var(--w-ink); font-family: inherit; font-size: var(--w-text-ui); font-weight: 500; line-height: 1; cursor: pointer; transition: background var(--w-motion-fast) var(--w-ease), transform var(--w-motion-fast) var(--w-ease); }
+.w-selection-pill-btn { display: inline-flex; align-items: center; gap: var(--w-gap-inside); min-block-size: var(--w-control); min-inline-size: var(--w-control); padding: 0 var(--w-s2); border: 0; border-radius: var(--w-radius-round); background: transparent; color: var(--w-ink); font-family: inherit; font-size: var(--w-text-ui); font-weight: 500; line-height: 1; cursor: pointer; transition: background var(--w-motion-fast) var(--w-ease), transform var(--w-motion-fast) var(--w-ease); }
 .w-selection-pill-btn:hover { background: var(--w-hover); }
 .w-selection-pill-btn:focus-visible { outline: var(--w-focus-width) solid var(--w-focus); outline-offset: -2px; }
 @media (prefers-reduced-motion: no-preference) { .w-selection-pill-btn:active { transform: scale(.97); } }
 .w-selection-pill-btn > .w-icon { color: var(--w-ink-muted); }
 .w-selection-pill-kbd { font-family: inherit; font-size: var(--w-text-small); font-weight: 400; color: var(--w-ink-faint); }
-.w-selection-pill-sep { flex: none; width: 1px; height: 14px; margin: 0 2px; background: var(--w-border); }
+.w-selection-pill-sep { flex: none; width: 1px; height: var(--w-icon-compact); margin: 0 2px; background: var(--w-border); }
 @media (pointer: coarse) { .w-selection-pill-btn { min-block-size: var(--w-control-lg); padding: 0 12px; } }
 .w-confirm { margin: auto; width: min(var(--w-width-dialog), calc(100vw - 2 * var(--w-s4))); padding: var(--w-s4); border: var(--w-rule); border-radius: var(--w-radius-window); background: var(--w-surface-raised); color: var(--w-ink); box-shadow: var(--w-shadow-raised); }
 .w-dialog { margin: auto; padding: 0; width: min(var(--w-width-dialog), calc(100vw - 2 * var(--w-s4))); border: var(--w-rule); border-radius: var(--w-radius-window); background: var(--w-surface-raised); color: var(--w-ink); box-shadow: var(--w-shadow-raised); }

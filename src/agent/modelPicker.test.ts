@@ -41,10 +41,14 @@ describe("agent.modelPicker", () => {
         const { picker } = await world({ models: { codex: ["codex:gpt-test"] }, accounts: [
             { provider: "codex", account: "default", available: true, usedPercent: 84, planType: "team" },
             { provider: "codex", account: "persona", available: true, usedPercent: 0, planType: "pro" },
+            { provider: "codex", account: "lite", available: true, usedPercent: 10, planType: "prolite" },
+            { provider: "codex", account: "entry", available: true, usedPercent: 25, planType: "go" },
         ] });
         expect((await picker("codex:gpt-test")).providers[0].models[0].accounts).toEqual([
             { name: "main", detail: "Team · 16% left", status: "current", disabled: false, current: true, route: "codex:gpt-test" },
             { name: "persona", detail: "Pro · 100% left", disabled: false, current: false, route: "codex/persona:gpt-test" },
+            { name: "lite", detail: "Pro Lite · 90% left", disabled: false, current: false, route: "codex/lite:gpt-test" },
+            { name: "entry", detail: "ChatGPT Go · 75% left", disabled: false, current: false, route: "codex/entry:gpt-test" },
         ]);
     });
 

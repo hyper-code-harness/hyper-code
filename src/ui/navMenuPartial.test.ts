@@ -153,3 +153,87 @@ test("universal partial navigation accepts app pages/tabs and excludes external,
     expect(script).toContain("document.addEventListener('htmx:after:request'");
     expect(script).toContain("location.assign(finalUrl)");
 });
+
+test("htmx:after:request never intercepts HX-Redirect, HX-Location or HX-Refresh with empty body", async () => {
+    const ctx: any = await mkTestCtx();
+    const html = String(await ctx.fns.ui.navMenu({}));
+    const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>", html.indexOf("<script>")));
+
+    const docListeners = new Map<string, Array<(event: any) => void>>();
+    const assigned: string[] = [];
+    const currentHref = "http://hyper.local/agent/a";
+    const mockLocation = {
+        href: currentHref,
+        hash: "",
+        assign: (url: string) => assigned.push(url),
+    };
+    const mockWindow = {
+        htmx: { ajax: () => {} },
+        location: mockLocation,
+        addEventListener: () => {},
+    };
+    const mockDocument = {
+        body: { addEventListener: () => {} },
+        getElementById: (id: string) => (id === "main" ? {} : null),
+        addEventListener: (type: string, fn: (event: any) => void) => {
+            const list = docListeners.get(type) ?? [];
+            list.push(fn);
+            docListeners.set(type, list);
+        },
+    };
+
+    new Function("window", "document", "location", "localStorage", script)(
+        mockWindow,
+        mockDocument,
+        mockLocation,
+        { getItem: () => null, setItem: () => {} },
+    );
+
+    const afterRequest = docListeners.get("htmx:after:request")?.[0];
+    expect(afterRequest).toBeDefined();
+
+    const dispatch = (htmxCtx: Record<string, any>) => {
+        let prevented = false;
+        afterRequest!({
+            detail: { ctx: htmxCtx },
+            preventDefault: () => { prevented = true; },
+        });
+        return prevented;
+    };
+
+    // HTMX 4 HX-Redirect with empty body (via ctx.hx) must not be prevented or reassigned
+    expect(dispatch({
+        target: { id: "main" },
+        request: { method: "GET", action: "/sidebar/draft", headers: {} },
+        response: { status: 200, raw: { url: "http://hyper.local/sidebar/draft" }, headers: new Headers({ "HX-Redirect": "/agent/new-id" }) },
+        hx: { redirect: "/agent/new-id" },
+        text: "",
+    })).toBe(false);
+    expect(assigned).toEqual([]);
+
+    // Header-only HX-Redirect / HX-Location / HX-Refresh with empty body must also pass through untouched
+    for (const [header, value] of [
+        ["HX-Redirect", "/agent/new-id"],
+        ["HX-Location", "/plugins"],
+        ["HX-Refresh", "true"],
+    ] as const) {
+        expect(dispatch({
+            target: { id: "main" },
+            request: { method: "GET", action: "/sidebar/draft", headers: {} },
+            response: { status: 200, raw: { url: "http://hyper.local/sidebar/draft" }, headers: new Headers({ [header]: value }) },
+            hx: {},
+            text: "",
+        })).toBe(false);
+    }
+    expect(assigned).toEqual([]);
+
+    // Non-HTML GET response without HX redirect/location/refresh still triggers fallback navigation
+    expect(dispatch({
+        target: { id: "main" },
+        request: { method: "GET", action: "/plugins", headers: {} },
+        response: { status: 200, raw: { url: "http://hyper.local/plugins" }, headers: new Headers({ "content-type": "application/json" }) },
+        hx: {},
+        text: "{}",
+    })).toBe(true);
+    expect(assigned).toEqual(["http://hyper.local/plugins"]);
+});

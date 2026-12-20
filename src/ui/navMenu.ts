@@ -204,9 +204,12 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     const status = ctx?.response?.status || 0;
     if (ctx?.target?.id !== 'main' || ctx.select || ctx.request?.method !== 'GET'
         || ctx.request?.headers?.['HX-History-Restore-Request'] || status < 200 || status >= 400 || status === 204) return;
+    const headers = ctx.response.headers;
+    if (ctx.hx?.redirect || ctx.hx?.location || ctx.hx?.refresh
+        || headers?.get?.('HX-Redirect') || headers?.get?.('HX-Location') || headers?.get?.('HX-Refresh')) return;
     const finalUrl = ctx.response.raw?.url || ctx.request.action || '';
-    const contentType = ctx.response.headers?.get?.('content-type') || '';
-    const disposition = ctx.response.headers?.get?.('content-disposition') || '';
+    const contentType = headers?.get?.('content-type') || '';
+    const disposition = headers?.get?.('content-disposition') || '';
     const looksFullDoc = /^\\s*(?:<!doctype\\s+html|<html[\\s>])/i.test(ctx.text || '');
     if (!partial(finalUrl) || /attachment/i.test(disposition) || !/text\\/html/i.test(contentType) || looksFullDoc) {
       event.preventDefault();

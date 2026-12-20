@@ -90,7 +90,18 @@ export default async function (
     }
 
     const candidate = resolve(raw);
+    let candidateReal: string | null = null;
+    if (existsSync(candidate)) {
+        try {
+            candidateReal = realpathSync(candidate);
+            // Best-effort symlink normalization on candidate path.
+        } catch {
+            // ignore
+        }
+    }
+
     const allowed = new Set<string>();
+    const isMatched = (): boolean => allowed.has(candidate) || (candidateReal !== null && allowed.has(candidateReal));
     const addAllowed = (value: unknown): void => {
         if (typeof value !== "string") return;
         const trimmed = value.trim();
@@ -141,17 +152,42 @@ export default async function (
         addAllowed(session.agent.workspaceDir);
     }
 
-    // 3. Cached / running / cancelled workspaces in codeSafety state and disk cache.
+    // 3. Cached / running / cancelled workspaces in codeSafety in-memory state.
     const state = (ctx.state as { codeSafety?: types.codeSafety.State }).codeSafety;
     if (state) {
         for (const ws of Object.keys(state.byWorkspace ?? {})) addAllowed(ws);
         for (const ws of Object.keys(state.runningByWorkspace ?? {})) addAllowed(ws);
         for (const ws of Object.keys(state.cancelledByWorkspace ?? {})) addAllowed(ws);
+        for (const ws of Object.keys(state.targetIndexByWorkspace ?? {})) addAllowed(ws);
         addAllowed(state.lastGate?.workspace);
-        hydrateCacheWorkspaces(ctx, state, addAllowed);
     }
 
-    // 4. Known agent workspaces (DB session list + live in-memory agent map).
+    // 4a. Live in-memory agent map.
+    const agentState = (ctx.state as {
+        agent?: Record<string, { workspaceDir?: string; workspaceHost?: string }>;
+    }).agent;
+    if (agentState && typeof agentState === "object") {
+        for (const agent of Object.values(agentState)) {
+            if (!String(agent?.workspaceHost ?? "").trim()) {
+                addAllowed(agent?.workspaceDir);
+            }
+        }
+    }
+
+    // Fast-path return when matched in memory to avoid DB/disk queries on keystroke typeahead.
+    if (isMatched()) {
+        return { ok: true, workspace: candidate };
+    }
+
+    // 3b. Persisted disk cache workspaces.
+    if (state) {
+        hydrateCacheWorkspaces(ctx, state, addAllowed);
+        if (isMatched()) {
+            return { ok: true, workspace: candidate };
+        }
+    }
+
+    // 4b. Known agent workspaces from DB session list.
     const sessionList = (ctx.fns as {
         session?: {
             list?: (o: { includeArchived?: boolean }) => Promise<Array<{ workspaceDir?: string; workspaceHost?: string }>>;
@@ -171,15 +207,8 @@ export default async function (
         }
     }
 
-    const agentState = (ctx.state as {
-        agent?: Record<string, { workspaceDir?: string; workspaceHost?: string }>;
-    }).agent;
-    if (agentState && typeof agentState === "object") {
-        for (const agent of Object.values(agentState)) {
-            if (!String(agent?.workspaceHost ?? "").trim()) {
-                addAllowed(agent?.workspaceDir);
-            }
-        }
+    if (isMatched()) {
+        return { ok: true, workspace: candidate };
     }
 
     // 5. Registered Hyper project paths.
@@ -202,17 +231,7 @@ export default async function (
         }
     }
 
-    let matched = allowed.has(candidate);
-    if (!matched && existsSync(candidate)) {
-        try {
-            matched = allowed.has(realpathSync(candidate));
-            // Best-effort symlink normalization on candidate path.
-        } catch {
-            // ignore
-        }
-    }
-
-    if (!matched) {
+    if (!isMatched()) {
         return {
             ok: false,
             workspace: "",

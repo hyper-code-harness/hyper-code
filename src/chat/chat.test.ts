@@ -88,6 +88,22 @@ describe("chat header parts", () => {
         expect(html).toContain("Parent chat");
     });
 
+    test("header renders badge and button groups as horizontal rows with a long title", async () => {
+        const longTitle = "Investigate COV001: scripts/code_graph_search.py:1311";
+        const { ctx } = await ctxWithAgent({ title: longTitle });
+        ctx.state.registry.agent.renderStatusBar = () => ctx.fns.agent.statusBarDraw({
+            agentId: "a1",
+            running: true,
+            every: 5,
+            badge: { text: "quiet 1m", tone: "warning", tip: "running 2m · 1 tool call · last event 90s ago" },
+        });
+        const html = await ctx.fns.chat.header({ context: await ctx.fns.chat.buildRenderContext({ agentId: "a1" }) });
+        expect(html).toContain('class="wx-row wx-gap-s1" data-chat-badges');
+        expect(html).toContain('class="wx-row wx-gap-s1" data-chat-buttons');
+        expect(html).toContain(`<span class="w-disclosure-label">${longTitle}</span>`);
+        expect(html).toContain('<span class="w-badge" data-tone="warning">quiet 1m</span>');
+    });
+
     test("panel draws the cards with their rows; danger rows post with confirm", async () => {
         const { ctx } = await ctxWithAgent({ scratchpad: { plan: { title: "Ship it", tasks: [{ id: "a", title: "first", status: "done" }, { id: "b", title: "second", status: "active" }] } } });
         ctx.state.registry.agent.team = () => [];

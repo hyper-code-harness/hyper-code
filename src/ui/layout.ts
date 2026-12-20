@@ -59,6 +59,10 @@ export default async function (ctx: Context, session: Session | null, opts: {
 <link rel="stylesheet" href="/ui/vendor/phosphor.css">
 <style>
 [data-chat-header]:has([data-agent-running]) .w-chat-icon-ring[data-live] { display: block; }
+[data-chat-header] :is([data-chat-badges], [data-chat-buttons]) { display: inline-flex; align-items: center; gap: var(--w-s1); flex: none; }
+[data-chat-header] :is([data-chat-badges], [data-chat-buttons]):empty { display: none; }
+#status-bar { flex: none; }
+#status-bar .w-badge { white-space: nowrap; flex-shrink: 0; }
 .glass-panel {
   background-color: rgb(from var(--color-base-100) r g b / .68);
   background-image: linear-gradient(110deg, rgb(255 255 255 / .16), transparent 48%, rgb(255 255 255 / .05));

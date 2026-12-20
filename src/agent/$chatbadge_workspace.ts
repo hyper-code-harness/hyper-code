@@ -12,7 +12,11 @@ function shortDir(dir: string, home: string): string {
     const isHome = text.startsWith("~/");
     const segments = (isHome ? text.slice(2) : text).split("/").filter(Boolean);
     if (segments.length > 2) {
-        return `…/${segments.slice(-2).join("/")}`;
+        const tailTwo = `…/${segments.slice(-2).join("/")}`;
+        if (tailTwo.length <= MAX_LABEL_DIR_LEN) return tailTwo;
+    }
+    if (segments.length >= 2) {
+        return `…/${segments[segments.length - 1]}`;
     }
     return text;
 }

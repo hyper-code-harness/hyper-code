@@ -445,12 +445,17 @@
         destroy() {
             this.mentionBox?.remove();
             this.abort.abort();
+            if (document.body.dataset.agentId === this.agentId) delete document.body.dataset.agentId;
         }
     }
 
     function mount() {
         const panel = document.getElementById('chat-panel');
-        if (!panel) return;
+        if (!panel) {
+            if (current) { current.destroy(); current = null; }
+            delete document.body.dataset.agentId;
+            return;
+        }
         if (current?.panel === panel) return;
         current?.destroy();
         const next = new ChatController(panel);

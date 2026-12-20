@@ -96,18 +96,51 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     }
     jump(delta);
   };
-  // A page of this Hyper opens like a rail link: only #main is swapped and the address is pushed, so the rail,
-  // the canvas and the chat stay as they are. Anything else (another site, a file download, sign-in) loads normally.
-  const partial = href => {
-    if (!/^\\/(?!\\/)/.test(href) || !window.htmx?.ajax || !document.getElementById('main')) return false;
-    return !/^\\/(?:auth|files\\/raw|rpc|procs)(?:\\/|$|\\?)/.test(href);
+  // Any eligible same-origin Hyper page opens in place by swapping #main and pushing history, keeping #dock,
+  // #dock-panel and the shell intact. External links, raw/binary/auth/API routes and explicit opt-outs load normally.
+  const baseHref = () => (typeof location !== 'undefined' && location?.href) || window.location?.href || 'http://hyper.local/';
+  const EXCLUDED_PATH = /^\\/(?:auth\\/(?!users(?:\\/|$))|auth$|api(?:\\/|$)|attachments(?:\\/|$)|files\\/(?:raw|embed)(?:\\/|$)|rpc(?:\\/|$)|procs\\/(?!modules\\/skill(?:\\/|$))|procs$|canvas(?:\\/|$)|code\\/tests(?:\\/|$)|(?:events|raw|download)(?:\\/|$)|agent\\/[^/]+\\/events(?:\\.html)?(?:\\/|$))|^\\/(?!files\\/).*\\/(?:raw|download)(?:\\/|$)/i;
+  const resolvePartial = raw => {
+    if (typeof raw !== 'string') return null;
+    const href = raw.trim();
+    if (!href || href.startsWith('#') || /^\\/\\//.test(href) || !window.htmx?.ajax || !document.getElementById('main')) return null;
+    let base, url;
+    try {
+      base = new URL(baseHref());
+      url = new URL(href, base);
+    } catch { return null; }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (url.origin !== base.origin) return null;
+    if (url.pathname === base.pathname && url.search === base.search && url.hash) return null;
+    if (url.searchParams.get('raw') === '1' || url.searchParams.get('download') === '1' || url.searchParams.get('embed') === '1') return null;
+    if (EXCLUDED_PATH.test(url.pathname)) return null;
+    return url;
+  };
+  const partial = href => !!resolvePartial(href);
+  const shouldIntercept = (event, link) => {
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+    const targetAttr = (link.getAttribute('target') || '').trim().toLowerCase();
+    if (targetAttr && targetAttr !== '_self') return false;
+    if (link.hasAttribute('download') || link.hasAttribute('data-nav-new-tab') || link.hasAttribute('data-no-partial')) return false;
+    if (link.closest?.('[data-no-partial], [data-canvas-body]')) return false;
+    if (link.closest?.('[hx-boost]')?.getAttribute('hx-boost') === 'false') return false;
+    if (link.hasAttribute('hx-post') || link.hasAttribute('hx-put') || link.hasAttribute('hx-patch') || link.hasAttribute('hx-delete') || link.hasAttribute('hx-popup')) return false;
+    const hxTrigger = link.getAttribute('hx-trigger') || '';
+    if (link.hasAttribute('hx-get') && (!hxTrigger || /\\bclick\\b/.test(hxTrigger))) return false;
+    if (event.target?.closest?.('button, input, select, textarea')) return false;
+    return !!resolvePartial(link.getAttribute('href'));
   };
   const go = href => {
-    if (!partial(href)) { location.href = href; return; }
+    const target = resolvePartial(href);
+    if (!target) { location.href = href; return; }
     if (window.__navIsOpen?.()) window.__navClose?.();
     // push through htmx, not a bare pushState: htmx restores Back/Forward only for entries it marked
     // ({ htmx: true }); a bare pushState entry changed the address on Back but left the old page in #main.
-    Promise.resolve(window.htmx.ajax('GET', href, { target: '#main', swap: 'innerHTML', push: 'true' }))
+    const reqPath = target.pathname + target.search;
+    const cur = new URL(baseHref());
+    const same = target.pathname === cur.pathname && target.search === cur.search && target.hash === cur.hash;
+    const push = same ? 'false' : (target.hash ? reqPath + target.hash : 'true');
+    Promise.resolve(window.htmx.ajax('GET', reqPath, { target: '#main', swap: 'innerHTML', push }))
       .catch(() => { location.href = href; });
   };
   window.__navGo = go;
@@ -136,21 +169,18 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     const id = event.detail?.id;
     if (id) showTab(id);
   });
+  // Universal shell navigation (window bubble phase, after element and document handlers such as canvas.js,
+  // rpc.js and htmx): any eligible same-origin HTML link across #main, #dock, #dock-panel, #nav-results and
+  // popovers swaps #main in place instead of triggering a full browser document reload.
+  window.addEventListener('click', event => {
+    const link = event.target?.closest?.('a[href]');
+    if (!shouldIntercept(event, link)) return;
+    event.preventDefault();
+    link.closest('[popover]')?.hidePopover?.();
+    if (link.closest('#app-popup')) window.hyperPopup?.close?.(true);
+    go(link.getAttribute('href'));
+  });
   document.addEventListener('click', event => {
-    // Persistent shell navigation: global menu rows, the Dock side panel (#dock-panel) and the Dock strip (#dock)
-    // all swap #main in place instead of triggering a full document reload that tears down the shell and flashes.
-    const link = event.target.closest?.('#nav-results a[data-nav-row][href], #dock-panel a[href], #dock a[href]');
-    const hxTrigger = link?.getAttribute('hx-trigger') || '';
-    const clickHxGet = !!link?.hasAttribute('hx-get') && (!hxTrigger || /\\bclick\\b/.test(hxTrigger));
-    if (link && !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
-        && link.getAttribute('target') !== '_blank' && !link.hasAttribute('data-nav-new-tab') && !link.hasAttribute('download')
-        && !link.hasAttribute('hx-post') && !clickHxGet
-        && !event.target.closest('button') && partial(link.getAttribute('href'))) {
-      event.preventDefault();
-      link.closest('[popover]')?.hidePopover?.();
-      go(link.getAttribute('href'));
-      return;
-    }
     const toggle = event.target.closest?.('#nav-results [data-nav-edit-toggle]');
     if (toggle) {
       event.preventDefault();
@@ -165,6 +195,23 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     if (!button) return;
     event.preventDefault();
     showTab(button.getAttribute('data-nav-tab'));
+  });
+  // Safety net for partial #main GET navigation: if a route returned non-HTML, a download attachment, a
+  // standalone full HTML document (e.g. /code/tests or an auth redirect), or redirected outside the app shell,
+  // abort the partial swap and fall back cleanly to normal browser navigation.
+  document.addEventListener('htmx:after:request', event => {
+    const ctx = event.detail?.ctx;
+    const status = ctx?.response?.status || 0;
+    if (ctx?.target?.id !== 'main' || ctx.select || ctx.request?.method !== 'GET'
+        || ctx.request?.headers?.['HX-History-Restore-Request'] || status < 200 || status >= 400 || status === 204) return;
+    const finalUrl = ctx.response.raw?.url || ctx.request.action || '';
+    const contentType = ctx.response.headers?.get?.('content-type') || '';
+    const disposition = ctx.response.headers?.get?.('content-disposition') || '';
+    const looksFullDoc = /^\\s*(?:<!doctype\\s+html|<html[\\s>])/i.test(ctx.text || '');
+    if (!partial(finalUrl) || /attachment/i.test(disposition) || !/text\\/html/i.test(contentType) || looksFullDoc) {
+      event.preventDefault();
+      if (finalUrl) location.assign(finalUrl);
+    }
   });
   window.__navIsOpen = () => !!overlay() && !overlay().hidden;
   window.__navOpen = function () {
@@ -184,7 +231,21 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     setTimeout(() => document.getElementById('input')?.focus(), 0);
   };
   document.addEventListener('htmx:after:swap', event => {
-    if (event.detail?.ctx?.target?.id !== 'nav-results') return;
+    const ctx = event.detail?.ctx;
+    const target = ctx?.target;
+    if (target?.id === 'main' && !ctx?.request?.headers?.['HX-History-Restore-Request']) {
+      if (location.hash) {
+        let id = location.hash.slice(1);
+        try { id = decodeURIComponent(id); } catch {}
+        const anchor = id && document.getElementById(id);
+        if (anchor) anchor.scrollIntoView();
+        else target.scrollTop = 0;
+      } else {
+        target.scrollTop = 0;
+      }
+      return;
+    }
+    if (target?.id !== 'nav-results') return;
     restoreProject();
     // Keep the selection on the same row (by data-nav-id) when the body is redrawn, e.g. by a refresh.
     const keep = window.__navSelId;

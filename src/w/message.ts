@@ -102,10 +102,10 @@ export default function (ctx: Context, _session: Session | null, opts: {
         let actionsHtml = "";
         if (canCopy || safeEditUrl) {
             const copyBtn = canCopy
-                ? `<span class="w-msg-copy-wrap"><button type="button" class="w-msg-action" data-msg-copy aria-label="${esc(`Copy ${who} message${suffix}`)}" title="Copy">${ctx.fns.w.icon({ name: "copy", size: 14 })}<i class="w-icon ph ph-check w-msg-copy-check" data-size="14" aria-hidden="true"></i></button><span class="w-msg-copy-tip" role="status"></span></span>`
+                ? `<span class="w-msg-copy-wrap"><button type="button" class="w-msg-action" data-msg-copy aria-label="${esc(`Copy ${who} message${suffix}`)}" title="Copy">${ctx.fns.w.icon({ name: "copy", size: 12 })}<i class="w-icon ph ph-check w-msg-copy-check" data-size="12" aria-hidden="true"></i></button><span class="w-msg-copy-tip" role="status"></span></span>`
                 : "";
             const editBtn = safeEditUrl
-                ? `<button type="button" class="w-msg-action" data-msg-edit data-fork-url="${esc(safeEditUrl)}" aria-label="${esc(`Edit ${who} message${suffix}`)}" title="Edit">${ctx.fns.w.icon({ name: "pencil-simple", size: 14 })}</button>`
+                ? `<button type="button" class="w-msg-action" data-msg-edit data-fork-url="${esc(safeEditUrl)}" aria-label="${esc(`Edit ${who} message${suffix}`)}" title="Edit">${ctx.fns.w.icon({ name: "pencil-simple", size: 12 })}</button>`
                 : "";
             actionsHtml = `<div class="w-msg-actions" role="group" aria-label="Message actions" data-msg-actions>${copyBtn}${editBtn}</div>`;
         }

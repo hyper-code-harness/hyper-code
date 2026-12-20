@@ -25,6 +25,7 @@ beforeAll(async () => {
     await ctx.fns.session.appendUserMessage({ id: origId, text: "Original second prompt" });
     const a3 = await ctx.fns.session.appendAssistantMessage({ id: origId, msg: { content: "Second reply" } });
     await ctx.fns.session.appendAssistantEvent({ id: origId, payload: { text: "Second reply", messageIdx: a3.idx } });
+    await ctx.fns.session.appendToolCallEvent({ id: origId, payload: { name: "eval", args: { code: "1 + 1" }, result: "2", isError: false, thinkMs: 2000 } });
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 60, fetch: (req, srv) => ctx.fns.procs.http.handle({ req, server: srv }) });
 }, 60_000);
 
@@ -116,6 +117,39 @@ test.skipIf(!hasTestChrome())("hover actions, clipboard copy, inline edit-fork, 
         await tab.hoverCenter("#m-1 .w-msg-body");
         const onHoverAssistant = await tab.evaluate(`Number(getComputedStyle(document.querySelector('#m-1 .w-msg-actions')).opacity)`);
         expect(onHoverAssistant).toBe(1);
+
+        // Verify exact visual parity between .w-msg-actions and adjacent .w-tool-group ([brain | {}]).
+        const pillParity = await tab.evaluate(`(() => {
+            const pick = (groupSel, cellSel, iconSel) => {
+                const g = document.querySelector(groupSel);
+                const c = document.querySelector(cellSel);
+                const i = document.querySelector(iconSel);
+                const gs = getComputedStyle(g), cs = getComputedStyle(c), is = getComputedStyle(i);
+                const gr = g.getBoundingClientRect(), cr = c.getBoundingClientRect();
+                return {
+                    groupH: Math.round(gr.height),
+                    borderW: gs.borderTopWidth,
+                    borderColor: gs.borderTopColor,
+                    radius: gs.borderTopLeftRadius,
+                    bg: gs.backgroundColor,
+                    cellH: Math.round(cr.height),
+                    cellW: Math.round(cr.width),
+                    color: cs.color,
+                    iconSize: is.fontSize,
+                };
+            };
+            const editCell = document.querySelector('#m-2 [data-msg-edit]');
+            const editStyle = getComputedStyle(editCell);
+            return {
+                tool: pick('.w-tool-group', '.w-tool', '.w-tool .w-icon'),
+                actions: pick('#m-2 .w-msg-actions', '#m-2 [data-msg-copy]', '#m-2 [data-msg-copy] .ph-copy'),
+                dividerW: editStyle.borderLeftWidth,
+                dividerColor: editStyle.borderLeftColor,
+            };
+        })()`);
+        expect(pillParity.actions).toEqual(pillParity.tool);
+        expect(pillParity.dividerW).toBe(pillParity.tool.borderW);
+        expect(pillParity.dividerColor).toBe(pillParity.tool.borderColor);
 
         // Spy on navigator.clipboard.writeText and click Copy on assistant message #m-1.
         await tab.evaluate(`(() => {
@@ -241,6 +275,20 @@ test.skipIf(!hasTestChrome())("hover actions, clipboard copy, inline edit-fork, 
             prevDisabled: "true",
             nextHref: forkPath,
         });
+
+        // Verify .w-msg-branch pill matches .w-tool-group height, border, radius, surface, and icon size.
+        const branchParity = await tab.evaluate(`(() => {
+            const tg = document.querySelector('.w-tool-group');
+            const bg = document.querySelector('#m-2 .w-msg-branch');
+            const bi = document.querySelector('#m-2 .w-msg-branch-btn .w-icon');
+            const ti = document.querySelector('.w-tool .w-icon');
+            const tgs = getComputedStyle(tg), bgs = getComputedStyle(bg);
+            return {
+                tool: { h: Math.round(tg.getBoundingClientRect().height), borderW: tgs.borderTopWidth, borderColor: tgs.borderTopColor, radius: tgs.borderTopLeftRadius, bg: tgs.backgroundColor, iconSize: getComputedStyle(ti).fontSize },
+                branch: { h: Math.round(bg.getBoundingClientRect().height), borderW: bgs.borderTopWidth, borderColor: bgs.borderTopColor, radius: bgs.borderTopLeftRadius, bg: bgs.backgroundColor, iconSize: getComputedStyle(bi).fontSize },
+            };
+        })()`);
+        expect(branchParity.branch).toEqual(branchParity.tool);
 
         // Click Next (>) to switch smoothly back to the forked session (2 / 2).
         await tab.evaluate(`document.querySelector('#m-2 [data-branch-dir="next"]').click()`);

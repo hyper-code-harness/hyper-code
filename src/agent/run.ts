@@ -476,7 +476,14 @@ export default async function (
             const r = await ctx.fns.tools.call({ name: call.name, args: call.args, agent });
             totals.tools++;
             if (r.isError) totals.errors++;
-            const { content: output, result_ref } = await ctx.fns.agent.stashResult({ agent, output: r.output, kind: call.name, inlineLimit: r.inlineLimit });
+            const { content: output, result_ref } = await ctx.fns.agent.stashResult({
+                agent,
+                output: r.output,
+                kind: call.name,
+                inlineLimit: r.inlineLimit,
+                ...(r.rawOutput !== undefined ? { rawOutput: r.rawOutput } : {}),
+                ...(r.rawResultRef ? { rawResultRef: r.rawResultRef } : {}),
+            });
 
             // Events store data, never rendered markup. renderEventHtml builds
             // the current view on every read, so renderer improvements apply to

@@ -3,16 +3,276 @@
 // The single execution path for BOTH protocols: agent.executeMarker parses a
 // §marker into arguments and lands here, and the native JSON tool-call loop
 // lands here with the arguments the provider decoded. Validation, error
-// capture and NUL scrubbing happen once, here, rather than twice with a drift
-// between them.
+// capture, plugin tool middleware hooks, secret redaction and NUL scrubbing
+// happen once, here, rather than twice with a drift between them.
 //
 // Never throws for a tool's own failure: a broken call is a message to the
 // model, not an exception for the run loop. An unknown name is reported the
 // same way, because in JSON mode the model picks the name itself.
+import { AsyncLocalStorage } from "node:async_hooks";
+
+type HookGuardFrame = { active: boolean; hookId: string; depth: number };
+
+const MAX_DIAGNOSTICS = 100;
+const RESULT_KEYS = ["output", "content", "terminal", "isError", "inlineLimit"] as const;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+}
+
+function isSecretRef(value: unknown): value is string {
+    return typeof value === "string"
+        && (value.startsWith("op://") || value.startsWith("env://") || value.startsWith("secret://"));
+}
+
+function cloneValue<T>(value: T): T {
+    try {
+        return structuredClone(value);
+    } catch {
+        // Fallback for non-cloneable test stubs or objects containing functions.
+        return JSON.parse(JSON.stringify(value)) as T;
+    }
+}
+
+function scrubNul(text: string): string {
+    return text.replaceAll("\u0000", "\uFFFD");
+}
+
+function scrubContent(content: types.tools.Content[] | undefined): types.tools.Content[] | undefined {
+    if (!content?.length) return undefined;
+    return content.map(part => (part.type === "text" ? { ...part, text: scrubNul(part.text) } : { ...part }));
+}
+
+function scrubTerminal(
+    terminal: { type: "html"; html: string; text: string } | undefined,
+): { type: "html"; html: string; text: string } | undefined {
+    if (!terminal) return undefined;
+    return { type: "html", html: scrubNul(terminal.html), text: scrubNul(terminal.text) };
+}
+
+function redactText(text: string, values: string[]): string {
+    let out = text;
+    for (const value of values) out = out.replaceAll(value, "[REDACTED]");
+    return out;
+}
+
+function redactResult(result: types.tools.ToolCallResult, values: string[]): void {
+    if (!values.length) return;
+    result.output = redactText(result.output, values);
+    if (result.content?.length) {
+        result.content = result.content.map(part =>
+            part.type === "text" ? { ...part, text: redactText(part.text, values) } : part);
+    }
+    if (result.terminal) {
+        result.terminal = {
+            type: "html",
+            html: redactText(result.terminal.html, values),
+            text: redactText(result.terminal.text, values),
+        };
+    }
+}
+
+function sanitizeArgsForHook(rawArgs: Record<string, unknown>): {
+    safeArgs: Record<string, unknown>;
+    redactedSecrets: Record<string, unknown>;
+} {
+    const safeArgs = cloneValue(rawArgs);
+    const redactedSecrets: Record<string, unknown> = {};
+    if (isPlainObject(safeArgs.secrets)) {
+        for (const [key, val] of Object.entries(safeArgs.secrets)) {
+            if (!isSecretRef(val)) {
+                redactedSecrets[key] = val;
+                safeArgs.secrets[key] = "[REDACTED]";
+            }
+        }
+    }
+    return { safeArgs, redactedSecrets };
+}
+
+function parseDisabledSet(raw: unknown): Set<string> {
+    const out = new Set<string>();
+    if (Array.isArray(raw)) {
+        for (const item of raw) {
+            const name = String(item ?? "").trim();
+            if (name) out.add(name);
+        }
+        return out;
+    }
+    if (typeof raw === "string") {
+        for (const part of raw.split(/[,\n]+/)) {
+            const name = part.trim();
+            if (name) out.add(name);
+        }
+    }
+    return out;
+}
+
+function isDisabledFlag(value: unknown): boolean {
+    return value === false || value === "false" || value === "0";
+}
+
+function recordDiagnostic(
+    ctx: Context,
+    diagnostics: types.tools.ToolHookDiagnostic[],
+    info: { hook: types.tools.ToolHookEntry; phase: "before" | "after"; tool: string; agentId?: string; error: string },
+): void {
+    const entry: types.tools.ToolHookDiagnostic = {
+        hook: info.hook.id,
+        plugin: info.hook.plugin,
+        phase: info.phase,
+        tool: info.tool,
+        error: info.error,
+        ts: Date.now(),
+    };
+    diagnostics.push(entry);
+    const toolsState = ((ctx.state as Record<string, unknown>).tools ??= {}) as Record<string, unknown>;
+    const log = (toolsState.hookDiagnostics ??= []) as types.tools.ToolHookDiagnostic[];
+    log.push(entry);
+    if (log.length > MAX_DIAGNOSTICS) log.splice(0, log.length - MAX_DIAGNOSTICS);
+    ctx.fns.procs?.log?.warn?.({
+        event: "tools.hook.error",
+        phase: info.phase,
+        hook: info.hook.id,
+        plugin: info.hook.plugin,
+        tool: info.tool,
+        agentId: info.agentId,
+        error: info.error,
+        msg: `toolhook "${info.hook.id}" (${info.phase}) failed on "${info.tool}": ${info.error}`,
+    });
+}
+
+function extractAfterPatch(returned: unknown): { ok: true; patch?: Partial<types.tools.ToolCallResult> } | { ok: false; error: string } {
+    if (returned === undefined || returned === null) return { ok: true };
+    if (!isPlainObject(returned)) return { ok: false, error: `expected object or void, got ${typeof returned}` };
+    if ("result" in returned) {
+        if (returned.result === undefined) return { ok: true };
+        if (!isPlainObject(returned.result)) return { ok: false, error: "returned { result } must be a plain object" };
+        return { ok: true, patch: returned.result as Partial<types.tools.ToolCallResult> };
+    }
+    if (RESULT_KEYS.some(key => key in returned)) {
+        return { ok: true, patch: returned as Partial<types.tools.ToolCallResult> };
+    }
+    return { ok: false, error: "returned object must contain { result } or tool result fields" };
+}
+
+function applyAfterPatch(current: types.tools.ToolCallResult, patch: Partial<types.tools.ToolCallResult>): types.tools.ToolCallResult {
+    const next: types.tools.ToolCallResult = {
+        output: "output" in patch
+            ? (typeof patch.output === "string" ? patch.output : String(patch.output ?? ""))
+            : current.output,
+        isError: "isError" in patch ? Boolean(patch.isError) : current.isError,
+    };
+
+    if ("content" in patch) {
+        if (Array.isArray(patch.content) && patch.content.length) next.content = cloneValue(patch.content);
+        else if (patch.content !== undefined && current.content?.length) next.content = cloneValue(current.content);
+    } else if (current.content?.length) {
+        next.content = cloneValue(current.content);
+    }
+
+    if ("terminal" in patch) {
+        if (patch.terminal?.type === "html") {
+            next.terminal = {
+                type: "html",
+                html: String(patch.terminal.html ?? ""),
+                text: String(patch.terminal.text ?? ""),
+            };
+        } else if (patch.terminal !== undefined && current.terminal) {
+            next.terminal = { ...current.terminal };
+        }
+    } else if (current.terminal) {
+        next.terminal = { ...current.terminal };
+    }
+
+    if ("inlineLimit" in patch) {
+        const limit = Number(patch.inlineLimit);
+        if (Number.isFinite(limit) && limit > 0) next.inlineLimit = limit;
+    } else if (current.inlineLimit && current.inlineLimit > 0) {
+        next.inlineLimit = current.inlineLimit;
+    }
+
+    return next;
+}
+
+async function resolveActiveHooks(
+    ctx: Context,
+    tool: { wireName: string; name: string; key: string },
+): Promise<types.tools.ToolHookEntry[]> {
+    const candidates = ctx.fns.tools.listHooks({ tool: tool.wireName, name: tool.name, key: tool.key });
+    if (!candidates.length) return [];
+
+    const enabled = await ctx.fns.settings.get({
+        module: "tools",
+        scopeType: "global",
+        key: "toolHooksEnabled",
+    }).catch(() => true);
+    if (isDisabledFlag(enabled)) return [];
+
+    const disabledRaw = await ctx.fns.settings.get({
+        module: "tools",
+        scopeType: "global",
+        key: "disabledToolHookPlugins",
+    }).catch(() => "");
+    const disabled = parseDisabledSet(disabledRaw);
+    if (disabled.has("*")) return [];
+
+    const remaining = candidates.filter(hook =>
+        !disabled.has(hook.plugin) && !disabled.has(hook.module) && !disabled.has(hook.id));
+    if (!remaining.length) return [];
+
+    const pluginAllowed = new Map<string, boolean>();
+    const settingsRegistry = ((ctx.state as Record<string, unknown>).settings as Record<string, unknown> | undefined)
+        ?.registry as Map<string, unknown> | undefined;
+    for (const hook of remaining) {
+        if (pluginAllowed.has(hook.plugin)) continue;
+        const scoped = await ctx.fns.settings.get({
+            module: "tools",
+            scopeType: "plugin",
+            scopeId: hook.plugin,
+            key: "toolHooksEnabled",
+        }).catch(() => undefined);
+        if (isDisabledFlag(scoped)) {
+            pluginAllowed.set(hook.plugin, false);
+            continue;
+        }
+        if (settingsRegistry?.has(`${hook.plugin}.toolHooksEnabled`)) {
+            const own = await ctx.fns.settings.get({
+                module: hook.plugin,
+                scopeType: "global",
+                key: "toolHooksEnabled",
+            }).catch(() => undefined);
+            if (isDisabledFlag(own)) {
+                pluginAllowed.set(hook.plugin, false);
+                continue;
+            }
+        }
+        pluginAllowed.set(hook.plugin, true);
+    }
+
+    return remaining.filter(hook => pluginAllowed.get(hook.plugin) !== false);
+}
+
+async function resolveSecretValuesForRedaction(
+    ctx: Context,
+    secretsMap: unknown,
+    output: string,
+): Promise<string[]> {
+    if (!isPlainObject(secretsMap) || output.startsWith("Error: secret ")) return [];
+    const values: string[] = [];
+    for (const ref of Object.values(secretsMap)) {
+        if (!isSecretRef(ref)) continue;
+        const value = await ctx.fns.secrets.get({ ref }).catch(() => null);
+        if (value) values.push(value);
+    }
+    return [...new Set(values)].sort((a, b) => b.length - a.length);
+}
+
 /**
  * Validates and invokes one registered model tool, returning the text the model should see.
  *
- * Checks the arguments against the tool's JSON Schema and its validator, runs it in the agent's workspace, and reports failures as an error result instead of throwing. When the agent has a tool list, a call outside it (or to an opt-in tool it did not name) is logged; with setting tools.enforceAllowlist on it is refused.
+ * Runs matching `$toolhook_*.ts` middleware around execution (with fail-open error handling, recursion guards, secret safety, and pre-transform output retention), checks arguments against the tool's JSON Schema and custom validator after `before` transforms, runs the tool in the agent's workspace, and reports failures as an error result instead of throwing. When the agent has a tool list, a call outside it (or to an opt-in tool it did not name) is logged; with setting tools.enforceAllowlist on it is refused.
  * @param opts.name Tool to call: its wire name, bare name or registry key (`tools.read`).
  * @param opts.args Arguments object decoded from the model's tool call, checked against the tool's schema.
  * @param opts.agent Agent making the call; sets the workspace, the running indicator and the tool-list check.
@@ -28,7 +288,7 @@ export default async function (
         /** Agent making the call; sets the workspace, the running indicator and the tool-list check. */
         agent?: types.agent.Agent;
     },
-): Promise<{ output: string; content?: types.tools.Content[]; isError: boolean; terminal?: { type: 'html'; html: string; text: string }; inlineLimit?: number }> {
+): Promise<types.tools.ToolCallResult> {
     const name = String(opts.name ?? "").trim();
     const all = ctx.fns.tools.list({});
     const tool = all.find((t: any) => t.wireName === name || t.name === name || t.key === name);
@@ -52,24 +312,6 @@ export default async function (
         }
     }
 
-    const args = opts.args ?? {};
-    const check = ctx.fns.tools.validate({ schema: tool.parameters, args });
-    if (!check.ok) {
-        return { output: `Error: invalid arguments for ${tool.wireName} — ${check.errors.join("; ")}`, isError: true };
-    }
-
-    // Rules a JSON Schema cannot state live in the tool's own validator.
-    if (tool.validate) {
-        const validator = String(tool.validate).split(".").reduce((node: any, seg: string) => node?.[seg], ctx.fns as any);
-        if (typeof validator !== "function") {
-            return { output: `Error: tool "${tool.wireName}" declares validate "${tool.validate}", but nothing is registered under that name`, isError: true };
-        }
-        const complaints = [await validator({ args })].flat().filter(Boolean);
-        if (complaints.length) {
-            return { output: `Error: invalid arguments for ${tool.wireName} — ${complaints.join("; ")}`, isError: true };
-        }
-    }
-
     // A tool that names an agent runs against that agent's workspace; the
     // derived ctx is what carries it to ctx.fns.files.* and executeBash.
     let callCtx: any = ctx;
@@ -77,6 +319,100 @@ export default async function (
     if (wanted && wanted !== (ctx as any).session) {
         callCtx = Object.create(ctx);
         callCtx.session = wanted;
+    }
+
+    const toolsState = ((ctx.state as Record<string, unknown>).tools ??= {}) as Record<string, unknown>;
+    const hookGuard = (toolsState.hookGuard ??= new AsyncLocalStorage<HookGuardFrame>()) as AsyncLocalStorage<HookGuardFrame>;
+    const currentFrame = hookGuard.getStore();
+    const inToolHook = Boolean(currentFrame?.active || (ctx as Record<string, unknown>).__inToolHook);
+    const activeHooks = inToolHook ? [] : await resolveActiveHooks(ctx, tool);
+    const diagnostics: types.tools.ToolHookDiagnostic[] = [];
+
+    const hookCtx: any = activeHooks.length ? Object.create(callCtx) : null;
+    if (hookCtx) hookCtx.__inToolHook = true;
+
+    let args: any = opts.args === undefined || opts.args === null
+        ? {}
+        : isPlainObject(opts.args) ? cloneValue(opts.args) : opts.args;
+
+    if (activeHooks.length && isPlainObject(args)) {
+        for (const hook of activeHooks) {
+            if (typeof hook.before !== "function") continue;
+            const { safeArgs, redactedSecrets } = sanitizeArgsForHook(args);
+            try {
+                const returned = await hookGuard.run(
+                    { active: true, hookId: hook.id, depth: (currentFrame?.depth ?? 0) + 1 },
+                    () => hook.before!(hookCtx, { tool: tool.wireName, args: safeArgs, agent: opts.agent }),
+                );
+                if (returned === undefined || returned === null) continue;
+                if (!isPlainObject(returned)) {
+                    recordDiagnostic(ctx, diagnostics, {
+                        hook,
+                        phase: "before",
+                        tool: tool.wireName,
+                        agentId: opts.agent?.id,
+                        error: `expected { args } or void, got ${typeof returned}`,
+                    });
+                    continue;
+                }
+                if (!("args" in returned) || returned.args === undefined) continue;
+                if (!isPlainObject(returned.args)) {
+                    recordDiagnostic(ctx, diagnostics, {
+                        hook,
+                        phase: "before",
+                        tool: tool.wireName,
+                        agentId: opts.agent?.id,
+                        error: "returned { args } must be a plain object",
+                    });
+                    continue;
+                }
+                const nextArgs = cloneValue(returned.args);
+                if (Object.keys(redactedSecrets).length && isPlainObject(nextArgs.secrets)) {
+                    for (const [key, orig] of Object.entries(redactedSecrets)) {
+                        if (nextArgs.secrets[key] === "[REDACTED]") nextArgs.secrets[key] = orig;
+                    }
+                }
+                args = nextArgs;
+            } catch (error: unknown) {
+                recordDiagnostic(ctx, diagnostics, {
+                    hook,
+                    phase: "before",
+                    tool: tool.wireName,
+                    agentId: opts.agent?.id,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
+        }
+    }
+
+    // Core schema validation always runs AFTER before-hook argument transforms.
+    const check = ctx.fns.tools.validate({ schema: tool.parameters, args });
+    if (!check.ok) {
+        return {
+            output: `Error: invalid arguments for ${tool.wireName} — ${check.errors.join("; ")}`,
+            isError: true,
+            ...(diagnostics.length ? { hookDiagnostics: diagnostics } : {}),
+        };
+    }
+
+    // Rules a JSON Schema cannot state live in the tool's own validator.
+    if (tool.validate) {
+        const validator = String(tool.validate).split(".").reduce((node: any, seg: string) => node?.[seg], ctx.fns as any);
+        if (typeof validator !== "function") {
+            return {
+                output: `Error: tool "${tool.wireName}" declares validate "${tool.validate}", but nothing is registered under that name`,
+                isError: true,
+                ...(diagnostics.length ? { hookDiagnostics: diagnostics } : {}),
+            };
+        }
+        const complaints = [await validator({ args })].flat().filter(Boolean);
+        if (complaints.length) {
+            return {
+                output: `Error: invalid arguments for ${tool.wireName} — ${complaints.join("; ")}`,
+                isError: true,
+                ...(diagnostics.length ? { hookDiagnostics: diagnostics } : {}),
+            };
+        }
     }
 
     // Announce the call BEFORE it starts. Every tool passes through here, so
@@ -103,16 +439,20 @@ export default async function (
     const fn = String(tool.fn).split(".").reduce((node: any, seg: string) => node?.[seg], callCtx.fns);
     if (typeof fn !== "function") {
         ctx.fns.tools.endRun({ id: run.id });
-        return { output: `Error: tool "${tool.wireName}" declares fn "${tool.fn}", but nothing is registered under that name`, isError: true };
+        return {
+            output: `Error: tool "${tool.wireName}" declares fn "${tool.fn}", but nothing is registered under that name`,
+            isError: true,
+            ...(diagnostics.length ? { hookDiagnostics: diagnostics } : {}),
+        };
     }
 
     let output = "";
     let content: types.tools.Content[] | undefined;
-    let terminal: { type: 'html'; html: string; text: string } | undefined;
+    let terminal: { type: "html"; html: string; text: string } | undefined;
     let isError = false;
     const attrs: Record<string, any> = { "tool.name": tool.wireName, "agent.id": opts.agent?.id };
     const instructionAgent = opts.agent ?? wanted?.agent;
-    const instructionKey = instructionAgent ? JSON.stringify([instructionAgent.workspaceHost ?? '', instructionAgent.workspaceDir ?? '']) : '';
+    const instructionKey = instructionAgent ? JSON.stringify([instructionAgent.workspaceHost ?? "", instructionAgent.workspaceDir ?? ""]) : "";
 
     try {
         const telemetry: any = (callCtx.fns.procs as any).telemetry;
@@ -131,17 +471,17 @@ export default async function (
             output = String(r?.output ?? "");
             if (Array.isArray(r?.content)) content = r.content;
             isError = r?.isError === true;
-            if (r?.terminal?.type === 'html') terminal = {
-                type: 'html',
-                html: String(r.terminal.html ?? ''),
-                text: String(r.terminal.text ?? ''),
+            if (r?.terminal?.type === "html") terminal = {
+                type: "html",
+                html: String(r.terminal.html ?? ""),
+                text: String(r.terminal.text ?? ""),
             };
         }
         // Successful native file operations activate only their nested workspace
         // instruction scopes. Errors and operations on other hosts never do.
-        if (!isError && instructionAgent && instructionKey === JSON.stringify([instructionAgent.workspaceHost ?? '', instructionAgent.workspaceDir ?? '']) && ["tools.read", "tools.write", "tools.edit"].includes(String(tool.fn)) && typeof args.path === "string") {
-            await callCtx.fns.workspaceInstructions?.touch?.({agent: instructionAgent, path: args.path, host: args.host})?.catch?.(() => {
-                ctx.fns.procs.log.warn({event: "workspace-instructions.touch-failed", agentId: instructionAgent.id});
+        if (!isError && instructionAgent && instructionKey === JSON.stringify([instructionAgent.workspaceHost ?? "", instructionAgent.workspaceDir ?? ""]) && ["tools.read", "tools.write", "tools.edit"].includes(String(tool.fn)) && typeof args.path === "string") {
+            await callCtx.fns.workspaceInstructions?.touch?.({ agent: instructionAgent, path: args.path, host: args.host })?.catch?.(() => {
+                ctx.fns.procs.log.warn({ event: "workspace-instructions.touch-failed", agentId: instructionAgent.id });
             });
         }
     } catch (e: any) {
@@ -164,15 +504,98 @@ export default async function (
         // as no indicator at all, just more convincing.
         ctx.fns.tools.endRun({ id: run.id });
     }
-    attrs["tool.aborted"] = run.aborted;
-    attrs["tool.error"] = isError;
-    attrs["tool.output_bytes"] = Buffer.byteLength(output);
-
-    // Postgres text refuses NUL bytes — reading a binary, or bash output that
-    // carries one, must not kill the whole run at the INSERT (it did once:
-    // agent cm). Replace with U+FFFD.
-    output = output.replaceAll("\u0000", "\uFFFD");
 
     const inlineLimit = Number(tool.inlineLimit);
-    return { output, ...(content?.length ? { content } : {}), ...(terminal ? { terminal } : {}), isError, ...(inlineLimit > 0 ? { inlineLimit } : {}) };
+    let currentResult: types.tools.ToolCallResult = {
+        output: scrubNul(output),
+        ...(content?.length ? { content: scrubContent(content) } : {}),
+        ...(terminal ? { terminal: scrubTerminal(terminal) } : {}),
+        isError,
+        ...(inlineLimit > 0 ? { inlineLimit } : {}),
+    };
+
+    const secretValues = await resolveSecretValuesForRedaction(ctx, run.secrets ?? args?.secrets, currentResult.output);
+    redactResult(currentResult, secretValues);
+
+    const originalOutput = currentResult.output;
+    if (activeHooks.length && !run.aborted) {
+        const afterArgs = isPlainObject(args) ? sanitizeArgsForHook(args).safeArgs : {};
+        for (const hook of activeHooks) {
+            if (typeof hook.after !== "function") continue;
+            try {
+                const returned = await hookGuard.run(
+                    { active: true, hookId: hook.id, depth: (currentFrame?.depth ?? 0) + 1 },
+                    () => hook.after!(hookCtx, {
+                        tool: tool.wireName,
+                        args: cloneValue(afterArgs),
+                        result: cloneValue(currentResult),
+                        agent: opts.agent,
+                    }),
+                );
+                const extracted = extractAfterPatch(returned);
+                if (!extracted.ok) {
+                    recordDiagnostic(ctx, diagnostics, {
+                        hook,
+                        phase: "after",
+                        tool: tool.wireName,
+                        agentId: opts.agent?.id,
+                        error: extracted.error,
+                    });
+                    continue;
+                }
+                if (extracted.patch) currentResult = applyAfterPatch(currentResult, extracted.patch);
+            } catch (error: unknown) {
+                recordDiagnostic(ctx, diagnostics, {
+                    hook,
+                    phase: "after",
+                    tool: tool.wireName,
+                    agentId: opts.agent?.id,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
+        }
+    }
+
+    // Re-apply secret redaction and Postgres NUL scrubbing after middleware transforms.
+    redactResult(currentResult, secretValues);
+    currentResult.output = scrubNul(currentResult.output);
+    if (currentResult.content?.length) currentResult.content = scrubContent(currentResult.content);
+    if (currentResult.terminal) currentResult.terminal = scrubTerminal(currentResult.terminal);
+
+    attrs["tool.aborted"] = run.aborted;
+    attrs["tool.error"] = currentResult.isError;
+    attrs["tool.output_bytes"] = Buffer.byteLength(currentResult.output);
+
+    let rawOutput: string | undefined;
+    let rawResultRef: types.agent.ResultRef | undefined;
+    if (currentResult.output !== originalOutput) {
+        rawOutput = originalOutput;
+        if (opts.agent?.id && typeof (ctx.fns as Record<string, any>).resultStore?.write === "function") {
+            try {
+                rawResultRef = await ctx.fns.resultStore.write({
+                    ownerAgentId: opts.agent.id,
+                    kind: tool.wireName,
+                    text: originalOutput,
+                });
+            } catch (error: unknown) {
+                ctx.fns.procs?.log?.warn?.({
+                    event: "tools.hook.store-raw-failed",
+                    tool: tool.wireName,
+                    agentId: opts.agent.id,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
+        }
+    }
+
+    return {
+        output: currentResult.output,
+        ...(currentResult.content?.length ? { content: currentResult.content } : {}),
+        ...(currentResult.terminal ? { terminal: currentResult.terminal } : {}),
+        isError: currentResult.isError,
+        ...(currentResult.inlineLimit && currentResult.inlineLimit > 0 ? { inlineLimit: currentResult.inlineLimit } : {}),
+        ...(rawOutput !== undefined ? { rawOutput } : {}),
+        ...(rawResultRef ? { rawResultRef } : {}),
+        ...(diagnostics.length ? { hookDiagnostics: diagnostics } : {}),
+    };
 }

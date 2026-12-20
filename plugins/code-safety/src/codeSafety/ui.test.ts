@@ -2165,6 +2165,8 @@ describe("Impact target autocomplete and disambiguation", () => {
         const css = readFileSync(join(import.meta.dir, "$style_code-safety.css"), "utf8");
         expect(css).toContain(".cs-target-combo");
         expect(css).toContain(".cs-target-listbox");
+        expect(css).toContain('.cs-target-listbox[data-placement="top"]');
+        expect(css).toContain(".w-card:has(.cs-target-combo)");
         expect(css).toContain(".cs-target-option");
         expect(css).toContain(".cs-pick-targets");
 
@@ -2172,6 +2174,9 @@ describe("Impact target autocomplete and disambiguation", () => {
         expect(scriptSrc).toContain("isComposing");
         expect(scriptSrc).toContain("keyCode === 229");
         expect(scriptSrc).toContain("aria-activedescendant");
+        expect(scriptSrc).toContain("data-placement");
+        expect(scriptSrc).toContain("getBoundingClientRect");
+        expect(scriptSrc).toContain("maxBlockSize");
         const built = await Bun.build({
             entrypoints: [join(import.meta.dir, "$script_targets.js")],
             target: "browser",

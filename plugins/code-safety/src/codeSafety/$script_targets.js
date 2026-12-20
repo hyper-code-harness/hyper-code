@@ -26,13 +26,47 @@
         inputOf(combo)?.removeAttribute("aria-activedescendant");
     }
 
+    function positionList(combo) {
+        const input = inputOf(combo);
+        const list = listOf(combo);
+        if (!input || !list || list.hidden) return;
+        const rect = input.getBoundingClientRect();
+        const main = input.closest("#main");
+        const bounds = main ? main.getBoundingClientRect() : null;
+        const viewTop = bounds ? Math.max(0, bounds.top) : 0;
+        const viewBottom = bounds ? Math.min(window.innerHeight, bounds.bottom) : window.innerHeight;
+        const spaceBelow = viewBottom - rect.bottom - 12;
+        const spaceAbove = rect.top - viewTop - 12;
+        if (spaceBelow < 240 && spaceAbove > spaceBelow) {
+            list.setAttribute("data-placement", "top");
+            list.style.maxBlockSize = `${Math.max(120, Math.min(256, Math.floor(spaceAbove)))}px`;
+        } else {
+            list.removeAttribute("data-placement");
+            list.style.maxBlockSize = `${Math.max(120, Math.min(256, Math.floor(spaceBelow)))}px`;
+        }
+    }
+
+    function repositionOpen(event) {
+        if (event && event.target && event.target.closest && event.target.closest(LIST)) return;
+        for (const combo of document.querySelectorAll(COMBO)) {
+            const list = listOf(combo);
+            if (list && !list.hidden) positionList(combo);
+        }
+    }
+
     function setOpen(combo, open) {
         const list = listOf(combo);
         const input = inputOf(combo);
         if (!list || !input) return;
         list.hidden = !open;
         input.setAttribute("aria-expanded", open ? "true" : "false");
-        if (!open) clearActive(combo);
+        if (open) {
+            positionList(combo);
+        } else {
+            clearActive(combo);
+            list.removeAttribute("data-placement");
+            list.style.maxBlockSize = "";
+        }
     }
 
     function setActive(combo, option) {
@@ -100,6 +134,8 @@
 
     document.addEventListener("htmx:after:swap", onAfterSwap);
     document.addEventListener("htmx:afterSwap", onAfterSwap);
+    window.addEventListener("resize", repositionOpen);
+    window.addEventListener("scroll", repositionOpen, true);
 
     document.addEventListener("focusin", (event) => {
         const combo = comboOf(event.target);

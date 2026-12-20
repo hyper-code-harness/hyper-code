@@ -309,6 +309,10 @@
   min-inline-size: 0;
 }
 
+.w-page[data-page="code-safety"] .w-card:has(.cs-target-combo) {
+  overflow: visible;
+}
+
 .w-page[data-page="code-safety"] .cs-target-combo {
   position: relative;
   flex: 1 1 14rem;
@@ -326,12 +330,13 @@
 .w-page[data-page="code-safety"] .cs-target-listbox {
   position: absolute;
   inset-block-start: calc(100% + var(--w-s1));
+  inset-block-end: auto;
   inset-inline: 0;
   z-index: var(--w-layer-popup, 50);
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-block-size: min(18rem, 45dvh);
+  max-block-size: min(16rem, 45dvh);
   min-inline-size: 0;
   max-inline-size: 100%;
   overflow-y: auto;
@@ -343,6 +348,11 @@
   border-radius: var(--w-radius-item);
   box-shadow: var(--w-shadow-popup, var(--w-shadow-raised));
   box-sizing: border-box;
+}
+
+.w-page[data-page="code-safety"] .cs-target-listbox[data-placement="top"] {
+  inset-block-start: auto;
+  inset-block-end: calc(100% + var(--w-s1));
 }
 
 .w-page[data-page="code-safety"] .cs-target-listbox[hidden] {

@@ -67,7 +67,7 @@ ${w.textarea({ name: "prompt", value: d.prompt, placeholder: "What should the ag
 <span data-when="at">${w.input({ name: "at", type: "datetime-local", value: d.at, label: "Date and time" })}</span>
 <span data-when="every">${w.select({ name: "interval", options: intervals, value: d.interval, label: "Interval" })}</span>
 <span data-when="daily weekdays">${w.input({ name: "time", type: "time", value: d.time, label: "Time" })}</span>
-${w.button({ label: "Add", icon: "plus", tone: "primary", size: "sm", submit: { name: "action", value: "add" }, marks: { action: "add-wake", entity: "agent", id: opts.agentId } })}</div>
+${w.button({ label: "Add", icon: "plus", tone: "primary", submit: { name: "action", value: "add" }, marks: { action: "add-wake", entity: "agent", id: opts.agentId } })}</div>
 ${opts.error ? `<p class="text-xs text-error" role="alert">${esc(opts.error)}</p>` : ""}<p class="text-3xs text-faint">Times are ${esc(opts.timezone)}.</p></form>`;
     const notice = opts.notice ? `<p class="text-xs text-muted" role="status">${esc(opts.notice)}</p>` : "";
     return ctx.fns.ui.popupContent({ title: opts.title, html: `<div class="w-wake">${notice}${list}${form}</div>` });

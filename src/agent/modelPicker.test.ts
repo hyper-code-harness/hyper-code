@@ -41,10 +41,14 @@ describe("agent.modelPicker", () => {
         const { picker } = await world({ models: { codex: ["codex:gpt-test"] }, accounts: [
             { provider: "codex", account: "default", available: true, usedPercent: 84, planType: "team" },
             { provider: "codex", account: "persona", available: true, usedPercent: 0, planType: "pro" },
+            { provider: "codex", account: "lite", available: true, usedPercent: 10, planType: "prolite" },
+            { provider: "codex", account: "entry", available: true, usedPercent: 25, planType: "go" },
         ] });
         expect((await picker("codex:gpt-test")).providers[0].models[0].accounts).toEqual([
             { name: "main", detail: "Team · 16% left", status: "current", disabled: false, current: true, route: "codex:gpt-test" },
             { name: "persona", detail: "Pro · 100% left", disabled: false, current: false, route: "codex/persona:gpt-test" },
+            { name: "lite", detail: "Pro Lite · 90% left", disabled: false, current: false, route: "codex/lite:gpt-test" },
+            { name: "entry", detail: "ChatGPT Go · 75% left", disabled: false, current: false, route: "codex/entry:gpt-test" },
         ]);
     });
 
@@ -119,5 +123,30 @@ describe("agent.modelPicker", () => {
         const codex = await world({ models: { codex: ["codex:gpt-test"] }, accounts: [{ provider: "codex", account: "expired", available: false, needsReconnect: true, usedPercent: null, planType: null }] });
         expect((await codex.picker("codex:gpt-test")).providers[0].models[0].accounts[1])
             .toEqual({ name: "expired", detail: "usage —", status: "Reconnect required in LLM connections", disabled: true, current: false, route: "codex/expired:gpt-test" });
+    });
+
+    test("model tabs rely on aria-selected without aria-current so only one model row is highlighted at a time", async () => {
+        const { ctx } = await world({
+            models: {
+                "claude-code": ["claude-code:claude-opus-5", "claude-code:claude-fable-5"],
+                codex: ["codex:gpt-6.1-terra", "codex:gpt-6.2-astra"],
+            },
+            accounts: [
+                { provider: "claude-code", account: "default", available: true, usedPercent: 0, planType: "max" },
+                { provider: "codex", account: "aileron", available: true, usedPercent: 0, planType: "pro" },
+            ],
+        });
+        for (const mode of ["form", "agent"] as const) {
+            const html = await ctx.fns.agent.modelPickerHtml({ current: "claude-code:claude-opus-5", mode, agentId: "a1" });
+            const modelTabs = [...html.matchAll(/<button[^>]*data-picker-model-tab[^>]*>/g)].map(m => m[0]);
+            expect(modelTabs.length).toBe(4);
+            for (const tab of modelTabs) expect(tab).not.toContain("aria-current");
+            // Exactly one model tab per provider panel starts selected.
+            const panels = html.split("<div data-model-provider-panel").slice(1);
+            expect(panels.length).toBe(2);
+            for (const panel of panels) {
+                expect(panel.match(/data-picker-model-tab[^>]*aria-selected="true"/g)?.length).toBe(1);
+            }
+        }
     });
 });

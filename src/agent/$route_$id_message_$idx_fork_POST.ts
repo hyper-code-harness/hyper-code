@@ -1,3 +1,15 @@
+const BAD_INPUT_MESSAGES: Record<string, string> = {
+    invalid_index: "invalid message index",
+    empty_input: "empty input",
+    not_user_message: "only user messages can be edited",
+    unsupported_command: "slash commands cannot be used when editing a message",
+};
+
+const NOT_FOUND_MESSAGES: Record<string, string> = {
+    agent_not_found: "agent not found",
+    message_not_found: "message not found",
+};
+
 /**
  * Fork a session before a user message and submit replacement prompt text.
  * @param opts.req Incoming HTTP request with replacement `text`.
@@ -53,8 +65,16 @@ export default async function (
             ...(debounceMs != null ? { debounceMs } : {}),
         });
     } catch (error: any) {
-        if (error?.code === "bad_input") return Response.json({ error: String(error.message) }, { status: 400 });
-        if (error?.code === "not_found") return Response.json({ error: String(error.message) }, { status: 404 });
+        if (error?.code === "bad_input") {
+            const reason = typeof error?.reason === "string" ? error.reason : "";
+            const message = Object.hasOwn(BAD_INPUT_MESSAGES, reason) ? BAD_INPUT_MESSAGES[reason] : "invalid request";
+            return Response.json({ error: message }, { status: 400 });
+        }
+        if (error?.code === "not_found") {
+            const reason = typeof error?.reason === "string" ? error.reason : "";
+            const message = Object.hasOwn(NOT_FOUND_MESSAGES, reason) ? NOT_FOUND_MESSAGES[reason] : "not found";
+            return Response.json({ error: message }, { status: 404 });
+        }
         throw error;
     }
 

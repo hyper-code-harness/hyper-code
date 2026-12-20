@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { SQL } from "bun";
 import { mkTestCtx } from "../_testCtx.entry";
 
 async function addAssistantTurn(ctx: any, id: string, text: string) {
@@ -167,8 +168,159 @@ describe("session.forkAtMessage & messageBranches", () => {
             prevAgentId: b2Id,
             nextAgentId: null,
         });
-        // Nested fork does not duplicate branch #2 into the earlier idx 0 group.
-        expect((await ctx.fns.session.messageBranches({ agentId: nestedFork.agent.id }))[0]).toBeUndefined();
+        // Sub-fork preserves ancestor branch switcher at idx 0 (2/3) without duplicating branch #2 into a 4th slot.
+        const nestedBranches = await ctx.fns.session.messageBranches({ agentId: nestedFork.agent.id });
+        expect(nestedBranches[0]).toMatchObject({
+            groupId: f2.groupId,
+            current: 2,
+            total: 3,
+            prevAgentId: b1.id,
+            nextAgentId: b3Id,
+        });
+        expect((await ctx.fns.session.messageBranches({ agentId: b1.id }))[0]).toMatchObject({
+            current: 1,
+            total: 3,
+            prevAgentId: null,
+            nextAgentId: b2Id,
+        });
+
+        // Rendering the sub-fork displays both the ancestor switcher (2/3) and its own switcher (2/2).
+        const nestedHtml = await ctx.fns.agent.renderEventsHtml({
+            events: await ctx.fns.session.getEvents({ id: nestedFork.agent.id }),
+            agentId: nestedFork.agent.id,
+        });
+        expect(nestedHtml).toContain(">2 / 3<");
+        expect(nestedHtml).toContain(">2 / 2<");
+
+        // Editing ancestor idx 0 from the sub-fork appends ordinal 4 to the same group.
+        const f4 = await ctx.fns.session.forkAtMessage({ id: nestedFork.agent.id, idx: 0, text: "Prompt D", debounceMs: 0 });
+        expect(f4.groupId).toBe(f2.groupId);
+        expect((await ctx.fns.session.messageBranches({ agentId: f4.agent.id }))[0]).toMatchObject({
+            groupId: f2.groupId,
+            current: 4,
+            total: 4,
+            prevAgentId: b3Id,
+            nextAgentId: null,
+        });
+
+        // Archiving b2 promotes active sub-fork nestedFork as the ordinal 2 representative for b1.
+        await ctx.fns.session.archive({ id: b2Id });
+        expect((await ctx.fns.session.messageBranches({ agentId: b1.id }))[0]).toMatchObject({
+            current: 1,
+            total: 4,
+            nextAgentId: nestedFork.agent.id,
+        });
+    });
+
+    test("rejects /selfcompact slash command without creating orphan agents or -1 branch rows", async () => {
+        const ctx: any = await mkTestCtx();
+        const a = await ctx.fns.agent.start({ model: "mock:test", title: "Slash guard" });
+        await ctx.fns.session.appendUserMessage({ id: a.id, text: "Hello" });
+
+        const beforeAgents = (await ctx.fns.procs.db.select({ sql: "SELECT id FROM agents" })) as any[];
+        await expect(ctx.fns.session.forkAtMessage({ id: a.id, idx: 0, text: "/selfcompact on" }))
+            .rejects.toMatchObject({ code: "bad_input", reason: "unsupported_command" });
+        await expect(ctx.fns.session.forkAtMessage({ id: a.id, idx: 0, text: "  /selfcompact  " }))
+            .rejects.toMatchObject({ code: "bad_input", reason: "unsupported_command" });
+
+        const afterAgents = (await ctx.fns.procs.db.select({ sql: "SELECT id FROM agents" })) as any[];
+        expect(afterAgents.length).toBe(beforeAgents.length);
+        const badRows = await ctx.fns.procs.db.select({
+            sql: "SELECT * FROM message_branches WHERE message_idx < 0",
+        });
+        expect(badRows).toEqual([]);
+    });
+
+    test("clears stale sentAt on cloned plan task attachments discarded by truncation while preserving inherited ones", async () => {
+        const ctx: any = await mkTestCtx();
+        const source = await ctx.fns.agent.start({ model: "mock:test", title: "Plan attachments" });
+        await ctx.fns.session.appendUserMessage({ id: source.id, text: "Start" });
+        await ctx.fns.session.appendMessage({
+            id: source.id,
+            message: {
+                role: "user",
+                content: [
+                    { type: "text", text: "Early task file" },
+                    { type: "document_ref", attachmentId: "att-early", fileName: "early.txt", mimeType: "text/plain", size: 12 },
+                ],
+                message_type: "plan_attachments",
+                excluded_from_cursor: true,
+            },
+        });
+        const m2 = await ctx.fns.session.appendUserMessage({ id: source.id, text: "Second prompt" });
+        expect(m2.idx).toBe(2);
+        await ctx.fns.session.appendMessage({
+            id: source.id,
+            message: {
+                role: "user",
+                content: [
+                    { type: "text", text: "Late task file" },
+                    { type: "document_ref", attachmentId: "att-late", fileName: "late.txt", mimeType: "text/plain", size: 24 },
+                ],
+                message_type: "plan_attachments",
+                excluded_from_cursor: true,
+            },
+        });
+        source.scratchpad = {
+            plan: {
+                tasks: [
+                    {
+                        id: "t1",
+                        title: "Work",
+                        attachments: [
+                            { attachmentId: "att-early", fileName: "early.txt", sentAt: 1000 },
+                            { attachmentId: "att-late", fileName: "late.txt", sentAt: 2000 },
+                        ],
+                    },
+                ],
+            },
+        };
+        await ctx.fns.session.save({ agent: source });
+
+        const forked = await ctx.fns.session.forkAtMessage({ id: source.id, idx: 2, text: "Edited second", debounceMs: 0 });
+        expect(forked.agent.scratchpad.plan.tasks[0].attachments[0].sentAt).toBe(1000);
+        expect(forked.agent.scratchpad.plan.tasks[0].attachments[1].sentAt).toBeUndefined();
+
+        delete (ctx.state as any).agent?.[forked.agent.id];
+        const reloaded = await ctx.fns.session.load({ id: forked.agent.id });
+        expect(reloaded!.scratchpad.plan.tasks[0].attachments[0].sentAt).toBe(1000);
+        expect(reloaded!.scratchpad.plan.tasks[0].attachments[1].sentAt).toBeUndefined();
+    });
+
+    test("serializes concurrent fork requests on the same unbranched message without PK collisions or duplicate ordinals", async () => {
+        const ctx: any = await mkTestCtx();
+        const pool = new SQL(ctx.fns.procs.db.url({}), { max: 4, prepare: false });
+        const prevSql = ctx.state.procs.db?.sql;
+        ctx.state.procs.db = { ...(ctx.state.procs.db ?? {}), sql: pool };
+        try {
+            const source = await ctx.fns.agent.start({ model: "mock:test", title: "Concurrent forks" });
+            await ctx.fns.session.appendUserMessage({ id: source.id, text: "Original" });
+            await ctx.fns.session.appendAssistantMessage({ id: source.id, msg: { content: "Answer" } });
+
+            const results = await Promise.all([
+                ctx.fns.session.forkAtMessage({ id: source.id, idx: 0, text: "Edit 1", debounceMs: 0 }),
+                ctx.fns.session.forkAtMessage({ id: source.id, idx: 0, text: "Edit 2", debounceMs: 0 }),
+                ctx.fns.session.forkAtMessage({ id: source.id, idx: 0, text: "Edit 3", debounceMs: 0 }),
+            ]);
+
+            const groupIds = new Set(results.map(r => r.groupId));
+            expect(groupIds.size).toBe(1);
+            const [groupId] = [...groupIds];
+
+            const rows = (await ctx.fns.procs.db.select({
+                sql: "SELECT agent_id, message_idx, ordinal FROM message_branches WHERE group_id = ? ORDER BY ordinal ASC",
+                params: [groupId],
+            })) as Array<{ agent_id: string; message_idx: number; ordinal: number }>;
+            expect(rows.map(r => Number(r.ordinal))).toEqual([1, 2, 3, 4]);
+            expect(rows[0]!.agent_id).toBe(source.id);
+
+            const branches = await ctx.fns.session.messageBranches({ agentId: source.id });
+            expect(branches[0]?.total).toBe(4);
+            expect(branches[0]?.current).toBe(1);
+        } finally {
+            ctx.state.procs.db = { ...(ctx.state.procs.db ?? {}), sql: prevSql };
+            await pool.close();
+        }
     });
 
     test("validates input errors and hides archived sibling branches", async () => {

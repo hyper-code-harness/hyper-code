@@ -76,5 +76,51 @@ describe("POST /agent/:id/message/:idx/fork", () => {
             body: JSON.stringify({ text: "Hello" }),
         });
         expect(missing.status).toBe(404);
+        expect(await missing.json()).toEqual({ error: "agent not found" });
+
+        const slash = await ctx.fns.procs.http.dispatch({
+            method: "POST",
+            url: `/agent/${a.id}/message/0/fork`,
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: JSON.stringify({ text: "/selfcompact on" }),
+        });
+        expect(slash.status).toBe(400);
+        expect(await slash.json()).toEqual({ error: "slash commands cannot be used when editing a message" });
+    });
+
+    test("sanitizes arbitrary internal error messages on 400 and 404 responses", async () => {
+        const ctx: any = await mkTestCtx();
+        const prevFork = ctx.state.registry.session.forkAtMessage;
+        try {
+            ctx.state.registry.session.forkAtMessage = async () => {
+                throw Object.assign(new Error("ENOENT: /var/private/uploads/secret.bin"), { code: "bad_input" });
+            };
+            const badRes = await ctx.fns.procs.http.dispatch({
+                method: "POST",
+                url: "/agent/a1/message/0/fork",
+                headers: { "content-type": "application/json", accept: "application/json" },
+                body: JSON.stringify({ text: "Updated" }),
+            });
+            expect(badRes.status).toBe(400);
+            const badBody = await badRes.json();
+            expect(badBody).toEqual({ error: "invalid request" });
+            expect(JSON.stringify(badBody)).not.toContain("/var/private");
+
+            ctx.state.registry.session.forkAtMessage = async () => {
+                throw Object.assign(new Error("internal table lookup failed: agents_secret"), { code: "not_found" });
+            };
+            const nfRes = await ctx.fns.procs.http.dispatch({
+                method: "POST",
+                url: "/agent/a1/message/0/fork",
+                headers: { "content-type": "application/json", accept: "application/json" },
+                body: JSON.stringify({ text: "Updated" }),
+            });
+            expect(nfRes.status).toBe(404);
+            const nfBody = await nfRes.json();
+            expect(nfBody).toEqual({ error: "not found" });
+            expect(JSON.stringify(nfBody)).not.toContain("agents_secret");
+        } finally {
+            ctx.state.registry.session.forkAtMessage = prevFork;
+        }
     });
 });

@@ -101,8 +101,9 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         // Messenger-style author (only when several people share the chat): name inside the bubble, face beside it.
         const author = (ctx as any).fns.auth?.author ? await (ctx as any).fns.auth.author({ userId: ev.actor ?? null }).catch(() => null) : null;
         const avatar = author ? '<span data-author="' + esc(author.id) + '">' + await ctx.fns.w.avatar({ name: author.name, src: author.picture || undefined, size: 24 }) + '</span>' : undefined;
-        const rawIdx = ev.messageIdx ?? ev.idx;
-        const validIdx = rawIdx != null && Number.isInteger(Number(rawIdx)) && Number(rawIdx) >= 0 ? Number(rawIdx) : null;
+        const rawMessageIdx = ev.messageIdx;
+        const parsedMessageIdx = rawMessageIdx != null && rawMessageIdx !== "" ? Number(rawMessageIdx) : NaN;
+        const validIdx = Number.isInteger(parsedMessageIdx) && parsedMessageIdx >= 0 ? parsedMessageIdx : null;
         const editUrl = agentId && validIdx != null && !ev.compactContext
             ? `/agent/${encodeURIComponent(agentId)}/message/${validIdx}/fork`
             : undefined;

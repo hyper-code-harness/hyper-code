@@ -30,24 +30,27 @@ export default async function (
 ): Promise<{ agent: types.agent.Agent; messageIdx: number; groupId: string; url: string }> {
     const id = String(opts.id ?? "");
     const idx = Number(opts.idx);
-    const bad = (message: string) => Object.assign(new Error(message), { code: "bad_input" });
-    const notFound = (message: string) => Object.assign(new Error(message), { code: "not_found" });
+    const bad = (reason: string, message: string) => Object.assign(new Error(message), { code: "bad_input", reason });
+    const notFound = (reason: string, message: string) => Object.assign(new Error(message), { code: "not_found", reason });
 
-    if (!Number.isInteger(idx) || idx < 0) throw bad("invalid message index");
+    if (!Number.isInteger(idx) || idx < 0) throw bad("invalid_index", "invalid message index");
     const trimmed = String(opts.text ?? "").trim();
-    if (!trimmed) throw bad("empty input");
+    if (!trimmed) throw bad("empty_input", "empty input");
+    if (/^\/selfcompact(?:\s+(on|off|default))?\s*$/i.test(trimmed)) {
+        throw bad("unsupported_command", "slash commands cannot be used when editing a message");
+    }
 
     const source = (ctx.state as any).agent?.[id] ?? await ctx.fns.session.load({ id });
-    if (!source) throw notFound("agent not found");
+    if (!source) throw notFound("agent_not_found", "agent not found");
 
     const targetRows = (await ctx.fns.procs.db.select({
         sql: "SELECT idx, role, tool_call_id, message_type FROM messages WHERE agent_id = ? AND idx = ?",
         params: [id, idx],
     })) as Array<{ idx: number | string; role: string; tool_call_id: string | null; message_type: string | null }>;
     const target = targetRows[0];
-    if (!target) throw notFound("message not found");
+    if (!target) throw notFound("message_not_found", "message not found");
     if (target.role !== "user" || target.tool_call_id != null || target.message_type === "agent_message") {
-        throw bad("only user messages can be edited");
+        throw bad("not_user_message", "only user messages can be edited");
     }
 
     const metaRow = ((await ctx.fns.procs.db.select({
@@ -84,14 +87,6 @@ export default async function (
 
     const { results: _legacyResults, resultSeq: _legacyResultSeq, ...durableScratchpad } = source.scratchpad ?? {};
     child.scratchpad = JSON.parse(JSON.stringify(durableScratchpad));
-
-    await ctx.fns.session.save({ agent: child });
-    if (child.icon != null) {
-        await ctx.fns.procs.db.run({
-            sql: "UPDATE agents SET icon = ? WHERE id = ?",
-            params: [child.icon, child.id],
-        });
-    }
 
     // Clone all persisted messages strictly before `idx`, preserving exact `idx` alignment.
     const prefixMessages = (await ctx.fns.procs.db.select({
@@ -131,6 +126,28 @@ export default async function (
         });
     }
 
+    // Clear stale sentAt on cloned plan task attachments that were delivered at or after `idx`
+    // (or otherwise excluded from the inherited prefix), matching session.fork.
+    const planTasks: any[] = Array.isArray(child.scratchpad.plan?.tasks) ? child.scratchpad.plan.tasks : [];
+    if (planTasks.some(task => (Array.isArray(task?.attachments) ? task.attachments : []).some((file: any) => file?.sentAt))) {
+        const inheritedMessages = await ctx.fns.session.getFullMessages({ id: child.id });
+        const inherited = new Set<string>();
+        for (const message of inheritedMessages)
+            for (const part of Array.isArray((message as any)?.content) ? (message as any).content : [])
+                if (part?.attachmentId) inherited.add(String(part.attachmentId));
+        for (const task of planTasks)
+            for (const file of Array.isArray(task?.attachments) ? task.attachments : [])
+                if (file?.sentAt && !inherited.has(String(file.attachmentId))) delete file.sentAt;
+    }
+
+    await ctx.fns.session.save({ agent: child });
+    if (child.icon != null) {
+        await ctx.fns.procs.db.run({
+            sql: "UPDATE agents SET icon = ? WHERE id = ?",
+            params: [child.icon, child.id],
+        });
+    }
+
     // Clone all persisted UI events strictly before the first event belonging to messageIdx >= idx.
     const sourceEvents = (await ctx.fns.procs.db.select({
         sql: "SELECT idx, type, payload, ts, actor FROM events WHERE agent_id = ? ORDER BY idx ASC",
@@ -164,38 +181,78 @@ export default async function (
         ...(opts.requestId ? { requestId: opts.requestId } : {}),
         ...(opts.debounceMs != null ? { debounceMs: opts.debounceMs } : {}),
     });
-
-    // Persist branch group membership: reuse existing group when editing from an existing branch.
-    const now = Date.now();
-    const existingGroup = ((await ctx.fns.procs.db.select({
-        sql: "SELECT group_id FROM message_branches WHERE agent_id = ? AND message_idx = ?",
-        params: [id, idx],
-    })) as Array<{ group_id: string }>)[0];
-
-    let groupId: string;
-    if (existingGroup) {
-        groupId = String(existingGroup.group_id);
-        const maxRow = ((await ctx.fns.procs.db.select({
-            sql: "SELECT COALESCE(MAX(ordinal), 0) AS max_ord FROM message_branches WHERE group_id = ?",
-            params: [groupId],
-        })) as Array<{ max_ord: number | string }>)[0];
-        const nextOrd = Number(maxRow?.max_ord ?? 0) + 1;
-        await ctx.fns.procs.db.run({
-            sql: "INSERT INTO message_branches (group_id, agent_id, message_idx, ordinal, created_at) VALUES (?, ?, ?, ?, ?)",
-            params: [groupId, child.id, submitted.messageIdx, nextOrd, now],
-        });
-    } else {
-        groupId = crypto.randomUUID();
-        const sourceTs = Number(metaRow?.created_at ?? now);
-        await ctx.fns.procs.db.run({
-            sql: "INSERT INTO message_branches (group_id, agent_id, message_idx, ordinal, created_at) VALUES (?, ?, ?, ?, ?)",
-            params: [groupId, id, idx, 1, sourceTs],
-        });
-        await ctx.fns.procs.db.run({
-            sql: "INSERT INTO message_branches (group_id, agent_id, message_idx, ordinal, created_at) VALUES (?, ?, ?, ?, ?)",
-            params: [groupId, child.id, submitted.messageIdx, 2, now],
-        });
+    if (!Number.isInteger(submitted.messageIdx) || submitted.messageIdx < 0) {
+        await ctx.fns.session.archive({ id: child.id }).catch(() => { /* best-effort cleanup */ });
+        throw bad("unsupported_command", "slash commands cannot be used when editing a message");
     }
+
+    // Persist branch group membership and ancestor prefix switchers atomically under
+    // canonical lock order (source slot -> group) so concurrent forks never collide or duplicate ordinals.
+    const now = Date.now();
+    const sourceTs = Number(metaRow?.created_at ?? now);
+    const groupId = String(await ctx.fns.procs.db.transaction({
+        fn: async (): Promise<string> => {
+            await ctx.fns.procs.db.select({
+                sql: "SELECT pg_advisory_xact_lock(hashtext('message_branches:source'), hashtext(?::text))",
+                params: [`${id}:${idx}`],
+            });
+            let existingGroup = ((await ctx.fns.procs.db.select({
+                sql: "SELECT group_id FROM message_branches WHERE agent_id = ? AND message_idx = ?",
+                params: [id, idx],
+            })) as Array<{ group_id: string }>)[0];
+
+            if (!existingGroup) {
+                const candidateGroupId = crypto.randomUUID();
+                await ctx.fns.procs.db.run({
+                    sql: `
+                        INSERT INTO message_branches (group_id, agent_id, message_idx, ordinal, created_at)
+                        VALUES (?, ?, ?, 1, ?)
+                        ON CONFLICT (agent_id, message_idx) DO NOTHING
+                    `,
+                    params: [candidateGroupId, id, idx, sourceTs],
+                });
+                existingGroup = ((await ctx.fns.procs.db.select({
+                    sql: "SELECT group_id FROM message_branches WHERE agent_id = ? AND message_idx = ?",
+                    params: [id, idx],
+                })) as Array<{ group_id: string }>)[0];
+            }
+
+            const gid = String(existingGroup!.group_id);
+            await ctx.fns.procs.db.select({
+                sql: "SELECT pg_advisory_xact_lock(hashtext('message_branches:group'), hashtext(?::text))",
+                params: [gid],
+            });
+
+            const maxRow = ((await ctx.fns.procs.db.select({
+                sql: "SELECT COALESCE(MAX(ordinal), 0) AS max_ord FROM message_branches WHERE group_id = ?",
+                params: [gid],
+            })) as Array<{ max_ord: number | string }>)[0];
+            const nextOrd = Number(maxRow?.max_ord ?? 0) + 1;
+
+            await ctx.fns.procs.db.run({
+                sql: `
+                    INSERT INTO message_branches (group_id, agent_id, message_idx, ordinal, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (agent_id, message_idx) DO NOTHING
+                `,
+                params: [gid, child.id, submitted.messageIdx, nextOrd, now],
+            });
+
+            // Copy ancestor branch switchers for prefix messages (< idx), preserving group and ordinal.
+            await ctx.fns.procs.db.run({
+                sql: `
+                    INSERT INTO message_branches (group_id, agent_id, message_idx, ordinal, created_at)
+                    SELECT group_id, ?, message_idx, ordinal, GREATEST(?::bigint, created_at + 1)
+                    FROM message_branches
+                    WHERE agent_id = ? AND message_idx < ?
+                    ON CONFLICT (agent_id, message_idx) DO NOTHING
+                `,
+                params: [child.id, now, id, idx],
+            });
+
+            return gid;
+        },
+    }));
 
     await ctx.fns.events.emitAgentsChanged({ agentId: child.id, reason: "fork" });
     ctx.fns.procs.events.refresh({ topic: `agent:${id}`, reason: "branch" });

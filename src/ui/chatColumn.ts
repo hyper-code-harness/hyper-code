@@ -38,7 +38,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     // header names THIS agent and holds its controls, nothing more.
     return `
 ${headerHtml}
-<div id="messages" data-agent-id="${esc(id)}" data-inherited-count="${view?.inheritedCount ?? 0}" style="overflow-anchor:none" class="dot-grid-surface chat-dot-grid flex-1 overflow-y-auto px-3 py-3 space-y-2">${historyHead}${eventsHtml}
+<div id="messages" data-agent-id="${esc(id)}" data-inherited-count="${view?.inheritedCount ?? 0}" style="overflow-anchor:none" class="dot-grid-surface chat-dot-grid flex-1 overflow-y-auto px-3 pt-3 pb-10 space-y-2">${historyHead}${eventsHtml}
 ${agent.sleepContext?.active === true
   ? `<div id="msg-tail" hx-get="/agent/${encodeURIComponent(id)}/events.html?offset=${maxIdx + 1}&compact=1" hx-trigger="load" hx-target="this" hx-swap="outerHTML"></div>`
   : `<div id="msg-tail" hx-get="/agent/${encodeURIComponent(id)}/events.html?offset=${maxIdx + 1}" hx-trigger="load" hx-target="this" hx-swap="outerHTML"></div>`}

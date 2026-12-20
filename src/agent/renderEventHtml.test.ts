@@ -198,6 +198,27 @@ describe("agent.renderEventHtml", () => {
     const html = await renderEventHtml(ctx, { type: "user", text: "hi", messageIdx: 3 });
     expect(html).not.toContain("hx-post");
   });
+
+  test("user event without messageIdx never falls back to ev.idx for editUrl or branch lookup", async () => {
+    const html = await renderEventHtmlFn(ctx, null, {
+      event: { type: "user", text: "delivered trigger", idx: 5 },
+      agentId: "a1",
+      branches: {
+        5: {
+          groupId: "g1",
+          current: 1,
+          total: 2,
+          prevAgentId: null,
+          nextAgentId: "a2",
+          branches: [{ agentId: "a1", messageIdx: 5 }, { agentId: "a2", messageIdx: 5 }],
+        },
+      },
+    });
+    expect(html).toContain("data-msg-copy");
+    expect(html).not.toContain("data-msg-edit");
+    expect(html).not.toContain("data-fork-url");
+    expect(html).not.toContain("data-msg-branch");
+  });
   test("renders the applied status line marker with hover text", async () => {
     const html = await renderEventHtml(ctx, {
       type: "assistant", text: "done", html: "<p>done</p>", messageIdx: 4, ts: Date.now(),

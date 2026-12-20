@@ -367,6 +367,48 @@ test.skipIf(!hasTestChrome())("consecutive user bubbles without branches keep ti
         expect(hovered.opacity).toBe(1);
         expect(Math.abs(hovered.m1Top - idle.m1Top)).toBeLessThan(0.5);
         expect(hovered.copyHit).toBe(true);
+
+        // Hovering the very last message at the bottom of a scrolling #messages container keeps its overlay bar unclipped.
+        const tallAgent = await ctx.fns.agent.start({ model: "mock:test", title: "Bottom hover bar clipping test" });
+        for (let i = 0; i < 16; i++) {
+            await ctx.fns.session.appendUserMessage({ id: tallAgent.id, text: `Turn ${i}: ${"line ".repeat(18)}` });
+        }
+        const tallTab = await openTab(`http://127.0.0.1:${server!.port}/agent/${tallAgent.id}`);
+        try {
+            for (let i = 0; i < 80; i++) {
+                const ready = await tallTab.evaluate(`Boolean(document.querySelector('#m-15 .w-msg-body'))`);
+                if (ready) break;
+                await Bun.sleep(100);
+            }
+            const scrollReady = await tallTab.evaluate(`(() => {
+                const sc = document.querySelector('#messages');
+                sc.scrollTop = sc.scrollHeight;
+                return {
+                    overflows: sc.scrollHeight > sc.clientHeight,
+                };
+            })()`);
+            expect(scrollReady.overflows).toBe(true);
+
+            await tallTab.hoverCenter("#m-15 .w-msg-body");
+            const lastHovered = await tallTab.evaluate(`(() => {
+                const sc = document.querySelector('#messages');
+                sc.scrollTop = sc.scrollHeight;
+                const scRect = sc.getBoundingClientRect();
+                const actions = document.querySelector('#m-15 .w-msg-actions').getBoundingClientRect();
+                const copyBtn = document.querySelector('#m-15 [data-msg-copy]');
+                const cr = copyBtn.getBoundingClientRect();
+                const hit = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2);
+                return {
+                    opacity: Number(getComputedStyle(document.querySelector('#m-15 .w-msg-actions')).opacity),
+                    withinBottom: actions.bottom <= scRect.bottom + 0.5,
+                    copyHit: Boolean(hit && copyBtn.contains(hit)),
+                };
+            })()`);
+            expect(lastHovered).toEqual({ opacity: 1, withinBottom: true, copyHit: true });
+            expect(tallTab.consoleErrors).toEqual([]);
+        } finally {
+            await tallTab.close();
+        }
         expect(tab.consoleErrors).toEqual([]);
     } finally {
         await tab.close();

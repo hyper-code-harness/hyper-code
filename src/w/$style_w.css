@@ -409,7 +409,7 @@ details.w-section > .w-section-head { cursor: pointer; } details.w-section > .w-
 :is(.w-composer[data-compact], [data-chat-collapsed] .w-composer) .w-composer-send { order: 2; } :is(.w-composer[data-compact], [data-chat-collapsed] .w-composer) .w-composer-bar > .w-icon-button { order: 0; }
 .w-agent-card { display: flex; align-items: center; gap: var(--w-s3); } .w-agent-title { font-weight: 500; }
 .w-plan { display: flex; flex-direction: column; gap: var(--w-s1); font-size: var(--w-text-ui); } .w-plan-head { display: flex; align-items: center; gap: var(--w-s2); font-weight: 500; margin-bottom: var(--w-s1); }
-.w-plan-task { display: flex; align-items: center; gap: var(--w-s2); color: var(--w-ink-muted); } .w-plan-task[data-status="done"] { color: var(--w-ink-faint); text-decoration: line-through; }
+.w-plan-task { display: flex; align-items: center; gap: var(--w-s2); color: var(--w-ink-muted); } .w-plan-task[data-status="done"], .w-plan-task[data-status="skipped"] { color: var(--w-ink-faint); text-decoration: line-through; }
 .w-plan-task[data-status="done"] .w-icon { color: var(--w-success); } .w-plan-task[data-status="active"] { color: var(--w-ink); font-weight: 500; } .w-plan-task[data-status="active"] .w-icon { color: var(--w-live); }
 /* todo (w.todo): an editable list — the current item on the selected blue, the queue with a grip, the add field
    where a new item lands, finished items folded under "Done · N" at the bottom, the count and the actions in the footer. The mark is the item's button: state at
@@ -430,10 +430,10 @@ button.w-todo-grip { cursor: grab; touch-action: none; border-radius: var(--w-ra
 .w-todo-item:hover :is(button.w-todo-grip, .w-todo-remove), .w-todo-item:focus-within :is(button.w-todo-grip, .w-todo-remove), .w-todo-item[data-dragging] button.w-todo-grip { opacity: 1; }
 @media (hover: none) { button.w-todo-grip, .w-todo-remove { opacity: 1; } }
 .w-todo-over { display: none; } button.w-todo-mark:is(:hover, :focus-visible) .w-todo-rest { display: none; } button.w-todo-mark:is(:hover, :focus-visible) .w-todo-over { display: inline-grid; } .w-todo-rest { display: inline-grid; }
-.w-todo-item[data-status="active"] .w-todo-rest { color: var(--w-live); } .w-todo-item[data-status="done"] .w-todo-rest { color: var(--w-success); }
+.w-todo-item[data-status="active"] .w-todo-rest { color: var(--w-live); } .w-todo-item[data-status="done"] .w-todo-rest { color: var(--w-success); } .w-todo-item[data-status="skipped"] .w-todo-rest { color: var(--w-ink-faint); }
 .w-todo-body { flex: 1; min-width: 0; }
 .w-todo-text { display: block; overflow-wrap: anywhere; border-radius: var(--w-radius-item); } .w-todo-text[data-todo-title] { cursor: text; } .w-todo-text:focus-visible { outline: var(--w-focus-width) solid var(--w-focus); outline-offset: 1px; }
-.w-todo-item[data-status="active"] .w-todo-text { font-weight: 500; } .w-todo-item[data-status="done"] .w-todo-text { color: var(--w-ink-faint); text-decoration: line-through; }
+.w-todo-item[data-status="active"] .w-todo-text { font-weight: 500; } .w-todo-item[data-status="done"] .w-todo-text, .w-todo-item[data-status="skipped"] .w-todo-text { color: var(--w-ink-faint); text-decoration: line-through; }
 .w-todo-note { margin: 0; font-size: var(--w-text-small); line-height: var(--w-line-small); color: var(--w-ink-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .w-todo-item[data-status="pending"] .w-todo-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; color: var(--w-ink-faint); }
 .w-todo-time, .w-todo-item > .w-timer { flex: none; font-size: var(--w-text-small); color: var(--w-ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }

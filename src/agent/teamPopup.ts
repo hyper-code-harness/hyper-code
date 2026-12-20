@@ -47,7 +47,7 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         const short = (ms: number) => ms < 60_000 ? `${Math.max(0, Math.round(ms / 1000))}s` : `${Math.floor(ms / 60_000)}m ${String(Math.round(ms / 1000) % 60).padStart(2, "0")}s`;
         const row = (m: (typeof team)[number]): NonNullable<Model["rows"]>[number] => {
             const tasks: any[] = Array.isArray(m.plan?.tasks) ? m.plan.tasks : [];
-            const done = tasks.filter((t) => t.status === "done").length;
+            const done = tasks.filter((t) => t.status === "done" || t.status === "skipped").length;
             const active = tasks.find((t) => t.status === "active");
             const live = working(m);
             const since = times.get(m.id) ?? 0;

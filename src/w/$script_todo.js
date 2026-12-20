@@ -226,7 +226,7 @@
     const dropOn = event => {
         const todo = rootOf(event.target);
         if (!todo?.dataset.todoAttach || !window.hyperFiles.dragged(event)) return null;
-        const item = event.target.closest('[data-todo-id]:not([data-status="done"])');
+        const item = event.target.closest('[data-todo-id]:not([data-status="done"]):not([data-status="skipped"])');
         return { todo, item, mark: item || todo.querySelector('[data-todo-add]') };
     };
     const unmark = () => document.querySelectorAll('[data-todo] [data-drop]').forEach(el => el.removeAttribute('data-drop'));

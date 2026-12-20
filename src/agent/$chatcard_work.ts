@@ -9,8 +9,10 @@ export default {
         const goal: any = view.agent.goal;
         const rows: types.chat.CardRow[] = [];
         if (tasks.length) {
-            const done = tasks.filter(t => t.status === "done").length;
-            const active = tasks.find(t => t.status === "active") ?? tasks.find(t => t.status !== "done");
+            // A skipped task is closed: it counts with the done ones and is never "what is next".
+            const closed = (t: any) => t.status === "done" || t.status === "skipped";
+            const done = tasks.filter(closed).length;
+            const active = tasks.find(t => t.status === "active") ?? tasks.find(t => !closed(t));
             // The plan row opens the to-do list (agent.planPopup), like the plan count in the message box.
             rows.push({ icon: "ph-list-checks", label: String(plan.title || "Plan"), hint: `${done}/${tasks.length}`, popup: { method: "agent.planPopup", params: { agentId: view.agent.id } } });
             if (active) rows.push({ icon: "ph-arrow-right", label: String(active.title) });

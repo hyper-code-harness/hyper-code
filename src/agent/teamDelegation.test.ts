@@ -140,6 +140,31 @@ describe("team delegation", () => {
         expect(child.scratchpad.plan.tasks[0].resultSummary).toBe("done");
     });
 
+    test("a delegated child may skip tasks: the result lands on the last task really done, and a stuck child reports blocked", async () => {
+        const ctx = await setup();
+        const parent = await ctx.fns.agent.start({ model: "m" });
+        const child = await ctx.fns.session.fork({ id: parent.id, title: "Child", offset: 0 });
+        child.scratchpad = { delegation: { parentId: parent.id, status: "working" } };
+        await ctx.fns.session.updateScratchpad({ id: child.id, scratchpad: child.scratchpad });
+        await ctx.fns.session.plan({ agent: child, title: "Work", tasks: [{ id: "look", title: "Look" }, { id: "extra", title: "Extra" }] });
+        const finishTask = (await import("./finishTask")).default;
+        // Stuck: the child pauses its plan, and the parent sees a blocked member instead of waiting for ever.
+        await ctx.fns.session.pausePlan({ agent: child, reason: "no access to the repository" });
+        const stored = async () => { const row = (await ctx.fns.procs.db.select({ sql: "SELECT scratchpad FROM agents WHERE id = ?", params: [child.id] }) as any[])[0]; return typeof row.scratchpad === "string" ? JSON.parse(row.scratchpad) : row.scratchpad; };
+        expect((await stored()).delegation).toMatchObject({ status: "blocked" });
+        expect(String((await stored()).delegation.summary ?? "")).toContain("no access to the repository");
+        const steered = (await ctx.fns.session.getMessages({ id: parent.id, includeExcluded: true })).map((m: any) => String(m.content));
+        expect(steered.some((text: string) => text.includes("no access to the repository"))).toBe(true);
+        // Unblocked: one task done, the other skipped — the plan is closed and the child may finish.
+        await ctx.fns.agent.continuePlan({ agent: child });
+        await done(ctx, null, { agent: child, id: "look" });
+        await expect(finishTask(ctx, null, { agent: child, summary: "early", result: { n: 0 } })).rejects.toThrow("fully completed");
+        await ctx.fns.session.skip({ agent: child, id: "extra", reason: "the first step answered it" });
+        await finishTask(ctx, null, { agent: child, summary: "done", result: { n: 1 } });
+        expect(child.scratchpad.plan.tasks.map((t: any) => [t.id, t.status, t.resultSummary ?? null])).toEqual([["look", "done", "done"], ["extra", "skipped", null]]);
+        expect((await stored()).delegation).toMatchObject({ status: "ready" });
+    });
+
     test("steer schedules a parent even when it is already running", async () => {
         const ctx = await setup();
         const parent = await ctx.fns.agent.start({ model: "m" });

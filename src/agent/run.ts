@@ -80,6 +80,8 @@ export default async function (
             const plan = scratchpad.plan;
             if (!plan?.pausedAt) return;
             plan.pausedAt = null;
+            plan.pauseReason = null;
+            plan.pauseNote = null;
             plan.updatedAt = now;
             const active = Array.isArray(plan.tasks) ? plan.tasks.find((task: any) => task.status === 'active') : null;
             if (active && !active.activeSince) active.activeSince = now;
@@ -175,8 +177,52 @@ export default async function (
     // checker that repeats itself — not by the clock. It used to stop five minutes after the run began, the
     // agent's own work included: an agent that worked longer than that before its first answer was told
     // "deadline reached" at the very first check and never got a single continuation.
-    const planAttempts: Record<string, number> = {};
-    let totalPlanInjections = 0;
+    // A run does not end silently while a plan task is active. The agent judges its own progress; the runtime
+    // only refuses a stop that closes nothing and waits for nothing (agent.planOnStop), and reminds the agent
+    // to go on or to close the task: session.done, session.skip or session.pausePlan. The count is a safety
+    // net for a model that ignores the reminder, not a progress meter; it is kept per task, and a message of
+    // the person resets it.
+    let planReminders = 0;
+    let remindedTaskId: string | null = null;
+    let lastReminderIdx: number | null = null;
+    let repliedSinceReminder = true;
+    const planStop = async (): Promise<{ next: "continue" | "stop"; held: boolean }> => {
+        // Stop pressed, or the run lost its lease: the pause the person set stays theirs.
+        if (ac.signal.aborted) return { next: "stop", held: false };
+        let stop = await ctx.fns.agent.planOnStop({ agent, reminders: planReminders, remindedTaskId });
+        if (stop.action === "pause") {
+            const paused = await ctx.fns.session.pausePlan({
+                agent, by: "limit", taskId: stop.task.id,
+                reason: `The agent stopped ${stop.limit} times on this task without closing it, skipping it, pausing the plan or starting a wait.`,
+            });
+            if (paused.paused || paused.why === "already-paused") return { next: "stop", held: true };
+            // The task was closed while we decided: look once more at what is active now.
+            stop = await ctx.fns.agent.planOnStop({ agent, reminders: 0 });
+            if (stop.action === "pause") return { next: "stop", held: false };
+        }
+        if (stop.action === "none") {
+            // A wait the agent started, or a pause it (or the limit) set, also ends goal-driven resampling.
+            return { next: "stop", held: stop.why === "waiting" || (stop.why === "paused" && (stop.pausedBy === "agent" || stop.pausedBy === "limit")) };
+        }
+        planReminders = stop.reminder;
+        remindedTaskId = stop.task.id;
+        // An empty reply writes no assistant row, so the previous reminder is still the last row: it is
+        // rewritten with the new count instead of stacking a second one behind it.
+        if (!repliedSinceReminder && lastReminderIdx != null) {
+            await ctx.fns.session.updateMessageContent({ id: agent.id, idx: lastReminderIdx, content: stop.text });
+        } else {
+            const row = await ctx.fns.session.appendMessage({ id: agent.id, message: {
+                role: "user",
+                content: stop.text,
+                message_type: "plan_feedback",
+                excluded_from_cursor: true,
+            } });
+            lastReminderIdx = Number(row.idx);
+        }
+        repliedSinceReminder = false;
+        await ctx.fns.session.syncAgentState({ agent });
+        return { next: "continue", held: false };
+    };
     // Context size inside one run (docs: codex turn.rs, pi-mono agent-session): a long tool loop used to grow
     // until the provider refused the request, and the run died with "exceeds the context window". Between tool
     // batches the run compacts itself once the last request was large; a refused request is compacted and
@@ -218,6 +264,16 @@ export default async function (
         })) as any[])[0];
         // A message that arrived during the run starts a new turn: the clock under it counts from it.
         if (turns > 1 && Number(seen?.i ?? -1) > consumedUserIdx) {
+            // Only the person's own message gives the reminders a fresh count; a job result or a team update does not.
+            if (planReminders > 0) {
+                const human = await ctx.fns.procs.db.select({
+                    sql: `SELECT 1 AS hit FROM messages WHERE agent_id = ? AND role = 'user' AND excluded_from_cursor = 0 AND idx > ?
+                            AND (message_type IS NULL OR message_type IN ('message', 'plan_activation'))
+                            AND (author IS NULL OR author NOT LIKE 'agent:%') LIMIT 1`,
+                    params: [agent.id, consumedUserIdx],
+                }) as any[];
+                if (human.length) planReminders = 0;
+            }
             await closeTurn('ok');
             await openTurn();
             // A message that arrived mid-run may start a skill too.
@@ -339,8 +395,11 @@ export default async function (
         // The assistant turn is ONE row, carrying both what it said and what it
         // called — that pairing is what the next request replays.
         if (!prose.trim() && toolCalls.length === 0) {
+            // Nothing said and nothing called is a stop like any other.
+            if ((await planStop()).next === "continue") continue;
             return { text: prose, usage, consumedUserIdx };
         }
+        repliedSinceReminder = true;
 
         const append = await ctx.fns.session.appendMessage({ id: agent.id, message: {
             role: 'assistant',
@@ -367,7 +426,11 @@ export default async function (
 
             const goal = agent.goal;
         if (toolCalls.length === 0) {
-            if (goal?.enabled && goal?.statement) {
+            // The plan is asked first: an unclosed task is reminded before the goal is judged, and a wait or a
+            // pause the agent set ends the run here — the goal checker must not push it on past that.
+            const planAction = await planStop();
+            if (planAction.next === "continue") continue;
+            if (!planAction.held && goal?.enabled && goal?.statement) {
                 const check = await ctx.fns.agent.checkGoal({ agent, candidateAnswer: prose });
                 const feedback = `${check.reason}\n${check.nextStep ?? ""}`.trim();
                 const maxIterations = Math.max(1, Math.min(10, Number(goal.maxIterations ?? 3)));
@@ -413,30 +476,6 @@ export default async function (
                     continue;
                 }
             }
-
-            const plan = agent.scratchpad?.plan;
-            const activeTask = Array.isArray(plan?.tasks) ? plan.tasks.find((task: any) => task.status === "active") : null;
-            const attempts = activeTask ? Number(planAttempts[activeTask.id] ?? 0) : 0;
-            if (activeTask && !plan.pausedAt && attempts < 2 && totalPlanInjections < 5) {
-                planAttempts[activeTask.id] = attempts + 1;
-                totalPlanInjections++;
-                const feedback = [
-                    `Continue the active plan task.`,
-                    `Task ID: ${activeTask.id}`,
-                    `Title: ${activeTask.title}`,
-                    activeTask.instructions ? `Instructions:\n${activeTask.instructions}` : "",
-                    `Call session.done({ agent, id: ${JSON.stringify(activeTask.id)} }) only after the task is complete.`,
-                ].filter(Boolean).join("\n\n");
-                await ctx.fns.session.appendMessage({ id: agent.id, message: {
-                    role: "user",
-                    content: feedback,
-                    message_type: "plan_feedback",
-                    excluded_from_cursor: true,
-                } });
-                await ctx.fns.session.syncAgentState({ agent });
-                continue;
-            }
-
 
             delete agent.scratchpad.activeStatusLine;
             observeCompletedTurn(append.idx);
@@ -515,6 +554,9 @@ export default async function (
                 text, html, terminal: true, usage, messageIdx: final.idx, instructionIndicators,
             } });
             await ctx.fns.session.syncAgentState({ agent });
+            // A published answer ends the turn — unless a plan task is still open with nothing to wait for:
+            // then the answer stays published and the agent is reminded like after any other stop.
+            if ((await planStop()).next === "continue") continue;
             delete agent.scratchpad.activeStatusLine;
             observeCompletedTurn(final.idx);
             return { text, html, usage, consumedUserIdx, terminal: true };

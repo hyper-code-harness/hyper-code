@@ -27,6 +27,7 @@ function harness() {
     // acceptMessage parses the request and hands the turn to the real submitMessage.
     ctx.fns.agent.submitMessage = (opts: any) => submitMessage(ctx, null, opts);
     ctx.fns.agent.unarchiveOnMessage = async () => ({ unarchived: false });   // this agent is not archived
+    ctx.fns.agent.planOnStop = async () => ({ action: "none", why: "no-task" });   // and has no plan
     ctx.fns.agent.getLive = async ({ id }: any) => ctx.state.agent[id];   // the agent is already in memory
     return { ctx, agent, rows, get streamCalls() { return streamCalls; } };
 }

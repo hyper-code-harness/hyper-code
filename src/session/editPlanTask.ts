@@ -81,10 +81,12 @@ export default async function (
                 task.activeSince = null;
                 task.completedAt = now;
                 task.status = "done";
+                // The person ticked a task the agent had skipped: it is done now, the reason no longer applies.
+                delete task.skipReason;
             }
         } else if (action === "reopen") {
             const task = find();
-            if (task.status === "done") { task.status = "pending"; task.completedAt = null; task.activeSince = null; first = task; }
+            if (task.status === "done" || task.status === "skipped") { task.status = "pending"; task.completedAt = null; task.activeSince = null; delete task.skipReason; first = task; }
         } else if (action === "detach") {
             const task = find();
             const file = String(opts.file ?? "");
@@ -97,9 +99,10 @@ export default async function (
             tasks.splice(tasks.indexOf(task), 1);
         }
         // One order everywhere: finished, the current one, then the queue (session.updatePlan relies on it).
-        const done = tasks.filter(task => task.status === "done");
+        // A skipped task is closed like a done one: it stays among the finished and never returns to the queue.
+        const done = tasks.filter(task => task.status === "done" || task.status === "skipped");
         const active = tasks.filter(task => task.status === "active");
-        let pending = tasks.filter(task => task.status !== "done" && task.status !== "active");
+        let pending = tasks.filter(task => task.status !== "done" && task.status !== "skipped" && task.status !== "active");
         if (first) pending = [first, ...pending.filter(task => task !== first)];
         if (action === "move") {
             const rank = new Map(order.map((taskId, index) => [taskId, index] as const));
@@ -129,7 +132,7 @@ export default async function (
         }
         // A task that became current here while the agent is idle waits: the plan is paused until someone starts it.
         if (current && String(current.id) !== String(wasActive ?? "")) {
-            if (busy) { plan.pausedAt = null; current.activeSince ??= now; }
+            if (busy) { plan.pausedAt = null; plan.pauseReason = null; plan.pauseNote = null; current.activeSince ??= now; }
             else {
                 if (current.activeSince) current.elapsedMs = Math.max(0, Number(current.elapsedMs ?? 0)) + Math.max(0, now - Number(current.activeSince));
                 current.activeSince = null;

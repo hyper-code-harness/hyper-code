@@ -8,7 +8,7 @@
  * when the server refreshes that live topic. With `attach` items take images and files: pasted or dropped into the
  * add field (a new item with them), dropped on an open item or picked with its paperclip; the picked files are the
  * chat composer's chips (/w/files.js) and are uploaded to that URL.
- * @param opts.items Items in order; done ones are drawn under the others, folded, whatever their place.
+ * @param opts.items Items in order; done and skipped ones are drawn under the others, folded, whatever their place.
  * @param opts.rpc Runtime function that applies a change and answers with the new list.
  * @param opts.state What the list is doing: working (the current item spins), waiting, or done. @default "waiting"
  * @param opts.summary One quiet line in the footer ("2 of 5 done · 1h 12m").
@@ -22,14 +22,14 @@
  * @param opts.attach URL that takes uploaded files (multipart `files`, with `id` of an item or `title` of a new one) and answers with the new list; omit for a list without attachments.
  */
 export default function (ctx: Context, _session: Session | null, opts: {
-    /** Items in order; done ones are drawn under the others, folded, whatever their place. */
+    /** Items in order; done and skipped ones are drawn under the others, folded, whatever their place. */
     items: Array<{
         /** Stable id sent back with a change. */
         id: string;
         /** Item text. */
         title: string;
-        /** done is finished, active is the one in work, pending waits in the queue. */
-        status: "done" | "active" | "pending";
+        /** done is finished, skipped is closed without being done (its note says why), active is the one in work, pending waits in the queue. */
+        status: "done" | "skipped" | "active" | "pending";
         /** Quiet text under the title (the item's instructions): in full for the active item, two lines for a queued one. */
         note?: string;
         /** Time it took, as text ("31m 46s"). */
@@ -65,13 +65,16 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const w = ctx.fns.w;
     const esc = (v: unknown) => w.escape({ text: String(v ?? "") });
     const state = opts.state ?? "waiting";
-    const open = opts.items.filter(item => item.status !== "done");
-    const done = opts.items.filter(item => item.status === "done");
+    // A skipped item is closed like a done one: it sits with them, struck through, and a click reopens it.
+    const closed = (item: (typeof opts.items)[number]) => item.status === "done" || item.status === "skipped";
+    const open = opts.items.filter(item => !closed(item));
+    const done = opts.items.filter(closed);
     // The round mark of an item is its button: a click finishes an open item and reopens a finished one. It shows
     // the state at rest and what the click does on hover.
     const mark = (item: (typeof opts.items)[number]) => {
-        const finished = item.status === "done";
-        const rest = finished ? w.icon({ name: "check-circle", size: 16 })
+        const finished = closed(item);
+        const rest = item.status === "skipped" ? w.icon({ name: "minus-circle", size: 16 })
+            : finished ? w.icon({ name: "check-circle", size: 16 })
             : item.status === "active" ? (state === "working" ? w.spinner({ kind: "arc", size: 16 }) : w.icon({ name: "circle", size: 16 }))
             : w.icon({ name: "circle", size: 16 });
         const over = w.icon({ name: finished ? "arrow-counter-clockwise" : "check-circle", size: 16 });
@@ -101,7 +104,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
         const reading = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s`;
         const clock = item.since ? w.timer({ since: item.since }).replace(">…<", `>${reading}<`) : item.time ? `<span class="w-todo-time">${esc(item.time)}</span>` : "";
         // An open item is renamed in place: a click (or Enter) on its text turns it into a field.
-        const text = item.status === "done"
+        const text = closed(item)
             ? `<span class="w-todo-text">${esc(item.title)}</span>`
             : `<span class="w-todo-text" data-todo-title tabindex="0" role="button" title="Click to rename">${esc(item.title)}</span>`;
         const note = item.note ? `<p class="w-todo-note">${esc(item.note)}</p>` : "";
@@ -110,10 +113,10 @@ export default function (ctx: Context, _session: Session | null, opts: {
             const link = file.image
                 ? `<a class="w-attach-img" href="${esc(file.url)}" target="_blank" rel="noopener" draggable="false" title="${esc(file.name)}"><img src="${esc(file.url)}" alt="${esc(file.name)}" loading="lazy" draggable="false"></a>`
                 : `<a class="w-attach-file" href="${esc(file.url)}" target="_blank" rel="noopener" draggable="false">${w.icon({ name: "file", size: 14 })}<span>${esc(file.name)}</span></a>`;
-            const off = item.status === "done" ? "" : w.pressable({ html: w.icon({ name: "x", size: 12 }), label: `Remove ${file.name}`, title: "Remove the file", class: "w-todo-detach", attrs: { "data-todo-act": "detach", "data-todo-file": file.id } });
+            const off = closed(item) ? "" : w.pressable({ html: w.icon({ name: "x", size: 12 }), label: `Remove ${file.name}`, title: "Remove the file", class: "w-todo-detach", attrs: { "data-todo-act": "detach", "data-todo-file": file.id } });
             return `<span class="w-todo-file" data-todo-file-id="${esc(file.id)}">${link}${off}</span>`;
         }).join("");
-        const pick = opts.attach && item.status !== "done" ? w.pressable({ html: w.icon({ name: "paperclip", size: 14 }), label: `Attach files to: ${item.title}`, title: "Attach images or files", class: "w-todo-clip", attrs: { "data-todo-pick": true } }) : "";
+        const pick = opts.attach && !closed(item) ? w.pressable({ html: w.icon({ name: "paperclip", size: 14 }), label: `Attach files to: ${item.title}`, title: "Attach images or files", class: "w-todo-clip", attrs: { "data-todo-pick": true } }) : "";
         const remove = queued ? w.pressable({ html: w.icon({ name: "x", size: 14 }), label: `Remove: ${item.title}`, title: "Remove", class: "w-todo-remove", attrs: { "data-todo-act": "remove" } }) : "";
         return `<li class="w-todo-item" data-status="${item.status}" data-todo-id="${esc(item.id)}"${movable ? " data-todo-movable" : ""}>${mark(item)}<div class="w-todo-body">${text}${note}${files ? `<div class="w-todo-files">${files}</div>` : ""}</div>${clock}${pick}${grip}${remove}</li>`;
     };

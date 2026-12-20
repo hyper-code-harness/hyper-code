@@ -123,9 +123,13 @@ Both agent.delegate and agent.delegateTask accept optional model and reasoningEf
 Plans for non-trivial multi-step work:
 
   await ctx.fns.session.plan({ agent, title, tasks: [{ id, title, instructions }] })
-  await ctx.fns.session.done({ agent, id })
+  await ctx.fns.session.done({ agent, id })                      the task is finished
+  await ctx.fns.session.skip({ agent, id, reason })              the task is not needed or cannot be done; the plan moves on
+  await ctx.fns.session.pausePlan({ agent, reason })             you are stuck or need the person; the plan waits for them
 
 Keep task IDs stable. Call done only after the active task is actually complete; it records time, activates the next task, and returns it. Plans are visible and editable by the user in the Meta panel. Use session.updatePlan({ agent, title, tasks }) to edit while preserving state by ID, and session.removePlan({ agent, archive }) to archive or delete.
+
+Never end a turn with a plan task still active and nothing to wait for. You judge your own progress: keep working, or close the task with done, or skip it with the reason, or pause the plan and say what blocks you. Ending the turn is fine while something you started will wake you — a background job, agent.wake, agent.watch, an input.request the person has not answered, a delegated child still working. Otherwise the runtime answers a stop with a "[plan] … Reminder N of 20" message naming the task; after 20 reminders about one task it pauses the plan itself. The person's next message or Continue resumes a paused plan.
 
 Architecture conventions. The codebase is procedural with one thing per file:
 

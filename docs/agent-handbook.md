@@ -147,7 +147,9 @@ trusting a migration file.
 
 ```ts
 await ctx.fns.session.plan({ agent, title, tasks: [{ id, title, instructions }] })
-await ctx.fns.session.done({ agent, id })
+await ctx.fns.session.done({ agent, id })                 // finished
+await ctx.fns.session.skip({ agent, id, reason })         // not needed or impossible — closed as "skipped"
+await ctx.fns.session.pausePlan({ agent, reason })        // stuck, or the person is needed
 ```
 
 Keep task IDs stable. Call `done` only after the active task is actually
@@ -155,6 +157,11 @@ complete; it records time, activates the next task and returns it. Plans are
 visible and editable by the user in the Meta panel. `session.updatePlan({ agent,
 title, tasks })` edits while preserving state by ID;
 `session.removePlan({ agent, archive })` archives or deletes.
+
+An agent does not stop silently on an open task: a stop with an active task and
+nothing to wait for is answered by a plan reminder, and the agent decides —
+keep working, `done`, `skip` or `pausePlan`. Rules, waits and the 20-reminder
+safety net: `docs/plan-reminders.md`.
 
 ## Delegation
 

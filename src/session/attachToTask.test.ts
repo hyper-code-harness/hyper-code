@@ -234,6 +234,9 @@ test("a plan written by hand starts on the person's next chat message through th
     const agent = await ctx.fns.agent.start({ model: "mock:test" });
     agent.scratchpad.mockLLM = { turns: [{ text: "On it." }], defaultText: "ok" };
     await ctx.fns.session.save({ agent });
+    // This model only ever says "ok" and never closes its task. What happens to such an agent — reminders, then
+    // a pause — is planReminder.test.ts; here the question is what starts the plan, so the reminder stays out.
+    ctx.state.registry.agent.planOnStop = async () => ({ action: "none", why: "no-task" });
     // Tasks typed into the list while the agent is idle: the plan waits.
     await ctx.fns.session.attachToTask({ agent, title: "Make it look like this", files: [png()] });
     expect(agent.scratchpad.plan.pausedAt).toBeGreaterThan(0);

@@ -31,16 +31,19 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         const plan: any = agent?.scratchpad?.plan;
         const tasks: any[] = Array.isArray(plan?.tasks) ? plan.tasks : [];
         if (!tasks.length) return { agentId, status: "none", title: "No plan — click to add tasks" };
-        const done = tasks.filter(t => t.status === "done").length;
+        // Closed = done or skipped: a skipped task counts as finished work and is never "now".
+        const closed = (t: any) => t.status === "done" || t.status === "skipped";
+        const done = tasks.filter(closed).length;
+        const skipped = tasks.filter(t => t.status === "skipped").length;
         const active = tasks.find(t => t.status === "active");
         const status = done === tasks.length ? "done" : plan.pausedAt ? "paused" : active ? "working" : "waiting";
-        const what = status === "done" ? "all done" : status === "paused" ? `paused at: ${active?.title ?? tasks.find(t => t.status !== "done")?.title ?? ""}` : `now: ${active?.title ?? tasks.find(t => t.status !== "done")?.title ?? ""}`;
+        const what = status === "done" ? "all done" : status === "paused" ? `paused at: ${active?.title ?? tasks.find(t => !closed(t))?.title ?? ""}` : `now: ${active?.title ?? tasks.find(t => !closed(t))?.title ?? ""}`;
         const name = String(plan.title || "Plan");
         return {
             agentId, status,
             count: `${done}/${tasks.length}`,
             tone: status === "done" ? "success" : status === "working" ? "info" : "neutral",
-            title: `${name} · ${done} of ${tasks.length} tasks done · ${what.length > 120 ? what.slice(0, 119) + "…" : what} — click to open`,
+            title: `${name} · ${done} of ${tasks.length} tasks done${skipped ? ` (${skipped} skipped)` : ""} · ${what.length > 120 ? what.slice(0, 119) + "…" : what} — click to open`,
         };
     }
 }

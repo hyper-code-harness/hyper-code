@@ -107,6 +107,24 @@ describe("agent.renderEventHtml", () => {
     expect(html).toContain("ph-list-checks");
   });
 
+  test("a paused plan is a card that says who paused it, why, and what is left", async () => {
+    const byAgent = await renderEventHtml(ctx, { type: "plan_paused", by: "agent", reason: "Tests fail and I do not see why", taskId: "t1", taskTitle: "Build it", remaining: [{ id: "t1", title: "Build it" }, { id: "t2", title: "Ship it" }] });
+    expect(byAgent).toContain("The agent paused the plan");
+    expect(byAgent).toContain("Tests fail and I do not see why");
+    expect(byAgent).toContain("Remaining: Build it · Ship it");
+    expect(byAgent).toContain("press Continue");
+    const byLimit = await renderEventHtml(ctx, { type: "plan_paused", by: "limit", reason: "The agent stopped 20 times", taskId: "t1" });
+    expect(byLimit).toContain("Plan paused: reminders ignored");
+    expect(byLimit).toContain("The agent stopped 20 times");
+  });
+
+  test("a skipped plan task is a card with the task and the reason", async () => {
+    const html = await renderEventHtml(ctx, { type: "plan_task_skipped", taskId: "t2", taskTitle: "Ship it", reason: "No access to the registry" });
+    expect(html).toContain("Plan task skipped");
+    expect(html).toContain("Ship it");
+    expect(html).toContain("No access to the registry");
+  });
+
 
   test("renders assistant as left bubble with htmx delete buttons when agentId given", async () => {
     const html = await renderEventHtml(ctx, { type: "assistant", html: "<p>ok</p>", text: "ok", usage: { prompt_tokens: 1234, total_tokens: 1300 }, messageIdx: 7 }, { agentId: 'a1' });

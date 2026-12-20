@@ -37,8 +37,11 @@ export default async function (
         if (terminal) return { alreadyFinished: true, meta };
         if (delegated) {
             const tasks = Array.isArray(scratchpad?.plan?.tasks) ? scratchpad.plan.tasks : [];
-            const finalTask = [...tasks].reverse().find((task: any) => task.status === "done");
-            if (!finalTask || tasks.some((task: any) => task.status !== "done")) {
+            // A skipped task is closed too; the result is attached to the last task that was actually done,
+            // or to the last one at all when every task was skipped.
+            const closed = (task: any) => task.status === "done" || task.status === "skipped";
+            const finalTask = [...tasks].reverse().find((task: any) => task.status === "done") ?? tasks[tasks.length - 1];
+            if (!finalTask || tasks.some((task: any) => !closed(task))) {
                 throw new Error("finishTask: delegated plan must be fully completed before finishing");
             }
             finalTask.result = opts.result;

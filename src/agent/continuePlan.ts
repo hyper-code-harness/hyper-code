@@ -26,6 +26,8 @@ export default async function (
         active.startedAt ??= now;
         active.activeSince ??= now;
         plan.pausedAt = null;
+        plan.pauseReason = null;
+        plan.pauseNote = null;
         plan.updatedAt = now;
         return { id: String(active.id), title: String(active.title ?? ""), instructions: String(active.instructions ?? "") };
     } });

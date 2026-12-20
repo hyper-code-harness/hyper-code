@@ -50,6 +50,8 @@ Delegated children use the same `session.plan` and `session.done` functions as e
 
 When a delegated child completes a task, `session.done` emits one idempotent `task.completed` team update. After closing the final task, the child must call `agent.finishTask({ agent, summary, result })`; `result` is mandatory, is stored on that final closed task, and produces the single semantic `plan.completed` update. The child remains available for `agent.ask` follow-ups.
 
+A child may close a task it will not do with `session.skip({ agent, id, reason })`: the task becomes `skipped`, the parent gets the usual `task.completed` update saying so, and a plan whose tasks are all done or skipped counts as closed for `agent.finishTask` (the result is stored on the last task that was really done). A child that is stuck calls `session.pausePlan({ agent, reason })`; that, and the automatic pause after 20 ignored plan reminders, steers the parent with `blocked`, so the parent never waits on a child that has stopped. See `docs/plan-reminders.md`.
+
 ## Steering and wake-up
 
 Team updates are stored as internal user-role messages with:

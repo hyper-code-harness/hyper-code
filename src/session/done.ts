@@ -20,6 +20,7 @@ export default async function (
         if (!task) throw new Error(`done: unknown task id "${id}"`);
         const alreadyDone = task.status === "done";
         if (!alreadyDone) {
+            if (task.status === "skipped") throw new Error(`done: task "${id}" was skipped — reopen it in the plan to work on it`);
             if (task.status !== "active") throw new Error(`done: task "${id}" is not active`);
             if (task.activeSince) task.elapsedMs = Math.max(0, Number(task.elapsedMs ?? 0)) + Math.max(0, now - Number(task.activeSince));
             task.activeSince = null;
@@ -38,6 +39,8 @@ export default async function (
         }
         plan.updatedAt = now;
         plan.pausedAt = null;
+        plan.pauseReason = null;
+        plan.pauseNote = null;
         const done = plan.tasks.filter((item: any) => item.status === "done").length;
         return {
             alreadyDone,

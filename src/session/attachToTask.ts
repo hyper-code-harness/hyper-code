@@ -33,7 +33,7 @@ export default async function (
     if (id) {
         const task = find(id);
         if (!task) throw new Error("attachToTask: unknown task " + JSON.stringify(id));
-        if (task.status === "done") throw new Error("attachToTask: a finished task takes no more files");
+        if (task.status === "done" || task.status === "skipped") throw new Error("attachToTask: a finished task takes no more files");
         if (!files.length) throw new Error("attachToTask: no files");
         if ((Array.isArray(task.attachments) ? task.attachments.length : 0) + files.length > 10) throw new Error("attachToTask: a task holds at most 10 files");
     } else if (!title && !files.length) throw new Error("attachToTask: a task title or a file is required");
@@ -51,7 +51,7 @@ export default async function (
         const updated: any = await ctx.fns.session.mutateScratchpad({ id: agent.id, mutate: (scratchpad: Record<string, any>, now: number) => {
             const task = (Array.isArray(scratchpad.plan?.tasks) ? scratchpad.plan.tasks : []).find((item: any) => String(item?.id) === id);
             if (!task) throw new Error("attachToTask: unknown task " + JSON.stringify(id));
-            if (task.status === "done") throw new Error("attachToTask: a finished task takes no more files");
+            if (task.status === "done" || task.status === "skipped") throw new Error("attachToTask: a finished task takes no more files");
             const have: any[] = Array.isArray(task.attachments) ? task.attachments : [];
             if (have.length + uploads.length > 10) throw new Error("attachToTask: a task holds at most 10 files");
             task.attachments = [...have, ...uploads.map(item => ({ ...item.ref }))];

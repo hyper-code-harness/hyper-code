@@ -186,6 +186,24 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         return eventCard({ title: `Skill ${String(ev.skill ?? ev.typed ?? "")}`, icon: 'book-open-text', tone: 'info', badge: badge('/' + String(ev.typed ?? ev.skill ?? '')) });
     }
 
+    // The agent (session.pausePlan) or the reminder limit stopped the plan: who, why, and what is left.
+    if (ev.type === "plan_paused") {
+        const remaining: any[] = Array.isArray(ev.remaining) ? ev.remaining : [];
+        const steps = remaining.length
+            ? para(esc("Remaining: " + remaining.map((task: any) => String(task?.title || task?.id || "")).filter(Boolean).join(" · ")), { text: 'small', ink: 'faint' })
+            : "";
+        return eventCard({
+            title: ev.by === "limit" ? 'Plan paused: reminders ignored' : 'The agent paused the plan',
+            icon: 'pause-circle', tone: 'warning',
+            badge: ev.taskTitle || ev.taskId ? badge(String(ev.taskTitle || ev.taskId), 'warning') : undefined,
+            body: para(esc(ev.reason ?? "")) + steps + para(esc("Send a message or press Continue in the plan to resume."), { text: 'small', ink: 'faint' }),
+        });
+    }
+
+    if (ev.type === "plan_task_skipped") {
+        return eventCard({ title: 'Plan task skipped', icon: 'minus-circle', tone: 'info', body: ctx.fns.w.box({ body: esc(ev.taskTitle ?? ev.taskId ?? "Task"), mix: { weight: 'strong' } }) + para(esc(ev.reason ?? "")) });
+    }
+
     if (ev.type === "plan_activation") {
         return eventCard({ title: 'Plan task injected', icon: 'list-checks', tone: 'info', body: ctx.fns.w.box({ body: esc(ev.title ?? ev.taskId ?? "Task"), mix: { weight: 'strong' } }) + (ev.instructions ? para(esc(ev.instructions)) : "") });
     }

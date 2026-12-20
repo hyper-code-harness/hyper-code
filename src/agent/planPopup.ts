@@ -73,7 +73,9 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
 
         const plan: any = agent.scratchpad?.plan;
         const tasks: any[] = Array.isArray(plan?.tasks) ? plan.tasks : [];
-        const done = tasks.filter(t => t.status === "done").length;
+        // Closed = done or skipped; a skipped task counts as finished work in the count and in "all done".
+        const done = tasks.filter(t => t.status === "done" || t.status === "skipped").length;
+        const skipped = tasks.filter(t => t.status === "skipped").length;
         const paused = !!plan?.pausedAt;
         const state = !tasks.length ? "waiting" : done === tasks.length ? "done" : paused ? "waiting" : "working";
         const short = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s` : `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}m`; };
@@ -81,13 +83,13 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         // A task made from a whole message keeps the message as its instructions, first line included: not said twice.
         const more = (task: any) => { const text = String(task.instructions ?? "").trim(), title = String(task.title ?? "").replace(/…$/, ""); return (text.startsWith(title) ? text.slice(title.length) : text).trim(); };
         const items = tasks.map(task => {
-            const status = task.status === "done" ? "done" as const : task.status === "active" ? "active" as const : "pending" as const;
+            const status = task.status === "done" ? "done" as const : task.status === "skipped" ? "skipped" as const : task.status === "active" ? "active" as const : "pending" as const;
             const spent = Math.max(0, Number(task.elapsedMs ?? 0));
             const running = status === "active" && !paused && !!task.activeSince;
             return {
                 id: String(task.id), title: String(task.title ?? ""), status,
                 // What the task says beyond its title: in full for the one in work, two lines for a queued one (w.todo).
-                note: status === "done" ? undefined : more(task).slice(0, 600) || undefined,
+                note: status === "done" ? undefined : status === "skipped" ? `Skipped: ${String(task.skipReason ?? "no reason given")}`.slice(0, 600) : more(task).slice(0, 600) || undefined,
                 // A running task ticks from where it is now (its banked time moved back from its start); the others show what they took.
                 since: running ? Number(task.activeSince) - spent : undefined,
                 time: !running && spent >= 1000 ? short(spent) : undefined,
@@ -95,9 +97,11 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
                 files: (Array.isArray(task.attachments) ? task.attachments : []).filter((file: any) => file?.attachmentId).map((file: any) => ({ id: String(file.attachmentId), name: String(file.fileName ?? "file"), url: `/attachments/${encodeURIComponent(agentId)}/${encodeURIComponent(String(file.attachmentId))}`, image: file.type === "image_ref" })),
             };
         });
-        const started = tasks.some(t => t.status === "done" || Number(t.elapsedMs ?? 0) > 0);
-        const count = `${done} of ${tasks.length} done`;
-        const summary = !tasks.length ? "" : [state === "done" ? "All done" : paused ? `${started ? "Paused" : "Not started"} · ${count}` : count, total >= 1000 ? short(total) : ""].filter(Boolean).join(" · ");
+        const started = tasks.some(t => t.status === "done" || t.status === "skipped" || Number(t.elapsedMs ?? 0) > 0);
+        const count = `${done} of ${tasks.length} done${skipped ? ` (${skipped} skipped)` : ""}`;
+        // Who paused the plan and why (session.pausePlan); a pause by Stop carries no note.
+        const pausedWord = plan?.pauseReason === "agent" ? "Paused by the agent" : plan?.pauseReason === "limit" ? "Paused: reminders ignored" : "Paused";
+        const summary = !tasks.length ? "" : [state === "done" ? "All done" : paused ? `${started ? pausedWord : "Not started"} · ${count}` : count, total >= 1000 ? short(total) : ""].filter(Boolean).join(" · ");
         return { title: String(plan?.title || "Plan"), todo: {
             items, state, summary, error,
             rpc: { method: "agent.planPopup", params: { agentId } },

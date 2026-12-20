@@ -40,9 +40,10 @@ export default async function (
         attrs: { "data-chat-panel": `/chat/${encodeURIComponent(id)}/panel` },
         body: `<div data-chat-panel-body>${w.spinner({ kind: "skeleton", lines: 4 })}</div>`,
     });
+    const row = w.mix({ mixes: [{ layout: "row", gap: "s1" }] });
     return w.paneHeader({
         lead: panel,
-        actions: `<span data-chat-badges>${badges.join("")}</span><span data-chat-buttons>${buttons.join("")}</span>`,
+        actions: `<span class="${row}" data-chat-badges>${badges.join("")}</span><span class="${row}" data-chat-buttons>${buttons.join("")}</span>`,
         attrs: { "data-chat-header": id },
     });
 }

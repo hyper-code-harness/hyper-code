@@ -45,6 +45,7 @@ export default async function (ctx: Context, session: Session | null, opts: {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <script>(function(){try{var c=localStorage.getItem('hyper-chrome');document.documentElement.dataset.chrome=c==='cards'?'cards':'flat'}catch(_){document.documentElement.dataset.chrome='flat'}})()</script>
 <script>(function(){var m='menu';try{var v=localStorage.getItem('hyper-dock-mode');if(v==='bar'||v==='dot'||v==='menu')m=v}catch(_){}if(m!=='bar')document.documentElement.dataset.dockMode=m})()</script>
+<script>(function(){try{var w=Number(localStorage.getItem('hyper-dock-panel-width'));if(Number.isFinite(w)&&w>0)document.documentElement.style.setProperty('--dock-panel-w',Math.max(180,Math.min(480,Math.round(w)))+'px')}catch(_){}})()</script>
 <title>${esc(pageTitle)}</title>
 <link rel="icon" href="${esc(favicon)}">
 <!-- htmx 4 (framework bundle). Inheritance stays explicit (htmx 4 default):
@@ -59,6 +60,10 @@ export default async function (ctx: Context, session: Session | null, opts: {
 <link rel="stylesheet" href="/ui/vendor/phosphor.css">
 <style>
 [data-chat-header]:has([data-agent-running]) .w-chat-icon-ring[data-live] { display: block; }
+[data-chat-header] :is([data-chat-badges], [data-chat-buttons]) { display: inline-flex; align-items: center; gap: var(--w-s1); flex: none; }
+[data-chat-header] :is([data-chat-badges], [data-chat-buttons]):empty { display: none; }
+#status-bar { flex: none; }
+#status-bar .w-badge { white-space: nowrap; flex-shrink: 0; }
 .glass-panel {
   background-color: rgb(from var(--color-base-100) r g b / .68);
   background-image: linear-gradient(110deg, rgb(255 255 255 / .16), transparent 48%, rgb(255 255 255 / .05));
@@ -79,12 +84,21 @@ html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 /* Global menu (⌘/), by the interaction principle: hover is grey; the row chosen with ↑ ↓ is selected (palest blue
    backing, blue icon); the search field in focus turns only its edge line blue (as the chat composer does with its top line), so the
    rounded corners of the box are never cut by a ring. */
-.dock-panel { display: none; }
+.dock-panel, .dock-panel-resizer { display: none; }
 .inplace-popup-panel[data-dock-settings-panel] { width: 15rem; }
 /* No side panel on a phone or in the browser-sidebar presentation: there is no room for it. */
-@media ${phoneMedia} { html[data-dock-mode] .dock-panel { display: none !important; } }
-body[data-presentation="sidebar"] .dock-panel { display: none !important; }
-html[data-dock-mode="menu"] .dock-panel { display: flex; flex-direction: column; width: 16.5rem; flex: none; min-height: 0; height: calc(100% - 1rem); margin: .5rem .25rem .5rem 0; border: 1px solid var(--color-ui-border); border-left: 0; border-radius: 0 1rem 1rem 0; overflow: hidden; background: rgb(from var(--color-base-100) r g b / .68); box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
+@media ${phoneMedia} { html[data-dock-mode] .dock-panel, html[data-dock-mode] .dock-panel-resizer { display: none !important; } }
+body[data-presentation="sidebar"] .dock-panel, body[data-presentation="sidebar"] .dock-panel-resizer { display: none !important; }
+html[data-dock-mode="menu"] .dock-panel { display: flex; flex-direction: column; flex: 0 0 clamp(min(180px, 50vw), var(--dock-panel-w, 16.5rem), min(480px, 50vw)); min-width: 0; min-height: 0; box-sizing: border-box; height: calc(100% - 1rem); margin: .5rem .25rem .5rem 0; border: 1px solid var(--color-ui-border); border-left: 0; border-radius: 0 1rem 1rem 0; overflow: hidden; background: rgb(from var(--color-base-100) r g b / .68); box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
+/* Drag handle on the right edge of #dock-panel: subtle hit target with zero layout shift, matching .canvas-resizer. */
+html[data-dock-mode="menu"] .dock-panel-resizer { display: block; flex: 0 0 6px; margin: .5rem -2px .5rem -4px; position: relative; z-index: 5; cursor: col-resize; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+html[data-dock-mode="menu"] .dock-panel-resizer::before { content: ""; position: absolute; inset: 0 -1px; cursor: col-resize; }
+html[data-dock-mode="menu"] .dock-panel-resizer::after { content: ""; position: absolute; inset: 30% 2px; border-radius: 2px; background: transparent; transition: background var(--w-motion-fast, .12s); }
+html[data-dock-mode="menu"] .dock-panel-resizer:hover::after { background: var(--w-border-control, var(--color-ui-border-strong)); }
+html[data-dock-mode="menu"] .dock-panel-resizer:focus-visible::after, html.dock-resizing[data-dock-mode="menu"] .dock-panel-resizer::after { background: var(--w-focus, var(--color-primary)); }
+html[data-dock-mode="menu"] .dock-panel-resizer:focus-visible { outline: 2px solid var(--w-focus, var(--color-primary)); outline-offset: 0; }
+html.dock-resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }
+html.dock-resizing iframe { pointer-events: none; }
 /* Bar and panel are one card: the bar gives up its right corners and gap, its right border is the divider. */
 /* The grey header cell of the bar (in bar and menu mode alike, so opening the panel moves nothing); with the panel it runs across both: the menu circle sits in the bar's part of it, under it the same hairline. */
 .dock-panel-project[open] > summary { color: var(--color-base-content); }
@@ -257,7 +271,11 @@ html[data-layout="desktop"] body[data-presentation="sidebar"] [data-page="agent"
     margin: 0 !important; height: 100% !important; border-radius: 0 !important; box-shadow: none !important;
     border: 0 !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
   }
-  html[data-chrome="flat"][data-dock-mode="menu"] .dock-panel { border-right: 1px solid var(--color-ui-border) !important; background: var(--color-base-200) !important; }
+  html[data-chrome="flat"][data-dock-mode="menu"] .dock-panel { background: var(--color-base-200) !important; }
+  /* In flat chrome the resizer IS the 1px hairline between the side panel and the page, with a wider invisible grab zone. */
+  html[data-chrome="flat"][data-dock-mode="menu"] .dock-panel-resizer { flex: 0 0 1px; margin: 0; height: 100%; background: var(--color-ui-border); }
+  html[data-chrome="flat"][data-dock-mode="menu"] .dock-panel-resizer::before { inset: 0 -3px; }
+  html[data-chrome="flat"][data-dock-mode="menu"] .dock-panel-resizer::after { inset: 0 -1px 0 0; border-radius: 0; }
   html[data-chrome="flat"] [data-page="agent"] { background: var(--color-base-100) !important; }
   html[data-chrome="flat"] [data-page="agent"][data-canvas-open] > .canvas-panel { background: var(--color-base-100) !important; }
   /* The resizer is the line between canvas and chat: zero width, a wider invisible grab area. */
@@ -338,6 +356,7 @@ ${opts.headExtra ?? ""}
   ${hideNavigation ? "" : ctx.fns.w.pressable({ html: '<i class="ph ph-squares-four text-xl" aria-hidden="true"></i>', label: "Open agents and pages", title: "Agents and pages", marks: { action: "open-global-menu-mobile" }, attrs: { id: "mobile-nav-button", onclick: "window.__navOpen?.()" }, class: "hidden" })}
   ${hideNavigation ? "" : await ctx.fns.dock.render({})}
   ${hideNavigation ? "" : ctx.fns.ui.live({ id: "dock-panel", url: "/dock/panel", topic: "agents", every: 120, tag: "aside", swap: "innerMorph", trigger: "load[document.documentElement.dataset.dockMode==='menu'], dock-panel-load, htmx:after:swap[document.documentElement.dataset.dockMode==='menu'&&detail.ctx.target&&detail.ctx.target.id==='main'] from:document", attrs: 'aria-label="Projects and chats" class="dock-panel"' })}
+  ${hideNavigation ? "" : '<div id="dock-panel-resizer" class="dock-panel-resizer" data-dock-resizer role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-controls="dock-panel" aria-valuemin="180" aria-valuemax="480" aria-valuenow="264" tabindex="0"></div>'}
     <script src="/canvas/canvas.js?v=13" defer></script>
   <!-- This container owns no navigation attributes: live descendants must
        always target themselves, while navigation is handled by the global menu. -->

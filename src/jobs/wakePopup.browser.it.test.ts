@@ -62,6 +62,21 @@ test.skipIf(!CDP)("the alarm appears with a wake-up, opens the list, adds one fr
         // Repeat "Once, in…" shows the amount, not the time.
         expect(await evaluate(visible('#app-popup input[name="amount"]'))).toBe(true);
         expect(await evaluate(visible('#app-popup input[name="time"]'))).toBe(false);
+        // Controls row shares one control height, aligns vertically, and never truncates the repeat label.
+        const layout = await evaluate(`(() => {
+            const sels = ['#app-popup select[name="repeat"]', '#app-popup input[name="amount"]', '#app-popup select[name="unit"]', '#app-popup [data-action="add-wake"]'];
+            return sels.map(s => {
+                const el = document.querySelector(s);
+                const r = el.getBoundingClientRect();
+                return { s, top: r.top, bottom: r.bottom, height: r.height, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth };
+            });
+        })()`);
+        for (const item of layout) {
+            expect(Math.abs(item.height - layout[0].height)).toBeLessThanOrEqual(1);
+            expect(Math.abs(item.top - layout[0].top)).toBeLessThanOrEqual(1);
+            expect(Math.abs(item.bottom - layout[0].bottom)).toBeLessThanOrEqual(1);
+        }
+        expect(layout[0].scrollWidth).toBeLessThanOrEqual(layout[0].clientWidth);
 
         // Pick "Weekdays at…": the time field appears, the amount hides.
         await evaluate(`(() => { const s = document.querySelector('#app-popup select[name="repeat"]'); s.value = 'weekdays'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);

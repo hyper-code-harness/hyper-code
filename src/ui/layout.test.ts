@@ -151,4 +151,37 @@ describe("ui.layout", () => {
         expect(panel).toContain('hx-swap="innerMorph"');
     });
 
+    test("renders an accessible dock-panel resizer outside #dock-panel and restores stored width before styles", async () => {
+        const ctx: any = await mkTestCtx();
+        const html = await ctx.fns.ui.layout({ main: "<p>page</p>", title: "t" });
+
+        // Stored width is restored synchronously in <head> before stylesheets to prevent reload jumps.
+        const widthScriptIdx = html.indexOf("localStorage.getItem('hyper-dock-panel-width')");
+        expect(widthScriptIdx).toBeGreaterThan(-1);
+        expect(widthScriptIdx).toBeLessThan(html.indexOf("<style>"));
+        expect(html).toContain("--dock-panel-w");
+        expect(html).toContain("clamp(min(180px, 50vw), var(--dock-panel-w, 16.5rem), min(480px, 50vw))");
+
+        // Resizer sits as a direct sibling after #dock-panel so HTMX innerHTML swaps never remove it.
+        const resizer = /<div id="dock-panel-resizer"[^>]*><\/div>/.exec(html)?.[0] ?? "";
+        expect(resizer).toContain('class="dock-panel-resizer"');
+        expect(resizer).toContain("data-dock-resizer");
+        expect(resizer).toContain('role="separator"');
+        expect(resizer).toContain('aria-orientation="vertical"');
+        expect(resizer).toContain('aria-label="Resize sidebar"');
+        expect(resizer).toContain('aria-controls="dock-panel"');
+        expect(resizer).toContain('aria-valuemin="180"');
+        expect(resizer).toContain('aria-valuemax="480"');
+        expect(resizer).toContain('aria-valuenow="264"');
+        expect(resizer).toContain('tabindex="0"');
+        expect(html.indexOf("</aside>")).toBeLessThan(html.indexOf('id="dock-panel-resizer"'));
+
+        // Hidden when navigation is omitted (embed and sidebar presentation).
+        for (const query of ["?embed=1", "?presentation=sidebar"]) {
+            const url = new URL(`http://localhost/agent/ab${query}`);
+            const hiddenHtml = await ctx.state.registry.ui.layout(ctx, { url, req: new Request(url.toString()) }, { main: "page" });
+            expect(hiddenHtml).not.toContain('id="dock-panel-resizer"');
+        }
+    });
+
 });

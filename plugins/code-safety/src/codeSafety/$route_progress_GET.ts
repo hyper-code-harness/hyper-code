@@ -22,7 +22,31 @@ export default async function (
     opts: { req: Request },
 ): Promise<Response> {
     const url = new URL(opts.req.url);
-    const requestedWorkspace = (url.searchParams.get("workspace") ?? "").trim();
+    const rawRequestedWorkspace = (url.searchParams.get("workspace") ?? "").trim();
+    let requestedWorkspace = "";
+    if (rawRequestedWorkspace) {
+        const validateFn = (ctx.fns.codeSafety as {
+            validateWorkspace?: (o: { workspace?: string }) => Promise<{ ok: boolean; workspace: string; error?: string }>;
+        })?.validateWorkspace;
+        const check = typeof validateFn === "function"
+            ? await validateFn({ workspace: rawRequestedWorkspace })
+            : { ok: false, workspace: "", error: "Workspace validation unavailable." };
+        if (!check.ok) {
+            return new Response(
+                ctx.fns.w.empty({
+                    title: "Invalid workspace",
+                    icon: "warning",
+                    hint: check.error ?? "Workspace is not registered in Hyper.",
+                    tone: "danger",
+                }),
+                {
+                    status: 400,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                },
+            );
+        }
+        requestedWorkspace = check.workspace;
+    }
     const surface = (url.searchParams.get("surface") ?? "").trim().toLowerCase();
     const isCardSurface = surface === "card" || surface === "chatcard";
     const workspace = resolveWorkspace(ctx, requestedWorkspace || undefined);

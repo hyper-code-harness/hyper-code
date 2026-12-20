@@ -20,7 +20,7 @@ async function readGuardWrites(ctx: Context): Promise<boolean> {
     if (ctx.env?.CODE_SAFETY_GUARD_WRITES !== undefined) {
         return ctx.env.CODE_SAFETY_GUARD_WRITES !== "false" && ctx.env.CODE_SAFETY_GUARD_WRITES !== "0";
     }
-    return true;
+    return false;
 }
 
 function resolveWorkspace(ctx: Context, explicit?: string): string {

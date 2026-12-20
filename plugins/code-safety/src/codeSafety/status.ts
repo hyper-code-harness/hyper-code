@@ -130,7 +130,7 @@ export default async function (
 
     const rawGuardWrites = await readSetting(ctx, "guardWrites");
     const guardWrites = rawGuardWrites === undefined
-        ? (ctx.env?.CODE_SAFETY_GUARD_WRITES === undefined ? true : ctx.env.CODE_SAFETY_GUARD_WRITES !== "false" && ctx.env.CODE_SAFETY_GUARD_WRITES !== "0")
+        ? (ctx.env?.CODE_SAFETY_GUARD_WRITES === undefined ? false : ctx.env.CODE_SAFETY_GUARD_WRITES !== "false" && ctx.env.CODE_SAFETY_GUARD_WRITES !== "0")
         : Boolean(rawGuardWrites);
 
     const rawFailOn = await readSetting(ctx, "failOn");

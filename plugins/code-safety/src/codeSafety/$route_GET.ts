@@ -15,11 +15,35 @@ export default async function (
     ctx: Context,
     _session: Session | null,
     opts: { req: Request },
-): Promise<{ title: string; main: string }> {
+): Promise<{ title: string; main: string } | Response> {
     const w = ctx.fns.w;
     const esc = (value: unknown): string => w.escape({ text: value });
     const url = new URL(opts.req.url);
-    const requestedWorkspace = (url.searchParams.get("workspace") ?? "").trim();
+    const rawRequestedWorkspace = (url.searchParams.get("workspace") ?? "").trim();
+    let requestedWorkspace = "";
+    if (rawRequestedWorkspace) {
+        const validateFn = (ctx.fns.codeSafety as {
+            validateWorkspace?: (o: { workspace?: string }) => Promise<{ ok: boolean; workspace: string; error?: string }>;
+        })?.validateWorkspace;
+        const check = typeof validateFn === "function"
+            ? await validateFn({ workspace: rawRequestedWorkspace })
+            : { ok: false, workspace: "", error: "Workspace validation unavailable." };
+        if (!check.ok) {
+            return new Response(
+                w.empty({
+                    title: "Invalid workspace",
+                    icon: "warning",
+                    hint: check.error ?? "Workspace is not registered in Hyper.",
+                    tone: "danger",
+                }),
+                {
+                    status: 400,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                },
+            );
+        }
+        requestedWorkspace = check.workspace;
+    }
 
     const status = await ctx.fns.codeSafety.status(
         requestedWorkspace ? { workspace: requestedWorkspace } : {},
@@ -66,7 +90,7 @@ export default async function (
     const workspacePills = renderWorkspacePills(ctx, knownWorkspaces, activeWorkspace, cachedState);
 
     const workspaceVal = requestedWorkspace || activeWorkspace;
-    const guardWrites = (status as types.codeSafety.Status & { guardWrites?: boolean }).guardWrites ?? true;
+    const guardWrites = (status as types.codeSafety.Status & { guardWrites?: boolean }).guardWrites ?? false;
     const guardInputId = "code-safety-guard-input";
     const guardToggle = w.form({
         id: "code-safety-guard-toggle",

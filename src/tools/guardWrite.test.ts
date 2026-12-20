@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
+import { makeRequestCtx } from "../$main";
 
 interface SettingsStub {
     enabled?: unknown;
@@ -17,8 +18,12 @@ async function setupGuardCtx(opts: {
     settings?: SettingsStub;
     blocking?: boolean;
     initialFile?: string;
+    session?: Partial<Session>;
 }) {
-    const ctx = await mkTestCtx();
+    const baseCtx = await mkTestCtx();
+    const ctx = opts.session
+        ? makeRequestCtx(baseCtx, { kind: "test", ...opts.session } as unknown as Session)
+        : baseCtx;
     const written: Array<{ path: string; host?: string; content: string }> = [];
     const checkCalls: CheckEditCall[] = [];
 
@@ -173,5 +178,73 @@ describe("tools.guardWrite pre-write safety hook", () => {
         expect(checkCalls).toHaveLength(1);
         expect(checkCalls[0]?.content).toBe("export const x = (\n");
         expect(checkCalls[0]?.runWingbox).toBe(false);
+    });
+
+    test("guards files.applyEdits when host is explicitly 'local' and forwards resolved workspace dir", async () => {
+        const localDir = "/tmp/hyper-local-ws";
+        const { ctx, written, checkCalls } = await setupGuardCtx({
+            settings: { enabled: true, guardWrites: true },
+            blocking: true,
+            initialFile: "export const x = 1;\n",
+            session: { agent: { id: "ag-local", workspaceDir: localDir } as Session["agent"] },
+        });
+
+        await expect(
+            ctx.fns.files.applyEdits({
+                host: "local",
+                path: "src/local.ts",
+                ops: [{ kind: "literal_replace", old: "1;", replacement: "(" }],
+            }),
+        ).rejects.toThrow(/Wingbox Write Guard blocked write to src\/local\.ts/);
+
+        expect(written).toHaveLength(0);
+        expect(checkCalls).toHaveLength(1);
+        expect(checkCalls[0]?.workspace).toBe(localDir);
+        expect(checkCalls[0]?.content).toBe("export const x = (\n");
+
+        const line1Hash = ctx.fns.files.lineHash({ line: 1, text: "export const x = 1;" });
+        await expect(
+            ctx.fns.files.applyEdits({
+                host: "local",
+                path: "src/local-anchored.ts",
+                ops: [{ kind: "replace", start: `1${line1Hash}`, lines: ["export const x = ("] }],
+            }),
+        ).rejects.toThrow(/Wingbox Write Guard blocked write to src\/local-anchored\.ts/);
+
+        expect(written).toHaveLength(0);
+        expect(checkCalls).toHaveLength(2);
+        expect(checkCalls[1]?.workspace).toBe(localDir);
+    });
+
+    test("skips guardWrite on files.applyEdits when agent workspace is remote SSH and opts.host is omitted", async () => {
+        const { ctx, written, checkCalls } = await setupGuardCtx({
+            settings: { enabled: true, guardWrites: true },
+            blocking: true,
+            initialFile: "export const x = 1;\n",
+            session: {
+                agent: {
+                    id: "ag-remote",
+                    workspaceHost: "remote-box",
+                    workspaceDir: "/srv/remote-app",
+                } as Session["agent"],
+            },
+        });
+
+        const lit = await ctx.fns.files.applyEdits({
+            path: "src/remote-lit.ts",
+            ops: [{ kind: "literal_replace", old: "1;", replacement: "(" }],
+        });
+        expect(lit.content).toBe("export const x = (\n");
+        expect(checkCalls).toHaveLength(0);
+        expect(written).toHaveLength(1);
+
+        const line1Hash = ctx.fns.files.lineHash({ line: 1, text: "export const x = 1;" });
+        const anchored = await ctx.fns.files.applyEdits({
+            path: "src/remote-anchored.ts",
+            ops: [{ kind: "replace", start: `1${line1Hash}`, lines: ["export const x = ("] }],
+        });
+        expect(anchored.content).toBe("export const x = (\n");
+        expect(checkCalls).toHaveLength(0);
+        expect(written).toHaveLength(2);
     });
 });

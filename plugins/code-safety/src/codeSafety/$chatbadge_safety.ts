@@ -108,7 +108,7 @@ export default {
                         : ctx.env.CODE_SAFETY_ENABLED !== "false" && ctx.env.CODE_SAFETY_ENABLED !== "0");
                 const guardWrites = state.guardWrites
                     ?? (ctx.env?.CODE_SAFETY_GUARD_WRITES === undefined
-                        ? true
+                        ? false
                         : ctx.env.CODE_SAFETY_GUARD_WRITES !== "false" && ctx.env.CODE_SAFETY_GUARD_WRITES !== "0");
                 const startGateFn = (ctx.fns.codeSafety as {
                     startGate?: (o: { workspace?: string }) => Promise<{ started: boolean; running: types.codeSafety.RunningGate }>;

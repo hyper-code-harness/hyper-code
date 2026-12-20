@@ -23,6 +23,30 @@ export default async function (
     const esc = (value: unknown): string => w.escape({ text: value });
     const url = new URL(opts.req.url);
     const parsed = await parseToggleRequest(opts.req, url);
+    let validatedWorkspace = "";
+    if (parsed.workspace) {
+        const validateFn = (ctx.fns.codeSafety as {
+            validateWorkspace?: (o: { workspace?: string }) => Promise<{ ok: boolean; workspace: string; error?: string }>;
+        })?.validateWorkspace;
+        const check = typeof validateFn === "function"
+            ? await validateFn({ workspace: parsed.workspace })
+            : { ok: false, workspace: "", error: "Workspace validation unavailable." };
+        if (!check.ok) {
+            return new Response(
+                w.empty({
+                    title: "Invalid workspace",
+                    icon: "warning",
+                    hint: check.error ?? "Workspace is not registered in Hyper.",
+                    tone: "danger",
+                }),
+                {
+                    status: 400,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                },
+            );
+        }
+        validatedWorkspace = check.workspace;
+    }
 
     const normSurface = parsed.surface.toLowerCase();
     const surface = normSurface === "chatcard" || normSurface === "card" ? "chatcard" : "dashboard";
@@ -38,7 +62,7 @@ export default async function (
     try {
         const res = await ctx.fns.codeSafety.toggleGuard({
             ...(parsed.enabled === undefined ? {} : { enabled: parsed.enabled }),
-            ...(parsed.workspace ? { workspace: parsed.workspace } : {}),
+            ...(validatedWorkspace ? { workspace: validatedWorkspace } : {}),
         }) as { guardWrites: boolean; running?: types.codeSafety.RunningGate };
         guardWrites = Boolean(res.guardWrites);
         running = res.running ?? null;
@@ -65,7 +89,7 @@ export default async function (
     const vals: Record<string, string> = {
         submitted: "1",
         surface,
-        ...(parsed.workspace ? { workspace: parsed.workspace } : {}),
+        ...(validatedWorkspace ? { workspace: validatedWorkspace } : {}),
     };
 
     const html = w.form({
@@ -82,11 +106,11 @@ export default async function (
 
     if (guardWrites) {
         const state = (ctx.state as { codeSafety?: types.codeSafety.State }).codeSafety;
-        const resolvedWs = parsed.workspace ? resolve(parsed.workspace) : "";
+        const resolvedWs = validatedWorkspace ? resolve(validatedWorkspace) : "";
         const activeRun = running ?? (resolvedWs ? (state?.runningByWorkspace?.[resolvedWs] ?? null) : null);
         if (activeRun) {
             if (surface === "chatcard") {
-                const oobCard = renderCardRunningOob(ctx, parsed.workspace ? resolvedWs : activeRun.workspace, activeRun);
+                const oobCard = renderCardRunningOob(ctx, validatedWorkspace ? resolvedWs : activeRun.workspace, activeRun);
                 return new Response(html + oobCard, {
                     status: 200,
                     headers: { "content-type": "text/html; charset=utf-8" },

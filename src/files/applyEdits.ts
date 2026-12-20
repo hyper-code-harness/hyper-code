@@ -45,6 +45,7 @@ export default async function (
     opts: { /** Remote SSH host alias from ~/.ssh/config (see remote.servers); omitted means local. */ host?: string; /** Workspace-relative path. */ path: string; /** Ordered edit operations to apply. */ ops: types.files.EditHashlineOp[] },
 ): Promise<{ path: string; bytes: number; diff: string; content: string }> {
     const { path, ops } = opts;
+    const at = ctx.fns.workspace.target({ host: opts.host, path });
     const before = await ctx.fns.files.read({ path, host: opts.host });
     const hadTrailingNl = before.endsWith("\n");
     const literalOps = ops.filter((op): op is Extract<types.files.EditHashlineOp, { kind: "literal_replace" }> => op.kind === "literal_replace");
@@ -83,8 +84,8 @@ export default async function (
             code: `--- ${path}\n+++ ${path}\n${before}\n---\n${literalContent}`,
             lang: "diff",
         }).catch(() => "");
-        if (!opts.host && typeof ctx.fns.tools?.guardWrite === "function") {
-            await ctx.fns.tools.guardWrite({ path, content: literalContent });
+        if (!at.host && typeof ctx.fns.tools?.guardWrite === "function") {
+            await ctx.fns.tools.guardWrite({ path, content: literalContent, workspace: at.dir });
         }
         const res = await ctx.fns.files.write({ path, host: opts.host, content: literalContent, expectedContent: opts.host ? before : undefined });
         return { path: path, bytes: res.bytes, diff, content: literalContent };
@@ -179,8 +180,8 @@ export default async function (
         code: `--- ${path}\n+++ ${path}\n${before}\n---\n${content}`,
         lang: "diff",
     }).catch(() => "");
-    if (!opts.host && typeof ctx.fns.tools?.guardWrite === "function") {
-        await ctx.fns.tools.guardWrite({ path, content });
+    if (!at.host && typeof ctx.fns.tools?.guardWrite === "function") {
+        await ctx.fns.tools.guardWrite({ path, content, workspace: at.dir });
     }
     const res = await ctx.fns.files.write({ path, host: opts.host, content, expectedContent: opts.host ? before : undefined });
     return { path: path, bytes: res.bytes, diff, content };

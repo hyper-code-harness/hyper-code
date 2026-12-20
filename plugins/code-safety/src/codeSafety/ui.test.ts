@@ -13,6 +13,7 @@ import routeTogglePost from "./$route_toggle_POST";
 import chatBadge from "./$chatbadge_safety";
 import chatCard from "./$chatcard_controls";
 import widget from "./$widget_safety";
+import validateWorkspace from "./validateWorkspace";
 import appManifest from "./$app_code-safety.json";
 import dockManifest from "./$dock_code-safety.json";
 
@@ -243,7 +244,7 @@ function sampleStatus(lastGate: MockGateResult | null = null): MockStatus {
         hasGraph: true,
         failOn: "error",
         dispatchRoots: ["ctx.fns"],
-        guardWrites: true,
+        guardWrites: false,
         lastGate,
     };
 }
@@ -255,7 +256,8 @@ function makeCtx(options: {
     impact?: (opts: Record<string, unknown>) => Promise<MockImpactResult>;
     toggleGuard?: (opts: Record<string, unknown>) => Promise<{ guardWrites: boolean; scanStarted?: boolean; running?: MockRunningGate }>;
     guardWritesSetting?: boolean;
-    sessionList?: () => Promise<Array<{ workspaceDir?: string }>>;
+    sessionList?: () => Promise<Array<{ workspaceDir?: string; workspaceHost?: string }>>;
+    projectList?: () => Promise<Array<{ defaultDir?: string | null; defaultHost?: string }>>;
     createIssue?: (opts: Record<string, unknown>) => Promise<{
         ok: boolean;
         created: boolean;
@@ -300,11 +302,13 @@ function makeCtx(options: {
             settings: {
                 get: async (o?: { key?: string }) => {
                     if (o?.key === "enabled") return true;
-                    return options.guardWritesSetting ?? true;
+                    return options.guardWritesSetting ?? false;
                 },
             },
             ...(options.sessionList ? { session: { list: options.sessionList } } : {}),
+            ...(options.projectList ? { project: { list: options.projectList } } : {}),
             codeSafety: {
+                validateWorkspace: async (o?: { workspace?: string }) => validateWorkspace(ctx as unknown as Context, null, o),
                 ...(options.resolveBin ? { resolveBin: options.resolveBin } : {}),
                 status: options.status ?? (async (o?: { workspace?: string }) => ({
                     ...sampleStatus(options.lastGate ?? null),
@@ -387,6 +391,14 @@ describe("code-safety manifests", () => {
     });
 });
 
+async function expectPage(
+    result: Promise<{ title: string; main: string } | Response>,
+): Promise<{ title: string; main: string }> {
+    const value = await result;
+    expect(value).not.toBeInstanceOf(Response);
+    return value as { title: string; main: string };
+}
+
 describe("$route_GET", () => {
     test("auto-starts gate when Wingbox is available and no cached result exists (never renders 'No gate run yet')", async () => {
         const startCalls: Array<Record<string, unknown>> = [];
@@ -408,7 +420,7 @@ describe("$route_GET", () => {
             },
         });
         const req = new Request("http://127.0.0.1:3010/codeSafety");
-        const page = await routeGet(ctx, null, { req });
+        const page = await expectPage(routeGet(ctx, null, { req }));
 
         expect(startCalls).toEqual([{ workspace: "/tmp/demo-<ws>" }]);
         expect(page.title).toBe("Code Safety");
@@ -438,7 +450,7 @@ describe("$route_GET", () => {
         expect(page.main).toContain('hx-post="/codeSafety/toggle"');
         expect(page.main).toContain('hx-trigger="change delay:250ms"');
         expect(page.main).toContain('type="checkbox"');
-        expect(page.main).toContain("checked");
+        expect(page.main).not.toMatch(/name="enabled"[^>]*checked/);
         expect(page.main).toContain('hx-post="/codeSafety/impact"');
         expect(page.main).toContain("SCANNING");
         expect(page.main).toContain('hx-trigger="every 1s"');
@@ -464,7 +476,7 @@ describe("$route_GET", () => {
                 throw new Error("must not startGate when unavailable");
             },
         });
-        const unavailPage = await routeGet(unavailableCtx, null, { req: new Request("http://127.0.0.1:3010/codeSafety") });
+        const unavailPage = await expectPage(routeGet(unavailableCtx, null, { req: new Request("http://127.0.0.1:3010/codeSafety") }));
         expect(startCalls).toHaveLength(0);
         expect(unavailPage.main).toContain("SETUP REQUIRED");
         expect(unavailPage.main).toContain("Wingbox CLI not detected");
@@ -478,7 +490,7 @@ describe("$route_GET", () => {
                 throw new Error("must not startGate when disabled");
             },
         });
-        const disabledPage = await routeGet(disabledCtx, null, { req: new Request("http://127.0.0.1:3010/codeSafety") });
+        const disabledPage = await expectPage(routeGet(disabledCtx, null, { req: new Request("http://127.0.0.1:3010/codeSafety") }));
         expect(startCalls).toHaveLength(0);
         expect(disabledPage.main).toContain("DISABLED");
         expect(disabledPage.main).toContain("Code Safety is disabled");
@@ -496,7 +508,7 @@ describe("$route_GET", () => {
                 throw new Error("must not auto-start after explicit cancel");
             },
         });
-        const page = await routeGet(ctxCancelledFlag, null, { req: new Request("http://127.0.0.1:3010/codeSafety") });
+        const page = await expectPage(routeGet(ctxCancelledFlag, null, { req: new Request("http://127.0.0.1:3010/codeSafety") }));
         expect(startCalls).toHaveLength(0);
         expect(page.main).toContain('data-tone="neutral">CANCELLED</span>');
         expect(page.main).toContain("Scan cancelled");
@@ -518,7 +530,7 @@ describe("$route_GET", () => {
                 workspace: ws,
             }),
         });
-        const page2 = await routeGet(ctxCancelledResult, null, { req: new Request("http://127.0.0.1:3010/codeSafety") });
+        const page2 = await expectPage(routeGet(ctxCancelledResult, null, { req: new Request("http://127.0.0.1:3010/codeSafety") }));
         expect(page2.main).toContain('data-tone="neutral">CANCELLED</span>');
         expect(page2.main).toContain("Scan cancelled");
         expect(page2.main).not.toContain("Gate execution issue");
@@ -550,7 +562,7 @@ describe("$route_GET", () => {
         const gate = sampleGate();
         const ctx = makeCtx({ lastGate: gate });
         const req = new Request("http://127.0.0.1:3010/codeSafety");
-        const page = await routeGet(ctx, null, { req });
+        const page = await expectPage(routeGet(ctx, null, { req }));
 
         expect(page.main).toContain("SEC001");
         expect(page.main).toContain("ARCH002");
@@ -567,15 +579,23 @@ describe("$route_GET", () => {
         expect(page.main).not.toMatch(/<div id="finding-actions-0"[^>]*hx-/);
     });
 
-    test("renders Write Guard OFF state when status.guardWrites is false", async () => {
-        const ctx = makeCtx({
+    test("renders Write Guard OFF by default and checked when status.guardWrites is true", async () => {
+        const ctxOff = makeCtx({
             status: async () => ({ ...sampleStatus(null), guardWrites: false }),
         });
-        const req = new Request("http://127.0.0.1:3010/codeSafety");
-        const page = await routeGet(ctx, null, { req });
-        expect(page.main).toContain("Write guard");
-        expect(page.main).not.toContain(">OFF<");
-        expect(page.main).not.toMatch(/name="enabled"[^>]*checked/);
+        const pageOff = await routeGet(ctxOff, null, { req: new Request("http://127.0.0.1:3010/codeSafety") });
+        expect(pageOff).not.toBeInstanceOf(Response);
+        const offHtml = (pageOff as { title: string; main: string }).main;
+        expect(offHtml).toContain("Write guard");
+        expect(offHtml).not.toContain(">OFF<");
+        expect(offHtml).not.toMatch(/name="enabled"[^>]*checked/);
+
+        const ctxOn = makeCtx({
+            status: async () => ({ ...sampleStatus(null), guardWrites: true }),
+        });
+        const pageOn = await routeGet(ctxOn, null, { req: new Request("http://127.0.0.1:3010/codeSafety") });
+        expect(pageOn).not.toBeInstanceOf(Response);
+        expect((pageOn as { title: string; main: string }).main).toMatch(/name="enabled"[^>]*checked/);
     });
 
     test("renders workspace switcher pills and live progress card when a scan is running", async () => {
@@ -603,7 +623,7 @@ describe("$route_GET", () => {
         });
 
         const req = new Request(`http://127.0.0.1:3010/codeSafety?workspace=${encodeURIComponent(wsWingbox)}`);
-        const page = await routeGet(ctx, null, { req });
+        const page = await expectPage(routeGet(ctx, null, { req }));
 
         expect(page.main).toContain('<nav aria-label="Workspaces">');
         expect(page.main).toContain(`/codeSafety?workspace=${encodeURIComponent(wsMain)}`);
@@ -765,6 +785,7 @@ describe("$route_toggle_POST", () => {
     test("handles checked checkbox submit -> ON and unchecked form submit -> OFF", async () => {
         const calls: Array<Record<string, unknown>> = [];
         const ctx = makeCtx({
+            sessionList: async () => [{ workspaceDir: "/tmp/wingbox" }],
             toggleGuard: async (opts) => {
                 calls.push(opts);
                 return { guardWrites: Boolean(opts.enabled) };
@@ -819,6 +840,7 @@ describe("$route_toggle_POST", () => {
     test("forwards workspace and appends OOB live progress when toggling ON starts a scan on dashboard", async () => {
         const ws = "/tmp/wingbox";
         const ctx = makeCtx({
+            sessionList: async () => [{ workspaceDir: ws }],
             toggleGuard: async () => ({
                 guardWrites: true,
                 scanStarted: true,
@@ -850,6 +872,7 @@ describe("$route_toggle_POST", () => {
     test("appends OOB live scanning card actions when toggling Write guard ON inside chat card", async () => {
         const ws = "/tmp/chat-toggle-ws";
         const ctx = makeCtx({
+            sessionList: async () => [{ workspaceDir: ws }],
             toggleGuard: async () => ({
                 guardWrites: true,
                 scanStarted: true,
@@ -889,6 +912,7 @@ describe("$route_run_POST", () => {
     test("runs gate synchronously when sync=true and returns escaped findings fragment", async () => {
         const calls: Array<Record<string, unknown>> = [];
         const ctx = makeCtx({
+            sessionList: async () => [{ workspaceDir: "/tmp/repo" }],
             gate: async (opts) => {
                 calls.push(opts);
                 return sampleGate();
@@ -915,6 +939,7 @@ describe("$route_run_POST", () => {
         const gateCalls: Array<Record<string, unknown>> = [];
         const startCalls: Array<Record<string, unknown>> = [];
         const ctx = makeCtx({
+            sessionList: async () => [{ workspaceDir: "/tmp/wingbox" }],
             gate: async (opts) => {
                 gateCalls.push(opts);
                 return sampleGate();
@@ -1044,6 +1069,7 @@ describe("$route_run_POST", () => {
         const ws = "/tmp/card-run-ws";
         const startCalls: Array<Record<string, unknown>> = [];
         const ctx = makeCtx({
+            sessionList: async () => [{ workspaceDir: ws }],
             startGate: async (opts) => {
                 startCalls.push(opts);
                 return {
@@ -1119,6 +1145,7 @@ describe("$route_run_POST", () => {
 
         // Error in startGate on card surface returns re-enabled button and fail status dot.
         const errCtx = makeCtx({
+            sessionList: async () => [{ workspaceDir: ws }],
             startGate: async () => {
                 throw new Error("spawn <err>");
             },
@@ -1502,6 +1529,17 @@ describe("$chatbadge_safety", () => {
             },
         });
         expect(chatBadge.render(cancelledCtx, null, renderCtx)).toBeNull();
+
+        // Default opt-in (guardWrites unset): passive chat badge render NEVER probes Wingbox or starts a gate.
+        const defaultOptInCtx = makeCtx({
+            resolveBin: async () => {
+                throw new Error("must not probe Wingbox on passive render when guardWrites defaults to false");
+            },
+            startGate: async () => {
+                throw new Error("must not startGate on passive render when guardWrites defaults to false");
+            },
+        });
+        expect(chatBadge.render(defaultOptInCtx, null, renderCtx)).toBeNull();
     });
 
     test("hydrates persisted gate result from disk cache after in-memory state reset", () => {
@@ -1719,6 +1757,106 @@ describe("$chatcard_controls", () => {
         expect(cancelledCard.html).toContain('data-state="idle"');
         expect(cancelledCard.html).toContain('title="Last scan cancelled"');
         expect(cancelledCard.html).not.toContain('hx-trigger="every 1s"');
+
+        // Default opt-in (guardWrites unset): passive chat card render renders unchecked toggle and NEVER probes Wingbox or starts a gate.
+        const defaultOptInCardCtx = makeCtx({
+            resolveBin: async () => {
+                throw new Error("must not probe Wingbox on passive chat card render when guardWrites defaults to false");
+            },
+            startGate: async () => {
+                throw new Error("must not startGate on passive chat card render when guardWrites defaults to false");
+            },
+        });
+        const defaultCard = await chatCard.render(defaultOptInCardCtx, null, wingboxCtx);
+        expect(defaultCard.html).not.toMatch(/name="enabled"[^>]*checked/);
+        expect(defaultCard.html).toContain('data-state="idle"');
+        expect(defaultCard.html).not.toContain('hx-trigger="every 1s"');
+    });
+});
+
+describe("HTTP workspace allowlist", () => {
+    test("rejects arbitrary unregistered host paths like /etc and /tmp/unregistered with HTTP 400 on all 6 routes", async () => {
+        const ctx = makeCtx({
+            sessionList: async () => [{ workspaceDir: "/tmp/registered-agent-ws" }],
+            projectList: async () => [{ defaultDir: "/tmp/registered-project-ws", defaultHost: "" }],
+            status: async () => {
+                throw new Error("status must not be called for unregistered workspace");
+            },
+            startGate: async () => {
+                throw new Error("startGate must not be called for unregistered workspace");
+            },
+            gate: async () => {
+                throw new Error("gate must not be called for unregistered workspace");
+            },
+            impact: async () => {
+                throw new Error("impact must not be called for unregistered workspace");
+            },
+            toggleGuard: async () => {
+                throw new Error("toggleGuard must not be called for unregistered workspace");
+            },
+        });
+        (ctx.fns as unknown as { codeSafety: Record<string, unknown> }).codeSafety.cancelGate = async () => {
+            throw new Error("cancelGate must not be called for unregistered workspace");
+        };
+
+        for (const badPath of ["/etc", "/tmp/unregistered"]) {
+            const getRes = await routeGet(ctx, null, {
+                req: new Request(`http://127.0.0.1:3010/codeSafety?workspace=${encodeURIComponent(badPath)}`),
+            });
+            expect(getRes).toBeInstanceOf(Response);
+            expect((getRes as Response).status).toBe(400);
+
+            const runRes = await routeRunPost(ctx, null, {
+                req: new Request("http://127.0.0.1:3010/codeSafety/run", {
+                    method: "POST",
+                    headers: { "content-type": "application/x-www-form-urlencoded" },
+                    body: `workspace=${encodeURIComponent(badPath)}`,
+                }),
+            });
+            expect(runRes.status).toBe(400);
+
+            const impactRes = await routeImpactPost(ctx, null, {
+                req: new Request("http://127.0.0.1:3010/codeSafety/impact", {
+                    method: "POST",
+                    headers: { "content-type": "application/x-www-form-urlencoded" },
+                    body: `target=src/app.ts&workspace=${encodeURIComponent(badPath)}`,
+                }),
+            });
+            expect(impactRes.status).toBe(400);
+
+            const progressRes = await routeProgressGet(ctx, null, {
+                req: new Request(`http://127.0.0.1:3010/codeSafety/progress?workspace=${encodeURIComponent(badPath)}`),
+            });
+            expect(progressRes.status).toBe(400);
+
+            const toggleRes = await routeTogglePost(ctx, null, {
+                req: new Request("http://127.0.0.1:3010/codeSafety/toggle", {
+                    method: "POST",
+                    headers: { "content-type": "application/x-www-form-urlencoded" },
+                    body: `submitted=1&enabled=1&workspace=${encodeURIComponent(badPath)}`,
+                }),
+            });
+            expect(toggleRes.status).toBe(400);
+
+            const cancelRes = await routeCancelPost(ctx, null, {
+                req: new Request("http://127.0.0.1:3010/codeSafety/cancel", {
+                    method: "POST",
+                    headers: { "content-type": "application/x-www-form-urlencoded" },
+                    body: `workspace=${encodeURIComponent(badPath)}`,
+                }),
+            });
+            expect(cancelRes.status).toBe(400);
+        }
+
+        // Registered project workspace is accepted on GET /codeSafety.
+        const projectCtx = makeCtx({
+            projectList: async () => [{ defaultDir: "/tmp/registered-project-ws", defaultHost: "" }],
+        });
+        const okPage = await routeGet(projectCtx, null, {
+            req: new Request(`http://127.0.0.1:3010/codeSafety?workspace=${encodeURIComponent("/tmp/registered-project-ws")}`),
+        });
+        expect(okPage).not.toBeInstanceOf(Response);
+        expect((okPage as { title: string; main: string }).title).toBe("Code Safety");
     });
 });
 

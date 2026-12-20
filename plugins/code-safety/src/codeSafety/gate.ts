@@ -245,7 +245,7 @@ async function runCli(
         const settled = await Promise.race([runPromise, stopPromise]);
         if (timer) clearTimeout(timer);
         if (cancelSignal && onCancel) cancelSignal.removeEventListener("abort", onCancel);
-        if (settled.kind === "cancelled" || cancelled) {
+        if (settled.kind === "cancelled" || cancelled || cancelSignal?.aborted) {
             void runPromise.catch(() => {
                 // Ignore late cleanup rejections after cancel.
             });
@@ -375,7 +375,16 @@ function cacheResult(
     ctx: Context,
     result: types.codeSafety.GateResult,
     shouldCache: boolean,
+    cancelSignal?: AbortSignal,
 ): types.codeSafety.GateResult {
+    if (cancelSignal?.aborted) {
+        return {
+            ...result,
+            ok: false,
+            status: "cancelled",
+            error: "Wingbox scan cancelled.",
+        };
+    }
     if (shouldCache && !isCancelledLike(result)) {
         const st = ((ctx.state.codeSafety ??= {}) as types.codeSafety.State);
         hydrateCache(ctx, st);
@@ -515,7 +524,7 @@ export default async function (
                 deadCount: null,
                 exitCode: null,
                 error: "Code Safety plugin is disabled (codeSafety.enabled = false).",
-            }, shouldCache);
+            }, shouldCache, cancelController.signal);
         }
 
         const bin = await ctx.fns.codeSafety.resolveBin({});
@@ -537,7 +546,7 @@ export default async function (
                 deadCount: null,
                 exitCode: null,
                 error: bin.error ?? "Wingbox binary not found.",
-            }, shouldCache);
+            }, shouldCache, cancelController.signal);
         }
 
         const args: string[] = ["gate"];
@@ -562,7 +571,7 @@ export default async function (
             cancelController.signal,
         );
 
-        if (run.cancelled) {
+        if (run.cancelled || cancelController.signal.aborted) {
             return {
                 ok: false,
                 status: "cancelled",
@@ -601,7 +610,7 @@ export default async function (
                 deadCount: null,
                 exitCode: run.exitCode,
                 error: run.error,
-            }, shouldCache);
+            }, shouldCache, cancelController.signal);
         }
 
         const parsed = extractJsonObject(run.stdout) as RawGatePayload | null;
@@ -624,7 +633,7 @@ export default async function (
                 deadCount: null,
                 exitCode: run.exitCode,
                 error: detail,
-            }, shouldCache);
+            }, shouldCache, cancelController.signal);
         }
 
         const rawFindings = Array.isArray(parsed.findings) ? (parsed.findings as RawFinding[]) : [];
@@ -695,7 +704,27 @@ export default async function (
             if (opts?.includeQuality) {
                 if (tracker) tracker.stage = "Running Wingbox checks...";
                 const qArgs = ["quality", ...scopedFiles, "--root", workspace, "--format", "json", "--no-refresh"];
-                const qRun = await runCli(bin.cmd, qArgs, spawnEnv, timeoutMs);
+                const qRun = await runCli(bin.cmd, qArgs, spawnEnv, timeoutMs, undefined, cancelController.signal);
+                if (qRun.cancelled || cancelController.signal.aborted) {
+                    return {
+                        ok: false,
+                        status: "cancelled",
+                        workspace,
+                        ranAt: new Date().toISOString(),
+                        elapsedMs: Date.now() - startedAt,
+                        failOn,
+                        base,
+                        checksRun: [],
+                        checkedFiles: 0,
+                        counts: { total: 0, error: 0, warning: 0, info: 0 },
+                        findingsByFamily: {},
+                        findings: [],
+                        quality: null,
+                        deadCount: null,
+                        exitCode: qRun.exitCode,
+                        error: qRun.error ?? "Wingbox scan cancelled.",
+                    };
+                }
                 const qJson = extractJsonObject(qRun.stdout) as RawQualityPayload | null;
                 if (qJson?.summary) {
                     quality = {
@@ -708,7 +737,27 @@ export default async function (
             if (opts?.includeDead) {
                 if (tracker) tracker.stage = "Running Wingbox checks...";
                 const dArgs = ["dead", ...scopedFiles, "--root", workspace, "--format", "json", "--no-refresh"];
-                const dRun = await runCli(bin.cmd, dArgs, spawnEnv, timeoutMs);
+                const dRun = await runCli(bin.cmd, dArgs, spawnEnv, timeoutMs, undefined, cancelController.signal);
+                if (dRun.cancelled || cancelController.signal.aborted) {
+                    return {
+                        ok: false,
+                        status: "cancelled",
+                        workspace,
+                        ranAt: new Date().toISOString(),
+                        elapsedMs: Date.now() - startedAt,
+                        failOn,
+                        base,
+                        checksRun: [],
+                        checkedFiles: 0,
+                        counts: { total: 0, error: 0, warning: 0, info: 0 },
+                        findingsByFamily: {},
+                        findings: [],
+                        quality: null,
+                        deadCount: null,
+                        exitCode: dRun.exitCode,
+                        error: dRun.error ?? "Wingbox scan cancelled.",
+                    };
+                }
                 const dJson = extractJsonObject(dRun.stdout) as RawDeadPayload | null;
                 if (dJson?.summary && typeof dJson.summary.dead_count === "number") {
                     deadCount = dJson.summary.dead_count;
@@ -737,7 +786,7 @@ export default async function (
             deadCount,
             exitCode: run.exitCode,
             ...(error ? { error } : {}),
-        }, shouldCache);
+        }, shouldCache, cancelController.signal);
     } finally {
         if (st.cancelByWorkspace?.[workspace] === cancelRun) {
             delete st.cancelByWorkspace[workspace];

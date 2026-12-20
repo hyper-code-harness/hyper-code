@@ -20,7 +20,7 @@ Integrates the local [Wingbox](https://wingbox.dev) CLI with Hyper for determini
 3. **Inspect blast radius and callers** before changing a file or symbol with `codeSafety.impact({ target, workspace?, depth? })`. Supports configured `codeSafety.dispatchRoots` prefixes (default `ctx.fns`).
 4. **Validate candidate edits before writing** with `codeSafety.checkEdit({ path, content, workspace? })`. Runs workspace containment verification, `Bun.Transpiler` syntax checking for JS/JSX/TS/TSX, Hyper `code.rules` when available, and Wingbox gate checks when a workspace graph exists.
 5. **Track and investigate findings** with `codeSafety.createIssue(...)` (deduplicated Hyper Issues) and `codeSafety.investigate(...)` (launches a workspace-scoped Hyper agent with a concrete remediation prompt).
-6. **Toggle write guarding** with `codeSafety.toggleGuard({ enabled? })` (`codeSafety.guardWrites`, default `true`), controlling pre-write checks and `agent.promptAugment` guidance.
+6. **Toggle write guarding** with `codeSafety.toggleGuard({ enabled? })` (`codeSafety.guardWrites`, default `false`), controlling pre-write checks and `agent.promptAugment` guidance.
 
 ## Safety Boundaries
 

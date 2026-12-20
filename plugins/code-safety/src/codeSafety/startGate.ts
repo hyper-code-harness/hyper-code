@@ -121,11 +121,13 @@ export default async function (
             }))
             .then((result) => {
                 const cur = (ctx.state.codeSafety as types.codeSafety.State | undefined);
+                const active = cur?.runningByWorkspace?.[workspace];
                 if (
                     cur
                     && result
                     && typeof result === "object"
                     && result.status !== "cancelled"
+                    && (!active || active === running)
                     && !cur.cancelledByWorkspace?.[workspace]
                     && !cur.byWorkspace?.[workspace]
                 ) {
@@ -135,7 +137,8 @@ export default async function (
             })
             .catch((err: unknown) => {
                 const cur = (ctx.state.codeSafety as types.codeSafety.State | undefined);
-                if (cur && !cur.cancelledByWorkspace?.[workspace]) {
+                const active = cur?.runningByWorkspace?.[workspace];
+                if (cur && (!active || active === running) && !cur.cancelledByWorkspace?.[workspace]) {
                     const msg = err instanceof Error ? err.message : String(err);
                     const fallback: types.codeSafety.GateResult = {
                         ok: false,

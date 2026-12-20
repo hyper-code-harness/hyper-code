@@ -19,7 +19,31 @@ export default async function (
     const fields = await parseRequestFields(opts.req);
 
     const target = (fields.target ?? url.searchParams.get("target") ?? "").trim();
-    const workspace = (fields.workspace ?? url.searchParams.get("workspace") ?? "").trim();
+    const rawWorkspace = (fields.workspace ?? url.searchParams.get("workspace") ?? "").trim();
+    let workspace = "";
+    if (rawWorkspace) {
+        const validateFn = (ctx.fns.codeSafety as {
+            validateWorkspace?: (o: { workspace?: string }) => Promise<{ ok: boolean; workspace: string; error?: string }>;
+        })?.validateWorkspace;
+        const check = typeof validateFn === "function"
+            ? await validateFn({ workspace: rawWorkspace })
+            : { ok: false, workspace: "", error: "Workspace validation unavailable." };
+        if (!check.ok) {
+            return new Response(
+                w.empty({
+                    title: "Invalid workspace",
+                    icon: "warning",
+                    hint: check.error ?? "Workspace is not registered in Hyper.",
+                    tone: "danger",
+                }),
+                {
+                    status: 400,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                },
+            );
+        }
+        workspace = check.workspace;
+    }
     const rawDepth = (fields.depth ?? url.searchParams.get("depth") ?? "").trim();
     const parsedDepth = rawDepth ? Number(rawDepth) : Number.NaN;
     const depth = Number.isInteger(parsedDepth) && parsedDepth >= 1 && parsedDepth <= 10

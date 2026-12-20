@@ -95,7 +95,9 @@ export default {
         );
         const gate = isCancelledLike(rawGate) ? null : rawGate;
 
-        let guardWrites = true;
+        let guardWrites = ctx.env?.CODE_SAFETY_GUARD_WRITES === undefined
+            ? false
+            : ctx.env.CODE_SAFETY_GUARD_WRITES !== "false" && ctx.env.CODE_SAFETY_GUARD_WRITES !== "0";
         let enabled = state.lastMeta?.enabled
             ?? (ctx.env?.CODE_SAFETY_ENABLED === undefined
                 ? true
@@ -111,8 +113,8 @@ export default {
                 if (typeof rawEnabled === "boolean") enabled = rawEnabled;
             }
         } catch {
-            // Best-effort settings read for chat panel toggle; default ON.
-            guardWrites = true;
+            // Best-effort settings read for chat panel toggle; default OFF.
+            guardWrites = false;
         }
         state.guardWrites = guardWrites;
 

@@ -22,7 +22,31 @@ export default async function (
     const url = new URL(opts.req.url);
     const fields = await parseRequestFields(opts.req);
 
-    const workspace = (fields.workspace ?? url.searchParams.get("workspace") ?? "").trim();
+    const rawWorkspace = (fields.workspace ?? url.searchParams.get("workspace") ?? "").trim();
+    let workspace = "";
+    if (rawWorkspace) {
+        const validateFn = (ctx.fns.codeSafety as {
+            validateWorkspace?: (o: { workspace?: string }) => Promise<{ ok: boolean; workspace: string; error?: string }>;
+        })?.validateWorkspace;
+        const check = typeof validateFn === "function"
+            ? await validateFn({ workspace: rawWorkspace })
+            : { ok: false, workspace: "", error: "Workspace validation unavailable." };
+        if (!check.ok) {
+            return new Response(
+                w.empty({
+                    title: "Invalid workspace",
+                    icon: "warning",
+                    hint: check.error ?? "Workspace is not registered in Hyper.",
+                    tone: "danger",
+                }),
+                {
+                    status: 400,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                },
+            );
+        }
+        workspace = check.workspace;
+    }
     const base = (fields.base ?? url.searchParams.get("base") ?? "").trim();
     const rawChecks = (fields.checks ?? url.searchParams.get("checks") ?? "").trim();
     const checks = rawChecks

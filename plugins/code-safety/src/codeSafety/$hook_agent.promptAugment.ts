@@ -37,7 +37,7 @@ export default async function (
 ): Promise<string> {
     const enabled = await readBoolSetting(ctx, "enabled", "CODE_SAFETY_ENABLED", true);
     if (!enabled) return "";
-    const guardWrites = await readBoolSetting(ctx, "guardWrites", "CODE_SAFETY_GUARD_WRITES", true);
+    const guardWrites = await readBoolSetting(ctx, "guardWrites", "CODE_SAFETY_GUARD_WRITES", false);
     if (!guardWrites) return "";
     return [
         "## Code Safety (Wingbox Write Guard)",

@@ -19,7 +19,31 @@ export default async function (
 ): Promise<Response> {
     const url = new URL(opts.req.url);
     const fields = await parseRequestFields(opts.req);
-    const requestedWorkspace = (fields.workspace ?? url.searchParams.get("workspace") ?? "").trim();
+    const rawRequestedWorkspace = (fields.workspace ?? url.searchParams.get("workspace") ?? "").trim();
+    let requestedWorkspace = "";
+    if (rawRequestedWorkspace) {
+        const validateFn = (ctx.fns.codeSafety as {
+            validateWorkspace?: (o: { workspace?: string }) => Promise<{ ok: boolean; workspace: string; error?: string }>;
+        })?.validateWorkspace;
+        const check = typeof validateFn === "function"
+            ? await validateFn({ workspace: rawRequestedWorkspace })
+            : { ok: false, workspace: "", error: "Workspace validation unavailable." };
+        if (!check.ok) {
+            return new Response(
+                ctx.fns.w.empty({
+                    title: "Invalid workspace",
+                    icon: "warning",
+                    hint: check.error ?? "Workspace is not registered in Hyper.",
+                    tone: "danger",
+                }),
+                {
+                    status: 400,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                },
+            );
+        }
+        requestedWorkspace = check.workspace;
+    }
     const workspace = resolveWorkspace(ctx, requestedWorkspace || undefined);
 
     const cancelFn = (ctx.fns.codeSafety as {

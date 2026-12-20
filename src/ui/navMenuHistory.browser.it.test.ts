@@ -45,6 +45,7 @@ const state = `(() => ({ url: location.pathname, main: (document.getElementById(
 
 test.skipIf(!hasTestChrome())("menu → two pages → Back → Back → Forward → Forward: the address and #main agree at every step", async () => {
     const [start, first, second] = ids;
+    if (start === undefined || first === undefined || second === undefined) throw new Error("beforeAll created fewer than 3 agents");
     const tab = await openTab(`http://127.0.0.1:${server!.port}/agent/${start}`);
     const until = async (want: string) => {
         for (let i = 0; i < 100; i++) {

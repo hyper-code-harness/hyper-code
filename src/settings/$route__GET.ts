@@ -1,3 +1,19 @@
+type LoginState = {
+    status?: string;
+    verificationUri?: string;
+    verificationUriComplete?: string;
+    userCode?: string;
+    error?: string;
+} | undefined;
+
+type ProviderKeyRow = {
+    slug: string;
+    label: string;
+    key: string;
+    set: boolean;
+    hint: string;
+};
+
 /** Handles the HTTP route  GET endpoint. */
 export default async function (ctx: Context, _session: Session | null, _opts: {
         /** Incoming HTTP request. */ req: Request;
@@ -6,137 +22,202 @@ export default async function (ctx: Context, _session: Session | null, _opts: {
         ctx.fns.settings.status({}),
         ctx.fns.llm.listAccounts({ provider: "claude-code" }).catch(() => []),
     ]);
-    const kc = (ctx.state as any).settings?.kimi;
-    const cx = (ctx.state as any).settings?.codex;
+    const settingsState = (ctx.state as { settings?: { kimi?: LoginState; codex?: LoginState } }).settings;
+    const kc = settingsState?.kimi;
+    const cx = settingsState?.codex;
     const expHuman = (e: number | null) =>
         e ? `${Math.max(0, e - Math.floor(Date.now() / 1000))}s left` : "—";
-    const claudeAccounts = listedClaude.filter(
-        (a) => a.provider === "claude-code" || a.provider === "anthropic-oauth",
-    );
-    const claudeConnected = claudeAccounts.length > 0 || s.anthropicOAuth.connected;
-    const claudeNeedsReconnect = claudeAccounts.length > 0
-        ? claudeAccounts.every((a) => a.needsReconnect)
-        : s.anthropicOAuth.needsReconnect;
-    const claudeStatusText = !claudeConnected
-        ? "— not logged in"
-        : claudeNeedsReconnect
-            ? "— reconnect required"
-            : "✓ logged in";
-    const claudeSummary = claudeAccounts.length > 0
-        ? (claudeAccounts.length === 1
-            ? formatClaudeAccount(claudeAccounts[0]!, false)
-            : `${claudeAccounts.length} accounts · ${claudeAccounts.map((a) => formatClaudeAccount(a, !claudeNeedsReconnect)).join(", ")}`)
-        : s.anthropicOAuth.connected
-            ? (s.anthropicOAuth.expiresAt ? expHuman(Math.floor(s.anthropicOAuth.expiresAt / 1000)) : "Claude managed")
-            : s.anthropicOAuth.loginStatus === "pending"
-                ? "login pending"
-                : "";
-    const claudeErrorBox = s.anthropicOAuth.loginStatus === "failed" && s.anthropicOAuth.error
-        ? `<div class="rounded border border-error/30 bg-error/10 px-4 py-3 text-sm text-error mt-3">login failed: ${esc(s.anthropicOAuth.error)}</div>`
-        : "";
 
-    const envRow = (label: string, key: string, set: boolean, hint = "") => `
-<form method="POST" action="/settings/env" class="flex flex-wrap items-center gap-2 py-2 border-b border-base-200">
-  <input type="hidden" name="key" value="${key}">
-  <span class="w-32 shrink-0 text-sm font-mono text-muted">${esc(label)}</span>
-  <input type="password" name="value" placeholder="${set ? "(set — paste to replace)" : "paste key"}"
-    class="min-w-40 flex-1 px-2 py-1 text-xs font-mono border border-base-300 rounded bg-base-100">
-  <span class="text-xs ${set ? "text-success" : "text-faint"}">${set ? "✓ set" : "—"}</span>
-  ${ctx.fns.w.button({ label: 'save', size: "sm", submit: true, marks: { action: 'save-env' } })}
-  ${hint ? `<span class="basis-full text-xs text-faint sm:basis-auto">${esc(hint)}</span>` : ""}
+    const esc = (v: unknown): string => ctx.fns.w.escape({ text: v });
+    const code = (text: string): string => `<code class="settings-code">${esc(text)}</code>`;
+
+    const envRow = (row: ProviderKeyRow): string => {
+        const inputId = `env-key-${row.slug}`;
+        const labelId = `env-label-${row.slug}`;
+        const hintId = `env-hint-${row.slug}`;
+        const saveBtn = ctx.fns.w.button({
+            label: "Save",
+            submit: true,
+            marks: { action: "save-env", id: row.key },
+            attrs: { "aria-label": `Save ${row.label} API key` },
+        });
+        const clearBtn = row.set
+            ? ctx.fns.w.button({
+                label: "Clear",
+                tone: "ghost",
+                submit: { name: "clear", value: "1" },
+                marks: { action: "clear-env", id: row.key },
+                attrs: { "aria-label": `Clear ${row.label} API key` },
+            })
+            : "";
+        return `<form method="POST" action="/settings/env" class="settings-key-row" data-provider="${esc(row.slug)}" aria-labelledby="${esc(labelId)}">
+  <input type="hidden" name="key" value="${esc(row.key)}">
+  <div class="settings-key-meta">
+    <label id="${esc(labelId)}" for="${esc(inputId)}" class="settings-key-label">${esc(row.label)}</label>
+    ${row.hint ? `<span id="${esc(hintId)}" class="settings-key-prefix">${esc(row.hint)}</span>` : ""}
+  </div>
+  <input class="w-input settings-key-field" data-width="fill" ${ctx.fns.w.marks({ field: "value" })} id="${esc(inputId)}" name="value" type="password" value="" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="${row.set ? "Paste new key to replace" : "Paste API key"}"${row.hint ? ` aria-describedby="${esc(hintId)}"` : ""}>
+  <span class="settings-key-status" data-status="${row.set ? "set" : "unset"}">${ctx.fns.w.dot({ state: row.set ? "done" : "idle", label: row.set ? "Set" : "Not set" })}</span>
+  <div class="settings-key-actions">${saveBtn}${clearBtn}</div>
 </form>`;
+    };
 
-    const loginBox = (state: any, host: string): string => {
+    const safeVerificationUrl = (raw: string | undefined): string | null => {
+        if (!raw) return null;
+        const checked = ctx.fns.w.safeUrl({ url: raw });
+        return checked && /^https?:\/\//i.test(checked) ? checked : null;
+    };
+
+    const loginBox = (state: LoginState, host: string): string => {
         if (state?.status === "pending" && state.verificationUri && state.userCode) {
-            const url = state.verificationUriComplete ?? state.verificationUri;
-            return `<div class="rounded border border-info/30 bg-info/10 px-4 py-3 text-sm mt-3">
-  <div class="font-semibold mb-1">Authorize on ${esc(host)}</div>
-  <div class="mb-2">Open <a class="text-info underline" target="_blank" href="${esc(url)}">${esc(url)}</a> and enter code <code class="px-1 bg-base-100 border rounded font-mono">${esc(state.userCode)}</code>.</div>
-  <div class="text-xs text-subtle">Polling — page auto-refreshes.</div>
+            const url = safeVerificationUrl(state.verificationUriComplete) ?? safeVerificationUrl(state.verificationUri);
+            const body = url
+                ? `Open <a class="w-link" target="_blank" rel="noopener noreferrer" href="${esc(url)}">${esc(url)}</a> and enter code ${code(state.userCode)}.`
+                : `Enter code ${code(state.userCode)} on ${esc(host)}.`;
+            return `<div class="settings-notice" data-tone="info" role="status">
+  <p class="settings-notice-title">Authorize on ${esc(host)}</p>
+  <p class="settings-notice-body">${body}</p>
+  <p class="settings-notice-meta">Polling — page auto-refreshes.</p>
 </div>
 <script>setTimeout(() => location.reload(), 3000);</script>`;
         }
         if (state?.status === "failed") {
-            return `<div class="rounded border border-error/30 bg-error/10 px-4 py-3 text-sm text-error mt-3">login failed: ${esc(state.error ?? "")}</div>`;
+            return `<div class="settings-notice" data-tone="danger" role="alert">Login failed: ${esc(state.error ?? "")}</div>`;
         }
         if (state?.status === "expired") {
-            return `<div class="rounded border border-warning/30 bg-warning/10 px-4 py-3 text-sm mt-3">device code expired — start again.</div>`;
+            return `<div class="settings-notice" data-tone="warning" role="status">Device code expired — start again.</div>`;
         }
         return "";
     };
 
-    const main = `<div class="flex-1 overflow-y-auto">
-<div class="max-w-3xl mx-auto px-6 py-6 space-y-6">
-  <h1 class="text-xl font-semibold text-muted">Settings</h1>
+    const claudeAccounts = listedClaude.filter(a => a.provider === "claude-code" || a.provider === "anthropic-oauth");
+    const claudeConnected = claudeAccounts.length > 0 || s.anthropicOAuth.connected;
+    const claudePending = s.anthropicOAuth.loginStatus === "pending";
+    const claudeNeedsReconnect = claudeAccounts.length > 0
+        ? claudeAccounts.every(a => a.needsReconnect)
+        : s.anthropicOAuth.needsReconnect;
+    const claudeDot = claudeConnected
+        ? (claudeNeedsReconnect
+            ? { state: "warning" as const, label: "Reconnect required" }
+            : { state: "done" as const, label: "Logged in" })
+        : claudePending
+            ? { state: "running" as const, label: "Login pending" }
+            : { state: "idle" as const, label: "Not logged in" };
+    const claudeAccountsText = claudeAccounts.length === 0
+        ? (s.anthropicOAuth.connected
+            ? (s.anthropicOAuth.expiresAt ? expHuman(Math.floor(s.anthropicOAuth.expiresAt / 1000)) : "Claude managed")
+            : "")
+        : claudeAccounts.length === 1
+            ? formatClaudeAccount(claudeAccounts[0]!, false)
+            : `${claudeAccounts.length} accounts · ${claudeAccounts.map(a => formatClaudeAccount(a, !claudeNeedsReconnect)).join(", ")}`;
+    // The dot already says "Login pending" when nothing is connected; beside an existing account the pending login is added to the summary.
+    const claudeMeta = [claudeAccountsText, claudePending && claudeConnected ? "login pending" : ""].filter(Boolean).join(" · ");
+    const claudeErrorBox = s.anthropicOAuth.loginStatus === "failed" && s.anthropicOAuth.error
+        ? `<div class="settings-notice" data-tone="danger" role="alert">Login failed: ${esc(s.anthropicOAuth.error)}</div>`
+        : "";
 
-  <section>
-    <h2 class="text-sm font-semibold text-muted mb-2">API keys (provider-prefixed models)</h2>
-    <p class="text-xs text-subtle mb-2">Saved into <code>.env</code> and applied to the running process.</p>
-    ${envRow("OpenAI", "OPENAI_API_KEY", s.openai.set, "openai:gpt-…")}
-    ${envRow("Anthropic", "ANTHROPIC_API_KEY", s.anthropic.set, "anthropic:claude-…")}
-    ${envRow("Kimi (Moonshot)", "KIMI_API_KEY", s.kimi.set, "kimi:kimi-k2-…")}
-    ${envRow("Groq", "GROQ_API_KEY", s.groq.set, "groq:llama-…")}
-    ${envRow("OpenRouter", "OPENROUTER_API_KEY", s.openrouter.set, "openrouter:…")}
-  </section>
+    const providerRows: ProviderKeyRow[] = [
+        { slug: "openai", label: "OpenAI", key: "OPENAI_API_KEY", set: s.openai.set, hint: "openai:gpt-…" },
+        { slug: "anthropic", label: "Anthropic", key: "ANTHROPIC_API_KEY", set: s.anthropic.set, hint: "anthropic:claude-…" },
+        { slug: "kimi", label: "Kimi (Moonshot)", key: "KIMI_API_KEY", set: s.kimi.set, hint: "kimi:kimi-k2-…" },
+        { slug: "groq", label: "Groq", key: "GROQ_API_KEY", set: s.groq.set, hint: "groq:llama-…" },
+        { slug: "openrouter", label: "OpenRouter", key: "OPENROUTER_API_KEY", set: s.openrouter.set, hint: "openrouter:…" },
+    ];
 
-  <section>
-    <h2 class="text-sm font-semibold text-muted mb-2">Kimi coding subscription <span class="font-mono text-xs text-faint">(kimi-coding:…)</span></h2>
-    <p class="text-xs text-subtle mb-2">OAuth device flow — same credential file that <code>kimi</code> CLI uses (<code>~/.kimi/credentials/kimi-code.json</code>). Access tokens auto-refresh.</p>
-    <div class="flex items-center gap-3 py-2 border-b border-base-200">
-      <span class="text-sm">${s.kimiCoding.loggedIn ? "✓ logged in" : "— not logged in"}</span>
-      <span class="text-xs text-faint font-mono">${s.kimiCoding.loggedIn ? expHuman(s.kimiCoding.expSec) : ""}</span>
-      <span class="flex-1"></span>
-      <form method="POST" action="/settings/kimi/login" class="inline">
-        ${ctx.fns.w.button({ label: s.kimiCoding.loggedIn ? 're-login' : 'login', size: "sm", submit: true, marks: { action: 'kimi-login' } })}
-      </form>
-      ${s.kimiCoding.loggedIn ? `<form method="POST" action="/settings/kimi/logout" class="inline">
-        ${ctx.fns.w.button({ label: 'logout', size: "sm", submit: true, marks: { action: 'logout' } })}
-      </form>` : ""}
-    </div>
-    ${loginBox(kc, "auth.kimi.com")}
-  </section>
+    const apiKeysSection = `<section class="settings-section">
+  ${ctx.fns.w.heading({
+      title: "API keys (provider-prefixed models)",
+      meta: `Saved into ${code(".env")} and applied to the running process.`,
+  })}
+  ${ctx.fns.w.card({
+      flush: true,
+      body: `<div class="settings-keys-wrap"><div class="settings-keys" data-settings-keys>${providerRows.map(envRow).join("\n")}</div></div>`,
+  })}
+</section>`;
 
-  <section>
-    <h2 class="text-sm font-semibold text-muted mb-2">Codex (ChatGPT subscription)</h2>
-    <p class="text-xs text-subtle mb-2">Spawns <code>codex login --device-auth</code>; tokens land in <code>~/.codex/auth.json</code> (same file the <code>codex</code> CLI uses).</p>
-    <p class="text-xs text-subtle mb-2">Once logged in, create new agents with model prefix <code>codex:</code> (e.g. <code>codex:gpt-5.4</code>) — they hit <code>chatgpt.com/backend-api/codex</code> through your subscription, no per-token billing. The dropdown on <a href="/agent/new" class="underline">+ new</a> picks up codex models from the <code>/codex/models</code> whitelist. Note: <code>openai:</code> models (standard <code>api.openai.com</code>) still need a separate platform-key.</p>
-    <div class="flex items-center gap-3 py-2 border-b border-base-200">
-      <span class="text-sm">${s.codex.loggedIn ? "✓ logged in" : "— not logged in"}</span>
-      <span class="text-xs text-faint font-mono">${s.codex.email ? esc(s.codex.email) + " · " + expHuman(s.codex.expSec) : ""}</span>
-      <span class="flex-1"></span>
-      <form method="POST" action="/settings/codex/login" class="inline">
-        ${ctx.fns.w.button({ label: s.codex.loggedIn ? 're-login' : 'login', size: "sm", submit: true, marks: { action: 'codex-login' } })}
-      </form>
-      ${s.codex.loggedIn ? `<form method="POST" action="/settings/codex/logout" class="inline">
-        ${ctx.fns.w.button({ label: 'logout', size: "sm", submit: true, marks: { action: 'logout' } })}
-      </form>` : ""}
-    </div>
-    ${loginBox(cx, "auth.openai.com")}
-  </section>
-
-  <section>
-    <h2 class="text-sm font-semibold text-muted mb-2">Claude (Claude Code subscription) <span class="font-mono text-xs text-faint">(claude-code:… / anthropic-oauth:…)</span></h2>
-    <p class="text-xs text-subtle mb-2">Uses your Claude Pro or Max subscription via <code>claude</code> CLI credentials (Keychain) or managed Anthropic OAuth. Agents use <code>claude-code:</code> or <code>anthropic-oauth:</code> model prefixes — no per-token API billing. Note: <code>anthropic:</code> models still need an Anthropic API key above. Manage accounts and quotas on <a href="/llms" class="underline">LLMs</a>.</p>
-    <div class="flex items-center gap-3 py-2 border-b border-base-200">
-      <span class="text-sm">${claudeStatusText}</span>
-      <span class="text-xs text-faint font-mono">${esc(claudeSummary)}</span>
-      <span class="flex-1"></span>
-      ${ctx.fns.w.button({ label: claudeConnected ? "manage in LLMs" : "connect in LLMs", size: "sm", action: { href: "/llms" }, marks: { action: "claude-manage" } })}
-    </div>
-    ${claudeErrorBox}
-  </section>
-</div>
+    const kimiBody = `<div class="settings-sub-row">
+  <div class="settings-sub-status" data-status="${s.kimiCoding.loggedIn ? "connected" : "disconnected"}">
+    ${ctx.fns.w.dot({ state: s.kimiCoding.loggedIn ? "done" : "idle", label: s.kimiCoding.loggedIn ? "Logged in" : "Not logged in" })}
+    ${s.kimiCoding.loggedIn ? `<span class="settings-sub-meta">${esc(expHuman(s.kimiCoding.expSec))}</span>` : ""}
+  </div>
+  <div class="settings-sub-actions">
+    <form method="POST" action="/settings/kimi/login" class="settings-inline-form">
+      ${ctx.fns.w.button({ label: s.kimiCoding.loggedIn ? "Re-login" : "Log in", submit: true, marks: { action: "kimi-login" } })}
+    </form>
+    ${s.kimiCoding.loggedIn ? `<form method="POST" action="/settings/kimi/logout" class="settings-inline-form">
+      ${ctx.fns.w.button({ label: "Log out", tone: "ghost", submit: true, marks: { action: "logout" } })}
+    </form>` : ""}
+  </div>
 </div>`;
+
+    const kimiSection = `<section class="settings-section">
+  ${ctx.fns.w.heading({
+      title: "Kimi coding subscription",
+      meta: `Prefix ${code("kimi-coding:…")} · OAuth device flow using ${code("~/.kimi/credentials/kimi-code.json")}. Access tokens auto-refresh.`,
+  })}
+  ${ctx.fns.w.card({ flush: true, body: kimiBody })}
+  ${loginBox(kc, "auth.kimi.com")}
+</section>`;
+
+    const codexBody = `<div class="settings-sub-row">
+  <div class="settings-sub-status" data-status="${s.codex.loggedIn ? "connected" : "disconnected"}">
+    ${ctx.fns.w.dot({ state: s.codex.loggedIn ? "done" : "idle", label: s.codex.loggedIn ? "Logged in" : "Not logged in" })}
+    ${s.codex.email ? `<span class="settings-sub-meta">${esc(s.codex.email)} · ${esc(expHuman(s.codex.expSec))}</span>` : ""}
+  </div>
+  <div class="settings-sub-actions">
+    <form method="POST" action="/settings/codex/login" class="settings-inline-form">
+      ${ctx.fns.w.button({ label: s.codex.loggedIn ? "Re-login" : "Log in", submit: true, marks: { action: "codex-login" } })}
+    </form>
+    ${s.codex.loggedIn ? `<form method="POST" action="/settings/codex/logout" class="settings-inline-form">
+      ${ctx.fns.w.button({ label: "Log out", tone: "ghost", submit: true, marks: { action: "logout" } })}
+    </form>` : ""}
+  </div>
+</div>
+<p class="settings-sub-note">Once logged in, create new agents with model prefix ${code("codex:")} (e.g. ${code("codex:gpt-5.4")}) — they hit ${code("chatgpt.com/backend-api/codex")} through your subscription, no per-token billing. The dropdown on <a href="/agent/new" class="w-link">+ new</a> picks up codex models from the ${code("/codex/models")} whitelist. Note: ${code("openai:")} models (standard ${code("api.openai.com")}) still need a separate platform key.</p>`;
+
+    const codexSection = `<section class="settings-section">
+  ${ctx.fns.w.heading({
+      title: "Codex (ChatGPT subscription)",
+      meta: `Spawns ${code("codex login --device-auth")}; tokens land in ${code("~/.codex/auth.json")} (same file the ${code("codex")} CLI uses).`,
+  })}
+  ${ctx.fns.w.card({ flush: true, body: codexBody })}
+  ${loginBox(cx, "auth.openai.com")}
+</section>`;
+
+    const claudeBody = `<div class="settings-sub-row">
+  <div class="settings-sub-status" data-status="${claudeConnected && !claudeNeedsReconnect ? "connected" : "disconnected"}">
+    ${ctx.fns.w.dot(claudeDot)}
+    ${claudeMeta ? `<span class="settings-sub-meta">${esc(claudeMeta)}</span>` : ""}
+  </div>
+  <div class="settings-sub-actions">
+    ${ctx.fns.w.button({ label: claudeConnected ? "Manage in LLMs" : "Connect in LLMs", action: { href: "/llms" }, marks: { action: "claude-manage" } })}
+  </div>
+</div>
+<p class="settings-sub-note">Uses your Claude Pro or Max subscription through ${code("claude")} CLI credentials (Keychain) or managed Anthropic OAuth. Agents use the ${code("claude-code:")} or ${code("anthropic-oauth:")} model prefix — no per-token API billing. Note: ${code("anthropic:")} models still need an ${code("ANTHROPIC_API_KEY")} above.</p>`;
+
+    const claudeSection = `<section class="settings-section">
+  ${ctx.fns.w.heading({
+      title: "Claude (Claude Code subscription)",
+      meta: `Prefix ${code("claude-code:…")} / ${code("anthropic-oauth:…")} · accounts are managed on the LLMs page.`,
+  })}
+  ${ctx.fns.w.card({ flush: true, body: claudeBody })}
+  ${claudeErrorBox}
+</section>`;
+
+    const main = ctx.fns.w.page({
+        page: "settings",
+        title: "Settings",
+        body: `<div class="settings-sections">
+${apiKeysSection}
+${kimiSection}
+${codexSection}
+${claudeSection}
+</div>`,
+    });
     return { title: "settings", main };
 }
 
-interface ClaudeAccountSummary {
-    readonly provider: string;
-    readonly account: string;
-    readonly label: string;
-    readonly planType: string | null;
-    readonly needsReconnect: boolean;
-}
+type ClaudeAccountSummary = Awaited<ReturnType<Context["fns"]["llm"]["listAccounts"]>>[number];
 
 function claudePlanName(plan: string): string {
     const p = plan.toLowerCase();
@@ -155,8 +236,4 @@ function formatClaudeAccount(a: ClaudeAccountSummary, showReconnect: boolean): s
     const plan = a.planType ? ` (${claudePlanName(a.planType)})` : "";
     const reconnect = showReconnect && a.needsReconnect ? " · reconnect required" : "";
     return `${name}${plan}${reconnect}`;
-}
-
-function esc(s: any): string {
-    return String(s ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]!));
 }

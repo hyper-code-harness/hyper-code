@@ -280,6 +280,40 @@ describe('agent.workerLoop', () => {
         const events = await ctx.fns.procs.db.select({ sql: `SELECT payload FROM events WHERE agent_id = ? AND type = 'error' ORDER BY idx`, params: ['ovl'] });
         expect(events.map((e: any) => (typeof e.payload === 'string' ? JSON.parse(e.payload) : e.payload).error).filter((t: string) => t.startsWith('automatic retry'))).toEqual(['automatic retry 1/2 in 1s', 'automatic retry 2/2 in 3s']);
     }, 10_000);
+
+    test('response-header timeout error schedules automatic retry instead of stranding agent idle', async () => {
+        const ctx: any = await mkTestCtx();
+        ctx.fns.agent.workerLoop = workerLoop;
+        ctx.fns.agent.wakeWorker = wakeWorker;
+        await ctx.fns.settings.set({ module: 'agent', scopeType: 'global', key: 'transientRetries', value: 1 });
+        await ctx.fns.settings.set({ module: 'agent', scopeType: 'global', key: 'transientRetryBaseMs', value: 1000 });
+        await seedReadyAgent(ctx, 'hdr-timeout', Date.now() - 100);
+        await ctx.fns.session.appendMessage({ id: 'hdr-timeout', message: { role: 'user', content: 'hi' } });
+
+        ctx.fns.agent.run = async () => {
+            throw new Error('no response from provider in 45s (response headers timed out; retry or increase llm.responseHeadersTimeoutMs)');
+        };
+
+        const loop = workerLoop(ctx, null);
+        await Bun.sleep(150);
+        (ctx.state as any).workerLoopRunning = false;
+        wakeWorker(ctx, null);
+        await loop;
+
+        const [row] = await ctx.fns.procs.db.select({
+            sql: 'SELECT run_state, next_run_at, last_error FROM agents WHERE id = ?',
+            params: ['hdr-timeout'],
+        });
+        expect(row.run_state).toBe('idle');
+        expect(row.next_run_at).not.toBeNull();
+        expect(row.last_error).toContain('llm.responseHeadersTimeoutMs');
+        const events = await ctx.fns.procs.db.select({
+            sql: `SELECT payload FROM events WHERE agent_id = ? AND type = 'error' ORDER BY idx`,
+            params: ['hdr-timeout'],
+        });
+        const msgs = events.map((e: any) => (typeof e.payload === 'string' ? JSON.parse(e.payload) : e.payload).error);
+        expect(msgs.some((m: string) => m.includes('automatic retry 1/1'))).toBe(true);
+    }, 5_000);
     test('claims a second agent when it becomes due during another run', async () => {
         const ctx: any = await mkTestCtx();
         ctx.fns.agent.workerLoop = workerLoop;

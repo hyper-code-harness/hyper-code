@@ -66,9 +66,10 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const providerNav = own + (proxied ? ctx.fns.w.listSection({ title: "via proxy", rows: proxied }) : "");
 
     const providerPanels = opts.providers.map(provider => {
+        // Column 2 tabs use aria-selected alone (like column 1): w.listRow paints aria-current and aria-selected="true"
+        // with the same selection highlight, so setting current here would leave two models highlighted on click.
         const modelNav = provider.models.map((model, index) => ctx.fns.w.listRow({
             label: model.name,
-            current: model.current,
             action: { action: "select-picker-model" },
             attrs: { "data-picker-model-tab": true, "aria-selected": String(model.selected), onclick: modelScript(index) },
         })).join("");

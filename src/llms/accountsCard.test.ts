@@ -98,3 +98,12 @@ test("Claude does not offer reset for restricted, remote or reconnecting account
         claudeAccount({ ...reset, credits: [{ ...reset.credits[0]!, usableNow: false }] }),
     ]) expect(accountsCard(ctx, null, { now: resetNow, accounts: [account] })).not.toContain("llms.claudeResetPopup");
 });
+
+test("maps Codex prolite to Pro Lite and go to ChatGPT Go", () => {
+    const html = accountsCard(ctx, null, { accounts: [
+        { provider: "codex", account: "lite", label: "lite", model: "codex/lite:gpt", source: "file", available: true, usedPercent: 10, planType: "prolite", resetsAt: null, parkedAgents: 0 },
+        { provider: "codex", account: "entry", label: "entry", model: "codex/entry:gpt", source: "file", available: true, usedPercent: 20, planType: "go", resetsAt: null, parkedAgents: 0 },
+    ] });
+    expect(html).toContain('"role":"plan","html":"badge:Pro Lite"');
+    expect(html).toContain('"role":"plan","html":"badge:ChatGPT Go"');
+});

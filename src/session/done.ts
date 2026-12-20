@@ -38,6 +38,7 @@ export default async function (
         }
         plan.updatedAt = now;
         plan.pausedAt = null;
+        plan.pauseReason = null;
         const done = plan.tasks.filter((item: any) => item.status === "done").length;
         return {
             alreadyDone,

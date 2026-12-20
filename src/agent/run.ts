@@ -80,6 +80,7 @@ export default async function (
             const plan = scratchpad.plan;
             if (!plan?.pausedAt) return;
             plan.pausedAt = null;
+            plan.pauseReason = null;
             plan.updatedAt = now;
             const active = Array.isArray(plan.tasks) ? plan.tasks.find((task: any) => task.status === 'active') : null;
             if (active && !active.activeSince) active.activeSince = now;
@@ -175,8 +176,127 @@ export default async function (
     // checker that repeats itself — not by the clock. It used to stop five minutes after the run began, the
     // agent's own work included: an agent that worked longer than that before its first answer was told
     // "deadline reached" at the very first check and never got a single continuation.
-    const planAttempts: Record<string, number> = {};
-    let totalPlanInjections = 0;
+    const MAX_PLAN_STALL_ATTEMPTS = 2;
+    const MAX_PROGRESS_CONTINUATIONS = 20;
+    const planSnapshot = (plan: any): string => {
+        if (!plan || !Array.isArray(plan.tasks)) return "";
+        return JSON.stringify({
+            title: String(plan.title ?? ""),
+            updatedAt: Number(plan.updatedAt ?? 0),
+            tasks: plan.tasks.map((task: any) => ({
+                id: String(task?.id ?? ""),
+                status: String(task?.status ?? ""),
+                title: String(task?.title ?? ""),
+                instructions: String(task?.instructions ?? ""),
+            })),
+        });
+    };
+    let executedToolCalls = 0;
+    let lastPlanToolCalls = 0;
+    let lastPlanState = planSnapshot(agent.scratchpad?.plan);
+    const planStallAttempts: Record<string, number> = {};
+    let planProgressContinuations = 0;
+    const handleActivePlanContinuation = async (): Promise<"continue" | "paused" | "done"> => {
+        const plan = agent.scratchpad?.plan;
+        const activeTask = Array.isArray(plan?.tasks) ? plan.tasks.find((task: any) => task.status === "active") : null;
+        if (!activeTask || plan.pausedAt) return "done";
+
+        const currentPlanState = planSnapshot(plan);
+        const madeProgress = executedToolCalls > lastPlanToolCalls || currentPlanState !== lastPlanState;
+        lastPlanToolCalls = executedToolCalls;
+        lastPlanState = currentPlanState;
+
+        let canContinue = false;
+        let pauseReason: "stall_limit" | "continuation_budget" = "stall_limit";
+        if (madeProgress) {
+            planStallAttempts[activeTask.id] = 0;
+            if (planProgressContinuations < MAX_PROGRESS_CONTINUATIONS) {
+                planProgressContinuations++;
+                canContinue = true;
+            } else {
+                pauseReason = "continuation_budget";
+            }
+        } else {
+            const stalls = Number(planStallAttempts[activeTask.id] ?? 0);
+            if (stalls < MAX_PLAN_STALL_ATTEMPTS) {
+                planStallAttempts[activeTask.id] = stalls + 1;
+                canContinue = true;
+            } else {
+                pauseReason = "stall_limit";
+            }
+        }
+
+        if (canContinue) {
+            const feedback = [
+                `Continue the active plan task.`,
+                `Task ID: ${activeTask.id}`,
+                `Title: ${activeTask.title}`,
+                activeTask.instructions ? `Instructions:\n${activeTask.instructions}` : "",
+                `Call session.done({ agent, id: ${JSON.stringify(activeTask.id)} }) only after the task is complete.`,
+            ].filter(Boolean).join("\n\n");
+            await ctx.fns.session.appendMessage({ id: agent.id, message: {
+                role: "user",
+                content: feedback,
+                message_type: "plan_feedback",
+                excluded_from_cursor: true,
+            } });
+            await ctx.fns.session.syncAgentState({ agent });
+            return "continue";
+        }
+
+        const updated: any = await ctx.fns.session.mutateScratchpad({ id: agent.id, mutate: (scratchpad: Record<string, any>, now: number) => {
+            const currentPlan = scratchpad.plan;
+            if (!currentPlan || currentPlan.pausedAt) return;
+            const currentActive = Array.isArray(currentPlan.tasks) ? currentPlan.tasks.find((task: any) => task.status === "active") : null;
+            if (currentActive?.activeSince) {
+                currentActive.elapsedMs = Math.max(0, Number(currentActive.elapsedMs ?? 0)) + Math.max(0, now - Number(currentActive.activeSince));
+                currentActive.activeSince = null;
+            }
+            currentPlan.pausedAt = now;
+            currentPlan.pauseReason = pauseReason;
+            currentPlan.updatedAt = now;
+        } });
+        agent.scratchpad = updated.scratchpad;
+        ctx.fns.events?.refreshAgentMeta?.({ agentId: agent.id, section: "plan", reason: "plan-paused" });
+        if (agent.parentId) ctx.fns.events?.refreshAgentMeta?.({ agentId: String(agent.parentId), section: "team", reason: "team-plan-paused" });
+
+        const pausedPlan = agent.scratchpad?.plan ?? plan;
+        const remaining = (Array.isArray(pausedPlan?.tasks) ? pausedPlan.tasks : [])
+            .filter((task: any) => task.status !== "done")
+            .map((task: any) => ({
+                id: String(task.id),
+                title: String(task.title ?? ""),
+                status: String(task.status ?? "pending"),
+            }));
+        const taskLabel = activeTask.title ? `"${activeTask.title}" (${activeTask.id})` : String(activeTask.id);
+        const reasonText = pauseReason === "continuation_budget"
+            ? `Plan paused after reaching the ${MAX_PROGRESS_CONTINUATIONS}-continuation budget for a single run while working on task ${taskLabel}.`
+            : `Plan paused after ${MAX_PLAN_STALL_ATTEMPTS} consecutive responses without tool calls or plan changes on task ${taskLabel}.`;
+        const remainingLines = remaining.map((task: { id: string; title: string; status: string }) => `- [${task.status}] ${task.title || task.id} (${task.id})`);
+        const notice = [
+            reasonText,
+            remainingLines.length ? `Remaining steps:\n${remainingLines.join("\n")}` : "",
+            `Send a message or click Continue in the plan to resume.`,
+        ].filter(Boolean).join("\n\n");
+
+        const pausedRow = await ctx.fns.session.appendMessage({ id: agent.id, message: {
+            role: "user",
+            content: notice,
+            message_type: "plan_paused",
+            excluded_from_cursor: true,
+        } });
+        await ctx.fns.session.appendEvent({ id: agent.id, event: {
+            type: "plan_paused",
+            reason: pauseReason,
+            message: reasonText,
+            taskId: String(activeTask.id),
+            taskTitle: String(activeTask.title ?? ""),
+            remaining,
+            messageIdx: pausedRow.idx,
+        } });
+        await ctx.fns.session.syncAgentState({ agent });
+        return "paused";
+    };
     // Context size inside one run (docs: codex turn.rs, pi-mono agent-session): a long tool loop used to grow
     // until the provider refused the request, and the run died with "exceeds the context window". Between tool
     // batches the run compacts itself once the last request was large; a refused request is compacted and
@@ -220,6 +340,8 @@ export default async function (
         if (turns > 1 && Number(seen?.i ?? -1) > consumedUserIdx) {
             await closeTurn('ok');
             await openTurn();
+            // Fresh user guidance resets consecutive stall counts on the active task.
+            for (const key of Object.keys(planStallAttempts)) delete planStallAttempts[key];
             // A message that arrived mid-run may start a skill too.
             await expandSkills();
         }
@@ -339,7 +461,10 @@ export default async function (
         // The assistant turn is ONE row, carrying both what it said and what it
         // called — that pairing is what the next request replays.
         if (!prose.trim() && toolCalls.length === 0) {
-            return { text: prose, usage, consumedUserIdx };
+            const planAction = await handleActivePlanContinuation();
+            if (planAction === "continue") continue;
+            delete agent.scratchpad.activeStatusLine;
+            return { text: prose, usage, consumedUserIdx, ...(planAction === "paused" ? { planPaused: true } : {}) };
         }
 
         const append = await ctx.fns.session.appendMessage({ id: agent.id, message: {
@@ -414,33 +539,12 @@ export default async function (
                 }
             }
 
-            const plan = agent.scratchpad?.plan;
-            const activeTask = Array.isArray(plan?.tasks) ? plan.tasks.find((task: any) => task.status === "active") : null;
-            const attempts = activeTask ? Number(planAttempts[activeTask.id] ?? 0) : 0;
-            if (activeTask && !plan.pausedAt && attempts < 2 && totalPlanInjections < 5) {
-                planAttempts[activeTask.id] = attempts + 1;
-                totalPlanInjections++;
-                const feedback = [
-                    `Continue the active plan task.`,
-                    `Task ID: ${activeTask.id}`,
-                    `Title: ${activeTask.title}`,
-                    activeTask.instructions ? `Instructions:\n${activeTask.instructions}` : "",
-                    `Call session.done({ agent, id: ${JSON.stringify(activeTask.id)} }) only after the task is complete.`,
-                ].filter(Boolean).join("\n\n");
-                await ctx.fns.session.appendMessage({ id: agent.id, message: {
-                    role: "user",
-                    content: feedback,
-                    message_type: "plan_feedback",
-                    excluded_from_cursor: true,
-                } });
-                await ctx.fns.session.syncAgentState({ agent });
-                continue;
-            }
-
+            const planAction = await handleActivePlanContinuation();
+            if (planAction === "continue") continue;
 
             delete agent.scratchpad.activeStatusLine;
             observeCompletedTurn(append.idx);
-            return { text: prose, usage, consumedUserIdx };
+            return { text: prose, usage, consumedUserIdx, ...(planAction === "paused" ? { planPaused: true } : {}) };
         }
 
         // Every answer row is written NOW, empty, right after the call it
@@ -475,6 +579,7 @@ export default async function (
             }
             const r = await ctx.fns.tools.call({ name: call.name, args: call.args, agent });
             totals.tools++;
+            executedToolCalls++;
             if (r.isError) totals.errors++;
             const { content: output, result_ref } = await ctx.fns.agent.stashResult({ agent, output: r.output, kind: call.name, inlineLimit: r.inlineLimit });
 

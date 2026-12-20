@@ -190,6 +190,21 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         return eventCard({ title: 'Plan task injected', icon: 'list-checks', tone: 'info', body: ctx.fns.w.box({ body: esc(ev.title ?? ev.taskId ?? "Task"), mix: { weight: 'strong' } }) + (ev.instructions ? para(esc(ev.instructions)) : "") });
     }
 
+    if (ev.type === "plan_paused") {
+        const items = Array.isArray(ev.remaining) ? ev.remaining : [];
+        const steps = items.length
+            ? para(items.map((item: any) => `${esc(item.title || item.id)}${item.status === "active" ? " (active)" : ""}`).join("<br>"))
+            : "";
+        const badgeLabel = ev.reason === "continuation_budget" ? "budget" : "stalled";
+        return eventCard({
+            title: "Plan paused",
+            icon: "pause-circle",
+            tone: "warning",
+            badge: badge(badgeLabel, "warning"),
+            body: `${esc(ev.message ?? "Plan execution paused.")}${steps}${para("Send a message or click Continue in the plan to resume.", { ink: "faint" })}`,
+        });
+    }
+
 
     if (ev.type === "attachment_event") {
         const source = String(ev.source ?? "external");

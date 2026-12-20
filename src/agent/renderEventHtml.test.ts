@@ -107,6 +107,33 @@ describe("agent.renderEventHtml", () => {
     expect(html).toContain("ph-list-checks");
   });
 
+  test("renders plan_paused events with reason badge and remaining steps", async () => {
+    const stalledHtml = await renderEventHtml(ctx, {
+      type: "plan_paused",
+      reason: "stall_limit",
+      message: 'Plan paused after 2 consecutive responses without tool calls or plan changes on task "Implement" (impl).',
+      remaining: [
+        { id: "impl", title: "Implement", status: "active" },
+        { id: "e2e", title: "Verify UI", status: "pending" },
+      ],
+    });
+    expect(stalledHtml).toContain("Plan paused");
+    expect(stalledHtml).toContain("ph-pause-circle");
+    expect(stalledHtml).toContain(">stalled<");
+    expect(stalledHtml).toContain("Implement (active)");
+    expect(stalledHtml).toContain("Verify UI");
+    expect(stalledHtml).toContain("click Continue");
+
+    const budgetHtml = await renderEventHtml(ctx, {
+      type: "plan_paused",
+      reason: "continuation_budget",
+      message: "Plan paused after reaching the 20-continuation budget for a single run.",
+      remaining: [{ id: "loop", title: "Long task", status: "active" }],
+    });
+    expect(budgetHtml).toContain(">budget<");
+    expect(budgetHtml).toContain("Long task (active)");
+  });
+
 
   test("renders assistant as left bubble with htmx delete buttons when agentId given", async () => {
     const html = await renderEventHtml(ctx, { type: "assistant", html: "<p>ok</p>", text: "ok", usage: { prompt_tokens: 1234, total_tokens: 1300 }, messageIdx: 7 }, { agentId: 'a1' });

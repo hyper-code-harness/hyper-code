@@ -10,7 +10,7 @@ clearQueue?: boolean }) {
     const clearQueue = opts.clearQueue === true;
     const now = Date.now();
 
-    // Abort the in-flight LLM call if any.
+    // Abort the in-flight LLM call if any (best-effort cleanup; already-aborted controllers are fine).
     try { agent.samplingAbortController?.abort('stopped_by_user'); } catch {}
     try { agent.abortController?.abort('stopped_by_user'); } catch {}
     // …and the tool calls it has in flight. Each call has its own controller (tools.beginRun), so aborting the run
@@ -36,6 +36,7 @@ clearQueue?: boolean }) {
                 task.activeSince = null;
             }
             plan.pausedAt = ts;
+            plan.pauseReason = null;
             plan.updatedAt = ts;
         } });
         agent.scratchpad = updated.scratchpad;

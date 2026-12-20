@@ -185,10 +185,11 @@ body { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
 
 /* Inputs are intentionally stronger than structural dividers so white controls
  * remain distinct from white cards in the light theme. */
-.input, .textarea, .select, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select {
+/* .w-select draws itself like the composer chips (no frame); these unlayered rules would beat its layer. */
+.input, .textarea, .select, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select:not(.w-select) {
   border-color: var(--ui-input-border);
 }
-.input:focus, .textarea:focus, .select:focus, input:focus, textarea:focus, select:focus {
+.input:focus, .textarea:focus, .select:focus, input:focus, textarea:focus, select:not(.w-select):focus {
   border-color: var(--w-ink);
 }
 /* the chat's compose box: one focus ring around textarea + control row */

@@ -116,11 +116,18 @@ export default async function (
         headers["anthropic-beta"] = [headers["anthropic-beta"], "compact-2026-09-04"].filter(Boolean).join(",");
     }
 
+    const headerTimeoutMs = typeof (ctx.fns.llm as any)?.responseHeadersTimeoutMs === "function"
+        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, provider: ep.provider })
+        : undefined;
     let credential = { provider: ep.provider, account: ep.account, pooled: false };
     const send = async () => {
-        const sent = await ctx.fns.llm.fetchClaude({ provider: ep.provider, account: ep.account, url: ep.url, init: {
-            method: "POST", headers, body: JSON.stringify(body), signal: opts.signal,
-        } });
+        const sent = await ctx.fns.llm.fetchClaude({
+            provider: ep.provider, account: ep.account, url: ep.url,
+            ...(headerTimeoutMs !== undefined ? { connectMs: headerTimeoutMs } : {}),
+            init: {
+                method: "POST", headers, body: JSON.stringify(body), signal: opts.signal,
+            },
+        });
         credential = sent;
         return sent.response;
     };

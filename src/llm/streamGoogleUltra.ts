@@ -27,8 +27,15 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     if (reasoning.applied !== "off") body.generation_config = { thinking_level: reasoning.applied, thinking_summaries: "auto" };
     const tools = ctx.fns.agent.wireTools({ agent, api: "responses" }).map((t: any) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
     if (tools.length) body.tools = tools;
-    const send = () => ctx.fns.llm.connectFetch({ url: ep.url, init: { method: "POST", signal: opts.signal, body: JSON.stringify(body),
-        headers: { authorization: `Bearer ${token}`, accept: "text/event-stream", "content-type": "application/json", ...(cfg ? { "user-agent": cfg.userAgent } : {}) } } });
+    const headerTimeoutMs = typeof (ctx.fns.llm as any)?.responseHeadersTimeoutMs === "function"
+        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, provider: ep.provider })
+        : undefined;
+    const send = () => ctx.fns.llm.connectFetch({
+        url: ep.url,
+        ...(headerTimeoutMs !== undefined ? { ms: headerTimeoutMs } : {}),
+        init: { method: "POST", signal: opts.signal, body: JSON.stringify(body),
+            headers: { authorization: `Bearer ${token}`, accept: "text/event-stream", "content-type": "application/json", ...(cfg ? { "user-agent": cfg.userAgent } : {}) } },
+    });
     const accounting = (ctx.fns as any).llmUsage;
     const res: Response = await (typeof accounting?.fetch === "function" ? ctx.fns.llmUsage.fetch({ provider: ep.provider, account: ep.account, model: ep.modelId, api: "openai", send }) : send());
     if (!res.ok) {

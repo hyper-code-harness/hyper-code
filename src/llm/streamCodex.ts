@@ -81,13 +81,20 @@ export default async function (
         ...(isCodexSubscription ? { "session_id": agent.id } : {}),
     };
     const bodyJson = JSON.stringify(body);
+    const headerTimeoutMs = typeof (ctx.fns.llm as any)?.responseHeadersTimeoutMs === "function"
+        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, provider: ep.provider })
+        : undefined;
     const MAX_RETRIES = 3;
     let res: Response | null = null;
     let lastErr: any = null;
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         if (opts.signal?.aborted) throw new DOMException("aborted", "AbortError");
         try {
-            const send = () => ctx.fns.llm.connectFetch({ url: ep.url, init: { method: "POST", headers, body: bodyJson, signal: opts.signal } });
+            const send = () => ctx.fns.llm.connectFetch({
+                url: ep.url,
+                ...(headerTimeoutMs !== undefined ? { ms: headerTimeoutMs } : {}),
+                init: { method: "POST", headers, body: bodyJson, signal: opts.signal },
+            });
             const accounting = (ctx.fns as any).llmUsage;
             const response: Response = await (typeof accounting?.fetch === "function"
                 ? ctx.fns.llmUsage.fetch({ provider: ep.provider, account: ep.account, model: ep.modelId, api: "responses", send })
@@ -111,7 +118,7 @@ export default async function (
             if (attempt >= MAX_RETRIES || !info.retryable) throw lastErr;
         } catch (e: any) {
             lastErr = e;
-            if (e?.message === "aborted") throw e;
+            if (opts.signal?.aborted || e?.message === "aborted") throw e;
             if (e?.failure && !e.failure.retryable) throw e;
             if (attempt >= MAX_RETRIES) throw e;
             if (res && !isRetryable(res.status, e?.message ?? "")) throw e;

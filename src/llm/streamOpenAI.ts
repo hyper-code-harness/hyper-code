@@ -50,12 +50,19 @@ export default async function (
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (ep.apiKey) headers["authorization"] = `Bearer ${ep.apiKey}`;
 
-    const send = () => ctx.fns.llm.connectFetch({ url: ep.url, init: {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: opts.signal,
-    } });
+    const headerTimeoutMs = typeof (ctx.fns.llm as any)?.responseHeadersTimeoutMs === "function"
+        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, provider: ep.provider })
+        : undefined;
+    const send = () => ctx.fns.llm.connectFetch({
+        url: ep.url,
+        ...(headerTimeoutMs !== undefined ? { ms: headerTimeoutMs } : {}),
+        init: {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal: opts.signal,
+        },
+    });
     const accounting = (ctx.fns as any).llmUsage;
     const res: Response = await (typeof accounting?.fetch === "function"
         ? ctx.fns.llmUsage.fetch({ provider: ep.provider, account: ep.account, model: ep.modelId, api: "openai", send })

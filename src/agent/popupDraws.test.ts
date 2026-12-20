@@ -98,6 +98,12 @@ test("the model picker is three columns from its model — an account posts its 
     expect(form).toContain('<div data-model-picker-field><input type="hidden" name="model" value="codex:gpt-x">');
     expect(form).toContain("<span data-model-picker-current>codex:gpt-x</span>");
     expect(form).not.toContain("hx-post=");
+    // Column 2 model tabs use aria-selected alone (never aria-current), so switching models never highlights two rows.
+    for (const rendered of [html, form]) {
+        const modelTabs = [...rendered.matchAll(/<button[^>]*data-picker-model-tab[^>]*>/g)].map(m => m[0]);
+        expect(modelTabs.length).toBe(2);
+        for (const tab of modelTabs) expect(tab).not.toContain("aria-current");
+    }
     // Nothing to choose from: the picker says so, and the popup adds no note under it.
     const empty: string = ctx.fns.agent.modelPickerDraw({ agentId: "a1", picker: { mode: "agent", agentId: "a1", providers: [] } });
     expect(empty).toContain("No configured model providers are available.");

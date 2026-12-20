@@ -96,6 +96,7 @@ the code hash changes and macOS may stop honouring the grant: switch the entry o
 | `apple.notes({ q, folder, limit })`, `apple.note({ id })` | `group.com.apple.notes/NoteStore.sqlite` | list and search; full text (gzip + protobuf body) |
 | `apple.safariHistory({ since, q, limit })` | `~/Library/Safari/History.db` | visits |
 | `apple.photos({ from, to, person, album, limit })`, `apple.photoAlbums({})` | `Photos Library.photoslibrary/database/Photos.sqlite` | date, GPS, favourite, persons, albums |
+| `apple.photosPage({ from?, to?, days?, person?, album?, favorite?, kind?, limit?, selected? })` (`@view`), `apple.photoFile({ uuid, size })` | `Photos Library.photoslibrary/{resources/derivatives,originals}` + `/apple/photo` | interactive canvas gallery with thumbnails, filters, full-size JPEG preview (HEIC auto-converted via `sips`) and metadata |
 | `apple.voiceMemos({ q, limit })` | `group.com.apple.VoiceMemos.shared/Recordings/CloudRecordings.db` | recordings with `.m4a` path (transcribe with `whisper` if needed) |
 | `apple.screenTime({ since, limit })` | `Knowledge/knowledgeC.db` | minutes and sessions per app |
 | `apple.mail({ since, q, limit })` | `~/Library/Mail/V*/MailData/Envelope Index` | message headers |

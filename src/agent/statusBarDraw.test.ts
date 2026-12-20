@@ -16,3 +16,15 @@ test("the status region refreshes at the model's pace and holds its one badge, e
     for (const part of ['data-action="stop"', 'hx-post="/agent/a%2F1/stop"', 'hx-swap="none"']) expect(stop).toContain(part);
     expect(ctx.fns.agent.statusBarDraw({ agentId: "a1", part: "stop", busy: false })).toContain('type="submit"');
 });
+
+test("quiet status pill renders as a tooltip-wrapped w-badge inside #status-bar", async () => {
+    const ctx = await mkDrawCtx();
+    const html: string = ctx.fns.agent.statusBarDraw({
+        agentId: "c",
+        running: true,
+        every: 5,
+        badge: { text: "quiet 1m", tone: "warning", tip: "running 2m · 1 tool call · last event 90s ago" },
+    });
+    expect(html).toContain('id="status-bar"');
+    expect(html).toContain('<span class="w-tooltip" data-tip="running 2m · 1 tool call · last event 90s ago"><span class="w-badge" data-tone="warning">quiet 1m</span></span>');
+});

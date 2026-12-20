@@ -277,9 +277,9 @@
         const input = target;
         if (folded) input.focus();
         enterDown = { input, folded: !!folded, at: performance.now() };
-        // Open the microphone on the press itself, not after the hold: the audio waits in a short ring and becomes
-        // the start of the dictation if the press turns into a hold; a short press (plain send) drops it.
-        openMic().then(releaseLater, () => {});
+        // A short press never touches the microphone: opening it can make macOS switch inputs (an iPhone over
+        // Continuity) and take the focus away mid-press, and the Enter was lost. The mic opens once the press is a hold;
+        // while it stays warm (after a dictation) the ring still gives the audio from before the hold.
         let s = null;
         enterDown.timer = setTimeout(() => {
             if (!enterDown || enterDown.input !== input) return;
@@ -346,7 +346,12 @@
     document.addEventListener('pointercancel', micUp, true);
 
     // Leaving the tab or the page cancels a dictation that is still recording.
-    const away = () => { enterDown = null; if (session && !session.stopped) cancel(session); };
+    const away = () => {
+        // The window lost focus mid-press: the keyup will not come. A press that was not a hold yet is still a send.
+        const d = enterDown; enterDown = null;
+        if (d) { clearTimeout(d.timer); if (!d.early?.() && !d.folded && d.input.value.trim()) d.input.closest('form')?.requestSubmit(); }
+        if (session && !session.stopped) cancel(session);
+    };
     window.addEventListener('blur', away);
     window.addEventListener('pagehide', () => { enterDown = null; if (session) cancel(session); closeMic(); });
     // An HTMX swap that took the dictating chat away ends its dictation (no form left to unlock).

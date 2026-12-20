@@ -336,9 +336,10 @@ details.w-section > .w-section-head { cursor: pointer; } details.w-section > .w-
 .w-palette-head { flex: none; border-bottom: var(--w-rule); } .w-palette-body { flex: 1; min-height: 0; overflow-y: auto; }
 .w-palette-foot { flex: none; display: flex; flex-wrap: wrap; gap: var(--w-s4); padding: var(--w-s1) var(--w-s4); border-top: var(--w-rule); background: var(--w-surface-chrome); font-size: var(--w-text-small); color: var(--w-ink-faint); }
 .w-palette-hint { display: inline-flex; align-items: center; gap: var(--w-s1); } .w-palette-hint[data-end] { margin-left: auto; }
-.w-tiles { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: 1px; background: var(--w-border); }
+/* Tiles draw their own 1px outer hairline in the 1px grid gap (outer edges clipped) so unfilled grid cells stay on the document surface instead of showing a solid border block. */
+.w-tiles { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: 1px; padding-bottom: 1px; overflow: hidden; background: var(--w-surface-document); }
 @media (min-width: 64rem) { .w-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .w-tile[data-size="L"] { grid-row: span 2; } .w-tile[data-size="tall"] { grid-row: span 3; } .w-tile[data-size="wide"] { grid-column: 1 / -1; } }
-.w-tile { min-width: 0; padding: var(--w-s3); background: var(--w-surface-document); } .w-tile[data-editing] { outline: 1px dashed var(--w-border-control); outline-offset: calc(-1 * var(--w-s1)); }
+.w-tile { min-width: 0; padding: var(--w-s3); background: var(--w-surface-document); box-shadow: 0 0 0 1px var(--w-border); } .w-tile[data-editing] { outline: 1px dashed var(--w-border-control); outline-offset: calc(-1 * var(--w-s1)); }
 .w-tile-head { display: flex; align-items: center; gap: var(--w-s2); height: var(--w-control-sm); padding: 0 var(--w-s2); font-size: var(--w-text-small); font-weight: 500; letter-spacing: var(--w-caps-spacing); text-transform: uppercase; color: var(--w-ink-muted); }
 .w-tile-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .w-tile-meta { font-weight: 400; text-transform: none; } .w-tile-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; text-transform: none; }
 .w-master-detail { display: grid; grid-template-columns: minmax(var(--w-width-label), var(--w-width-name)) minmax(0, 1fr); gap: var(--w-s3); }

@@ -21,17 +21,24 @@ function shortDir(dir: string, home: string): string {
     return text;
 }
 
+// The header keeps its badges on one line (no wrapping), so the label has a hard cap: a long folder name or a
+// host prefix is cut at the end with an ellipsis; the full path stays in the tooltip.
+function clip(label: string): string {
+    return label.length <= MAX_LABEL_DIR_LEN ? label : `${label.slice(0, MAX_LABEL_DIR_LEN - 1)}…`;
+}
+
 export default {
     order: 10,
     render(ctx: Context, _session: Session | null, view: types.chat.RenderContext): types.chat.Item | null {
         const dir = String(view.agent.workspaceDir ?? "").trim();
         if (!dir) return null;
         const host = String(view.agent.workspaceHost ?? "").trim();
-        const home = host ? "" : String(ctx?.env?.HOME ?? process.env.HOME ?? "").trim();
+        // ctx.env only: the process HOME would make the label depend on the machine running the code.
+        const home = host ? "" : String(ctx?.env?.HOME ?? "").trim();
         const short = shortDir(dir, home);
         return {
             icon: host ? "ph-hard-drives" : "ph-folder-open",
-            label: host ? `${host}:${short}` : short,
+            label: clip(host ? `${host}:${short}` : short),
             title: host ? `Remote files · ${host}:${dir}` : `Files · ${dir}`,
             popup: { method: "ui.previewFile", params: { path: dir, ...(host ? { host } : {}), mode: "auto", title: host ? `${host}:${dir}` : dir } },
         };

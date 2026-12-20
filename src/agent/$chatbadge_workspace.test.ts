@@ -1,5 +1,13 @@
-import { describe, expect, test } from "bun:test";
-import badge from "./$chatbadge_workspace";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { mkTestCtx } from "../_testCtx.entry";
+
+// The badge as the chat header gets it: registered by the chatbadge loader, not imported from its file.
+// This badge renders synchronously and returns an item or null.
+let badge: { render(ctx: Context, session: Session | null, view: types.chat.RenderContext): types.chat.Item | null };
+beforeAll(async () => {
+    const ctx: any = await mkTestCtx();
+    badge = ctx.state.chat.parts["agent.workspace"];
+});
 
 function mkCtx(home = "/home/alice"): Context {
     return { env: { HOME: home } } as unknown as Context;
@@ -105,5 +113,22 @@ describe("$chatbadge_workspace", () => {
         );
         expect(deepRemote?.label).toBe("gpu-1:…/transformers/run-42");
         expect(deepRemote?.title).toBe("Remote files · gpu-1:/mnt/data/experiments/2026/transformers/run-42");
+    });
+
+    test("the label never exceeds 32 characters, host prefix included; the tooltip keeps the full path", () => {
+        const longName = badge.render(mkCtx("/home/alice"), null, mkView("/home/alice/src/hyper-specgraph-experiments-2026-december"));
+        expect(longName?.label?.length).toBeLessThanOrEqual(32);
+        expect(longName?.label).toBe("…/hyper-specgraph-experiments-2…");
+        expect(longName?.title).toBe("Files · /home/alice/src/hyper-specgraph-experiments-2026-december");
+
+        const remote = badge.render(mkCtx("/home/alice"), null, mkView("/srv/hyper-specgraph-experiments-2026", "cbuy-worker"));
+        expect(remote?.label?.length).toBeLessThanOrEqual(32);
+        expect(remote?.label?.startsWith("cbuy-worker:")).toBe(true);
+        expect(remote?.title).toBe("Remote files · cbuy-worker:/srv/hyper-specgraph-experiments-2026");
+    });
+
+    test("HOME comes from ctx.env only, never from the process", () => {
+        const item = badge.render({ env: {} } as unknown as Context, null, mkView(`${process.env.HOME}/repo`));
+        expect(item?.label?.startsWith("~")).toBe(false);
     });
 });

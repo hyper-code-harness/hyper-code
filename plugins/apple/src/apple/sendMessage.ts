@@ -5,7 +5,7 @@
  * With service "auto", tries iMessage first and falls back to SMS if no iMessage account is available.
  */
 export default async function (ctx: Context, _session: Session | null, opts: {
-    /** Recipient phone number (with country code, e.g. "+351969702114") or Apple ID email. */
+    /** Recipient phone number (with country code, e.g. "+15551234567") or Apple ID email. */
     to: string;
     /** Plain-text message body to send. */
     text: string;

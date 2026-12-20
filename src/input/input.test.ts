@@ -1,6 +1,7 @@
 // FUNCTIONAL test: src/input — chat inputs end to end on a real test database:
 // open → card in the transcript → submit/cancel → <input-result> wakes the agent.
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { mkTestCtx } from "../_testCtx.entry";
 
 async function setup() {
@@ -90,5 +91,47 @@ describe("input", () => {
         const { ctx, agent } = await setup();
         await expect(ctx.fns.input.request({ agentId: agent.id, kind: "nope", title: "x" })).rejects.toThrow("unknown kind");
         await expect(ctx.fns.input.request({ agentId: agent.id, kind: "choice", title: "x", spec: { options: [] } })).rejects.toThrow("options");
+    });
+
+    test("open card: Cancel is type=button with hx-post/hx-vals and is never the default submit button", async () => {
+        const { ctx, agent } = await setup();
+        const choice = await ctx.fns.input.request({
+            agentId: agent.id,
+            kind: "choice",
+            title: "Pick one",
+            spec: { options: ["a", "b"], allowOther: true },
+        });
+        const secret = await ctx.fns.input.request({
+            agentId: agent.id,
+            kind: "secret",
+            title: "API key",
+            spec: { saveAs: "secret://test/key" },
+        });
+
+        for (const id of [choice.id, secret.id]) {
+            const html = await ctx.fns.input.card({ id });
+            const win = new Window();
+            win.document.body.innerHTML = html;
+            const form = win.document.querySelector("form");
+            expect(form).not.toBeNull();
+            expect(form?.getAttribute("hx-headers:inherited")).toContain("x-csrf-token");
+
+            // HTML implicit submission uses the first submit button in tree order
+            // (button[type="submit"], button without type, or input[type="submit"]).
+            const defaultSubmit = form?.querySelector('button[type="submit"], button:not([type]), input[type="submit"]');
+            expect(defaultSubmit).not.toBeNull();
+            expect(defaultSubmit?.getAttribute("data-action")).toBe("input-submit");
+            expect(defaultSubmit?.getAttribute("data-action")).not.toBe("input-cancel");
+
+            const cancel = form?.querySelector('[data-action="input-cancel"]');
+            expect(cancel).not.toBeNull();
+            expect(cancel?.getAttribute("type")).toBe("button");
+            expect(cancel?.getAttribute("hx-post")).toBe(`/input/${id}`);
+            expect(cancel?.getAttribute("hx-target")).toBe(`#input-${id}`);
+            expect(cancel?.getAttribute("hx-swap")).toBe("outerHTML");
+            expect(JSON.parse(cancel?.getAttribute("hx-vals") ?? "{}")).toEqual({ _action: "cancel" });
+            expect(cancel?.hasAttribute("name")).toBe(false);
+            await win.happyDOM.close();
+        }
     });
 });

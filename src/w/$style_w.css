@@ -370,11 +370,17 @@ details.w-section > .w-section-head { cursor: pointer; } details.w-section > .w-
 .w-msg { position: relative; flex-wrap: wrap; row-gap: var(--w-s1); } .w-msg-body { min-width: 0; } .w-msg-body[hidden], .w-msg-foot[hidden] { display: none; } .w-msg[data-role="user"] .w-msg-body { border-radius: var(--w-radius-bubble); border-bottom-right-radius: 0; } .w-msg[data-role="user"] .w-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .w-msg-meta { display: inline; margin-left: var(--w-s2); white-space: nowrap; } .w-msg-meta > :not(.w-time) { vertical-align: middle; margin-right: var(--w-s2); } .w-msg-meta .w-dot { display: block; } .w-msg[data-role="agent"] .w-msg-text { max-width: none; }
 .w-msg-caption { margin-top: var(--w-s1); font-size: var(--w-text-small); line-height: var(--w-line-small); color: var(--w-ink-faint); overflow-wrap: anywhere; } .w-msg[data-role="user"] .w-msg-caption { color: color-mix(in oklab, var(--w-on-ink) 60%, transparent); }
-.w-msg-foot { flex: 0 0 100%; display: flex; align-items: center; gap: var(--w-s2); min-block-size: calc(var(--w-control-sm) + 2px); }
+.w-msg-foot { flex: 0 0 100%; display: flex; align-items: center; gap: var(--w-s2); }
 .w-msg[data-role="user"] .w-msg-foot { justify-content: flex-end; }
 .w-msg[data-role="agent"] .w-msg-foot { justify-content: flex-start; }
 .w-msg-actions { display: inline-flex; align-items: center; border: var(--w-rule); border-radius: var(--w-radius-item); background: var(--w-surface-document); }
 @media (hover: hover) {
+  .w-msg:is(:hover, :focus-within, :has([data-copied], [data-failed])) { z-index: var(--w-layer-mark); }
+  .w-msg-foot:not(:has(.w-msg-branch)) { position: absolute; inset-block-start: 100%; padding-block-start: var(--w-s1); flex: none; pointer-events: none; }
+  .w-msg[data-role="user"] .w-msg-foot:not(:has(.w-msg-branch)) { inset-inline-end: 0; }
+  .w-msg[data-role="agent"] .w-msg-foot:not(:has(.w-msg-branch)) { inset-inline-start: 0; }
+  .w-msg-foot:not(:has(.w-msg-branch)) .w-msg-actions { box-shadow: var(--w-shadow-control); }
+  .w-msg:is(:hover, :focus-within) .w-msg-foot:not(:has(.w-msg-branch)), .w-msg-foot:not(:has(.w-msg-branch)):has([data-copied], [data-failed]) { pointer-events: auto; }
   .w-msg-actions { opacity: 0; transition: opacity var(--w-motion-fast) var(--w-ease); }
   .w-msg:hover .w-msg-actions, .w-msg:focus-within .w-msg-actions, .w-msg-actions:has([data-copied], [data-failed]) { opacity: 1; }
 }

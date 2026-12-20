@@ -276,19 +276,26 @@ test.skipIf(!hasTestChrome())("hover actions, clipboard copy, inline edit-fork, 
             nextHref: forkPath,
         });
 
-        // Verify .w-msg-branch pill matches .w-tool-group height, border, radius, surface, and icon size.
+        // Verify .w-msg-branch pill matches .w-tool-group height, border, radius, surface, and icon size,
+        // and stays in normal flow above #m-3 without overlapping it.
         const branchParity = await tab.evaluate(`(() => {
             const tg = document.querySelector('.w-tool-group');
             const bg = document.querySelector('#m-2 .w-msg-branch');
+            const foot = document.querySelector('#m-2 .w-msg-foot');
+            const m3 = document.querySelector('#m-3');
             const bi = document.querySelector('#m-2 .w-msg-branch-btn .w-icon');
             const ti = document.querySelector('.w-tool .w-icon');
             const tgs = getComputedStyle(tg), bgs = getComputedStyle(bg);
             return {
                 tool: { h: Math.round(tg.getBoundingClientRect().height), borderW: tgs.borderTopWidth, borderColor: tgs.borderTopColor, radius: tgs.borderTopLeftRadius, bg: tgs.backgroundColor, iconSize: getComputedStyle(ti).fontSize },
                 branch: { h: Math.round(bg.getBoundingClientRect().height), borderW: bgs.borderTopWidth, borderColor: bgs.borderTopColor, radius: bgs.borderTopLeftRadius, bg: bgs.backgroundColor, iconSize: getComputedStyle(bi).fontSize },
+                footPosition: getComputedStyle(foot).position,
+                footAboveM3: foot.getBoundingClientRect().bottom <= m3.getBoundingClientRect().top + 0.5,
             };
         })()`);
         expect(branchParity.branch).toEqual(branchParity.tool);
+        expect(branchParity.footPosition).toBe("static");
+        expect(branchParity.footAboveM3).toBe(true);
 
         // Click Next (>) to switch smoothly back to the forked session (2 / 2).
         await tab.evaluate(`document.querySelector('#m-2 [data-branch-dir="next"]').click()`);
@@ -303,6 +310,63 @@ test.skipIf(!hasTestChrome())("hover actions, clipboard copy, inline edit-fork, 
         expect(await tab.evaluate(`document.querySelector('#m-2 .w-msg-text')?.textContent?.includes('Edited second prompt')`)).toBe(true);
 
         // Zero JS console errors or uncaught exceptions.
+        expect(tab.consoleErrors).toEqual([]);
+    } finally {
+        await tab.close();
+    }
+}, 60_000);
+
+test.skipIf(!hasTestChrome())("consecutive user bubbles without branches keep tight idle spacing and clickable hover overlay", async () => {
+    const pairAgent = await ctx.fns.agent.start({ model: "mock:test", title: "Consecutive user bubbles spacing test" });
+    await ctx.fns.session.appendUserMessage({ id: pairAgent.id, text: "First quick message" });
+    await ctx.fns.session.appendUserMessage({ id: pairAgent.id, text: "Second quick message" });
+
+    const tab = await openTab(`http://127.0.0.1:${server!.port}/agent/${pairAgent.id}`);
+    try {
+        for (let i = 0; i < 80; i++) {
+            const ready = await tab.evaluate(`Boolean(document.querySelector('#m-0 .w-msg-body') && document.querySelector('#m-1 .w-msg-body'))`);
+            if (ready) break;
+            await Bun.sleep(100);
+        }
+
+        const idle = await tab.evaluate(`(() => {
+            const m0 = document.querySelector('#m-0');
+            const m1 = document.querySelector('#m-1');
+            const b0 = m0.querySelector('.w-msg-body').getBoundingClientRect();
+            const b1 = m1.querySelector('.w-msg-body').getBoundingClientRect();
+            const r0 = m0.getBoundingClientRect();
+            const foot0 = m0.querySelector('.w-msg-foot');
+            return {
+                bodyGap: b1.top - b0.bottom,
+                msgExtraHeight: r0.height - b0.height,
+                footPosition: getComputedStyle(foot0).position,
+                footPointerEvents: getComputedStyle(foot0).pointerEvents,
+                m1Top: b1.top,
+            };
+        })()`);
+        expect(idle.bodyGap).toBeGreaterThanOrEqual(4);
+        expect(idle.bodyGap).toBeLessThanOrEqual(14);
+        expect(Math.abs(idle.msgExtraHeight)).toBeLessThan(1);
+        expect(idle.footPosition).toBe("absolute");
+        expect(idle.footPointerEvents).toBe("none");
+
+        // Hovering #m-0 reveals its overlay pill above #m-1 with zero layout shift and unobstructed hit testing.
+        await tab.hoverCenter("#m-0 .w-msg-body");
+        const hovered = await tab.evaluate(`(() => {
+            const m1 = document.querySelector('#m-1 .w-msg-body').getBoundingClientRect();
+            const actions = document.querySelector('#m-0 .w-msg-actions');
+            const copyBtn = document.querySelector('#m-0 [data-msg-copy]');
+            const cr = copyBtn.getBoundingClientRect();
+            const hit = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2);
+            return {
+                opacity: Number(getComputedStyle(actions).opacity),
+                m1Top: m1.top,
+                copyHit: Boolean(hit && copyBtn.contains(hit)),
+            };
+        })()`);
+        expect(hovered.opacity).toBe(1);
+        expect(Math.abs(hovered.m1Top - idle.m1Top)).toBeLessThan(0.5);
+        expect(hovered.copyHit).toBe(true);
         expect(tab.consoleErrors).toEqual([]);
     } finally {
         await tab.close();

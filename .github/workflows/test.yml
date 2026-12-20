@@ -65,7 +65,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Install plugin dependencies
-        # A plugin with npm dependencies keeps its own bun.lock; tsc and its tests need them installed.
+        # A plugin with npm dependencies keeps its own bun.lock; the type-check and its tests need them installed.
         run: |
           for d in plugins/*/; do
             if [ -f "$d/bun.lock" ]; then (cd "$d" && bun install --frozen-lockfile --ignore-scripts); fi
@@ -74,11 +74,11 @@ jobs:
       - name: Generate ambient types
         # src/ctx_ns.d.ts is generated, not committed: its import paths point at
         # whatever is mounted on the machine that wrote it. Boot does this in
-        # development; CI has to do it before tsc can see ctx.fns at all.
+        # development; CI has to do it before the type-check can see ctx.fns at all.
         run: bun script/cli.ts types
 
       - name: Type-check
-        run: bunx tsc --noEmit
+        run: bunx tsgo --noEmit
 
       - name: Install ripgrep
         run: sudo apt-get update && sudo apt-get install -y ripgrep

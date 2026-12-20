@@ -169,7 +169,7 @@ Stop an existing background instance first if it uses the same port. For normal 
 ```bash
 # Generate runtime types, then type-check.
 bun script/cli.ts types
-bunx tsc --noEmit
+bunx tsgo --noEmit
 
 # Run tests with the configured test database available.
 bun test --timeout 15000

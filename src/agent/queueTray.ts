@@ -53,6 +53,7 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
             agentId,
             heading: `Queued · ${items.length}`,
             hint: "⌘⇧↵ steer next",
+            ...(items.length >= 2 ? { steerAllLabel: `Steer all ${items.length} queued messages` } : {}),
             items,
         };
     }

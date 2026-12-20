@@ -361,6 +361,34 @@ describe("agent Queue + Steer pipeline", () => {
         expect(drawn).toContain('hx-post="/agent/a%2F1/queue/q1/remove"');
         expect(drawn).toContain('aria-label="Steer: check &lt;build&gt;"');
         expect(drawn).toContain('aria-label="Remove queued message: check &lt;build&gt;"');
+        expect(drawn).not.toContain('data-queue-steer-all');
+
+        const drawnMulti = drawCtx.fns.agent.queueTrayDraw({
+            agentId: "a/1",
+            heading: "Queued · 2",
+            hint: "⌘⇧↵ steer next",
+            items: [
+                {
+                    id: "q1",
+                    preview: "first",
+                    fullText: "first",
+                    steerLabel: "Steer: first",
+                    removeLabel: "Remove queued message: first",
+                },
+                {
+                    id: "q2",
+                    preview: "second",
+                    fullText: "second",
+                    steerLabel: "Steer: second",
+                    removeLabel: "Remove queued message: second",
+                },
+            ],
+        });
+        expect(drawnMulti).toContain('data-queue-steer-all');
+        expect(drawnMulti).toContain('aria-label="Steer all 2 queued messages"');
+        expect(drawnMulti).toContain('title="Combine and steer all queued messages now"');
+        expect(drawnMulti).toContain('hx-post="/agent/a%2F1/queue/steer-all"');
+        expect(drawnMulti).toContain('hx-disabled-elt="this"');
 
         const busyStop = drawCtx.fns.agent.statusBarDraw({ agentId: "a/1", part: "stop", busy: true });
         expect(busyStop).toContain('class="w-mode-split" data-mode="queue"');
@@ -505,6 +533,13 @@ describe("agent Queue + Steer pipeline", () => {
             headers: hxHeaders,
         });
         expect(steerRes.status).toBe(404);
+
+        const steerAllRes = await ctx.fns.procs.http.dispatch({
+            method: "POST",
+            url: `/agent/${agent.id}/queue/steer-all`,
+            headers: hxHeaders,
+        });
+        expect(steerAllRes.status).toBe(404);
     });
 
     test("concurrent dispatchNextQueued pops strictly one item, and errors in submitMessage restore popped queue items", async () => {
@@ -539,4 +574,119 @@ describe("agent Queue + Steer pipeline", () => {
             ctx.state.registry.agent.submitMessage = origSubmit;
         }
     });
+
+    test("steerAllQueuedMessages combines 3 queued items in FIFO order with attachments, steers active turn, restores on failure, and returns 404 when empty", async () => {
+        const ctx: any = await mkTestCtx();
+        const agent = await ctx.fns.agent.start({ model: "mock:test", title: "steer-all-fifo", systemPrompt: "" });
+
+        // Empty queue returns { steered: false, count: 0 } and HTTP 404 (even with hx-request: true).
+        expect(await ctx.fns.agent.steerAllQueuedMessages({ agentId: agent.id })).toEqual({ steered: false, count: 0 });
+        const emptyJson = await ctx.fns.procs.http.dispatch({ method: "POST", url: `/agent/${agent.id}/queue/steer-all` });
+        expect(emptyJson.status).toBe(404);
+        expect(await emptyJson.json()).toMatchObject({ steered: false, count: 0 });
+        const emptyHx = await ctx.fns.procs.http.dispatch({
+            method: "POST",
+            url: `/agent/${agent.id}/queue/steer-all`,
+            headers: { "hx-request": "true" },
+        });
+        expect(emptyHx.status).toBe(404);
+
+        let streamCalls = 0;
+        let firstSamplingStarted!: () => void;
+        const firstSamplingStartedP = new Promise<void>(resolve => { firstSamplingStarted = resolve; });
+        const seenUserContents: any[] = [];
+
+        ctx.state.registry.llm.stream = async (_c: any, _s: any, { agent: liveAgent, signal }: any) => {
+            streamCalls++;
+            const users = (liveAgent.messages ?? []).filter((m: any) => m.role === "user" && !m.excluded_from_cursor);
+            seenUserContents.push(users.map((m: any) => m.content));
+            if (streamCalls === 1) {
+                firstSamplingStarted();
+                return await new Promise((_resolve, reject) => {
+                    signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+                });
+            }
+            return { text: "pivoted-all", usage: {}, finishReason: "stop", toolCalls: [] };
+        };
+
+        await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "initial slow task", debounceMs: 0 });
+        const loopPromise = ctx.fns.agent.workerLoop({});
+        let done = false;
+        try {
+            await firstSamplingStartedP;
+
+            // Enqueue 3 messages with attachments on items 1 and 3 and an attachment-only check.
+            const f1 = new File(["alpha"], "a.txt", { type: "text/plain" });
+            const f3 = new File(["gamma"], "c.txt", { type: "text/plain" });
+            const q1 = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "First steer part", files: [f1] });
+            const q2 = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "Second steer part" });
+            const q3 = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "Third steer part", files: [f3] });
+            expect([q1.queued, q2.queued, q3.queued]).toEqual([true, true, true]);
+            const trayModel = await ctx.fns.agent.queueTray({ agentId: agent.id, onlyModel: true });
+            expect(trayModel?.steerAllLabel).toBe("Steer all 3 queued messages");
+
+            // Failure in submitMessage restores all 3 queued rows in exact FIFO order with attachments intact.
+            const origSubmit = ctx.state.registry.agent.submitMessage;
+            ctx.state.registry.agent.submitMessage = async () => { throw new Error("transient_fail"); };
+            try {
+                await expect(ctx.fns.agent.steerAllQueuedMessages({ agentId: agent.id })).rejects.toThrow("transient_fail");
+                const restored = await ctx.fns.agent.listQueuedMessages({ agentId: agent.id });
+                expect(restored.map((q: any) => q.text)).toEqual(["First steer part", "Second steer part", "Third steer part"]);
+                expect(restored.map((q: any) => q.attachments.map((a: any) => a.meta.fileName))).toEqual([["a.txt"], [], ["c.txt"]]);
+            } finally {
+                ctx.state.registry.agent.submitMessage = origSubmit;
+            }
+
+            // Now steer all via POST /agent/:id/queue/steer-all.
+            const steerAllRes = await ctx.fns.procs.http.dispatch({ method: "POST", url: `/agent/${agent.id}/queue/steer-all` });
+            expect(steerAllRes.status).toBe(200);
+            expect(await steerAllRes.json()).toMatchObject({ ok: true, steered: true, count: 3 });
+
+            // Queue is cleared immediately.
+            expect(await ctx.fns.agent.listQueuedMessages({ agentId: agent.id })).toEqual([]);
+
+            done = await waitFor(async () => {
+                const msgs = (await ctx.fns.session.getMessages({ id: agent.id })).filter((m: any) => m.role === "assistant");
+                const [row] = await ctx.fns.procs.db.select({ sql: "SELECT run_state, next_run_at FROM agents WHERE id = ?", params: [agent.id] });
+                return msgs.length === 1 && row.run_state === "idle" && row.next_run_at == null;
+            }, 15_000);
+        } finally {
+            (ctx.state as any).workerLoopRunning = false;
+            ctx.fns.agent.wakeWorker({});
+            await loopPromise;
+        }
+
+        expect(done).toBe(true);
+        // Call 1 was aborted by steering; call 2 saw the initial turn plus one combined steered user message.
+        expect(streamCalls).toBe(2);
+        const combinedText = "First steer part\n\nSecond steer part\n\nThird steer part";
+        const userEvents = (await ctx.fns.session.getEvents({ id: agent.id })).filter((e: any) => e.type === "user");
+        const steeredEv = userEvents.find((e: any) => e.text === combinedText);
+        expect(steeredEv).toBeDefined();
+        expect(steeredEv.caption).toBe("steered (3 queued)");
+        expect(steeredEv.steered).toBe(true);
+        expect((steeredEv.attachments ?? []).map((a: any) => a.fileName)).toEqual(["a.txt", "c.txt"]);
+
+        // Persisted attachments in DB were linked to the steered messageIdx.
+        const linked = (await ctx.fns.procs.db.select({
+            sql: "SELECT original_name, message_idx FROM attachments WHERE agent_id = ? ORDER BY created_at ASC, id ASC",
+            params: [agent.id],
+        })) as any[];
+        expect(linked.map((r: any) => r.original_name)).toEqual(["a.txt", "c.txt"]);
+        expect(linked.every((r: any) => Number(r.message_idx) === Number(steeredEv.messageIdx))).toBe(true);
+
+        // Idle steer-all via hx-request returns 204 and omits the active-turn steered caption.
+        await ctx.fns.agent.enqueueMessage({ agentId: agent.id, text: "Idle part one" });
+        await ctx.fns.agent.enqueueMessage({ agentId: agent.id, text: "Idle part two" });
+        const idleHx = await ctx.fns.procs.http.dispatch({
+            method: "POST",
+            url: `/agent/${agent.id}/queue/steer-all`,
+            headers: { "hx-request": "true" },
+        });
+        expect(idleHx.status).toBe(204);
+        const allUserEvents = (await ctx.fns.session.getEvents({ id: agent.id })).filter((e: any) => e.type === "user");
+        const idleEv = allUserEvents.find((e: any) => e.text === "Idle part one\n\nIdle part two");
+        expect(idleEv).toBeDefined();
+        expect(idleEv.caption).toBeUndefined();
+    }, 45_000);
 });

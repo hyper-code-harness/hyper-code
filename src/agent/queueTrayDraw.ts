@@ -7,6 +7,7 @@
  * @param opts.agentId Chat whose queue actions the buttons address.
  * @param opts.heading Header text, e.g. "Queued · 2".
  * @param opts.hint Optional compact keyboard shortcut hint shown on the right of the header.
+ * @param opts.steerAllLabel Optional accessible label for the header "Steer all" button when 2+ items are queued.
  * @param opts.items Queued follow-up items in FIFO order.
  */
 export default function (
@@ -19,6 +20,8 @@ export default function (
         heading: string;
         /** Optional compact keyboard shortcut hint shown on the right of the header. */
         hint?: string;
+        /** Accessible label for the header "Steer all" button when 2+ items are queued. */
+        steerAllLabel?: string;
         /** Queued follow-up items in FIFO order. */
         items: Array<{
             /** Stable queued item identifier. */
@@ -79,8 +82,20 @@ export default function (
             + `</li>`;
     }).join("");
     const hint = opts.hint ? `<span class="w-queue-hint">${esc(opts.hint)}</span>` : "";
+    const steerAllBtn = opts.items.length >= 2
+        ? `<span class="w-queue-actions">${w.pressable({
+            html: `${w.icon({ name: "lightning", size: 12 })}<span>Steer all</span>`,
+            label: opts.steerAllLabel ?? `Steer all ${opts.items.length} queued messages`,
+            title: "Combine and steer all queued messages now",
+            action: { post: `/agent/${agentPath}/queue/steer-all`, swap: "none" },
+            marks: { action: "queue-steer-all", entity: "queue" },
+            attrs: { "data-label": "", "data-queue-steer-all": "", "hx-disabled-elt": "this" },
+            class: "w-queue-act",
+        })}</span>`
+        : "";
+    const headRight = hint || steerAllBtn ? `<span class="w-queue-head-actions">${hint}${steerAllBtn}</span>` : "";
     return `<div class="w-queue-tray" data-queue-tray>`
-        + `<div class="w-queue-head"><span class="w-queue-title">${w.icon({ name: "queue", size: 12 })}<span>${esc(opts.heading)}</span></span>${hint}</div>`
+        + `<div class="w-queue-head"><span class="w-queue-title">${w.icon({ name: "queue", size: 12 })}<span>${esc(opts.heading)}</span></span>${headRight}</div>`
         + `<ol class="w-queue-list" role="list">${rows}</ol>`
         + `</div>`;
 }

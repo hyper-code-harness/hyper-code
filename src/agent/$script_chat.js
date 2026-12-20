@@ -25,6 +25,7 @@
             this.loadingOlder = false;
             this.ownSwaps = new WeakSet();
             this.submitting = false;
+            this.steeringAll = false;
             this.editingQueueId = null;
             this.lastAssistant = this.latestAssistant();
         }
@@ -103,6 +104,13 @@
                     this.submitWithMode(this.defaultMode());
                 }
             }, { signal });
+            this.panel.addEventListener('click', (event) => {
+                const steerAllBtn = event.target?.closest?.('[data-queue-steer-all]');
+                if (!steerAllBtn || !this.panel.contains(steerAllBtn)) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                void this.steerAllQueued(steerAllBtn);
+            }, { signal, capture: true });
             this.panel.addEventListener('click', (event) => {
                 const editBtn = event.target?.closest?.('[data-action="queue-edit"]');
                 if (!editBtn || !this.panel.contains(editBtn)) return;
@@ -464,6 +472,63 @@
             }
             if (!this.alive()) return;
             this.cancelQueueEdit(true);
+            this.shouldStick = true;
+            this.scrollBottom();
+            this.input.focus();
+        }
+
+        async steerAllQueued(btn) {
+            if (this.steeringAll || btn.disabled) return;
+            this.steeringAll = true;
+            btn.disabled = true;
+            btn.setAttribute('aria-busy', 'true');
+            const wasEditingId = this.editingQueueId;
+            const csrf = window.hyperRpcCsrfHeaders?.() || {};
+            const base = '/agent/' + encodeURIComponent(this.agentId) + '/queue';
+            if (wasEditingId) {
+                const text = this.input.value.trim();
+                if (text) {
+                    let editRes = null;
+                    try {
+                        editRes = await fetch(base + '/' + encodeURIComponent(wasEditingId) + '/edit', {
+                            method: 'POST',
+                            headers: { 'content-type': 'application/x-www-form-urlencoded', 'hx-request': 'true', ...csrf },
+                            body: new URLSearchParams({ text }),
+                        });
+                    } catch {}
+                    if (!editRes || (!editRes.ok && editRes.status !== 404)) {
+                        this.steeringAll = false;
+                        if (btn.isConnected) {
+                            btn.disabled = false;
+                            btn.removeAttribute('aria-busy');
+                        }
+                        window.toast?.({ level: 'error', message: 'Could not update queued message' });
+                        return;
+                    }
+                }
+            }
+            let res = null;
+            try {
+                res = await fetch(base + '/steer-all', {
+                    method: 'POST',
+                    headers: { 'hx-request': 'true', ...csrf },
+                });
+            } catch {}
+            this.steeringAll = false;
+            if (!res?.ok) {
+                if (btn.isConnected) {
+                    btn.disabled = false;
+                    btn.removeAttribute('aria-busy');
+                }
+                if (res?.status === 404) {
+                    if (this.alive() && (wasEditingId || this.editingQueueId)) this.cancelQueueEdit(Boolean(wasEditingId));
+                } else {
+                    window.toast?.({ level: 'error', message: 'Could not steer queued messages' });
+                }
+                return;
+            }
+            if (!this.alive()) return;
+            if (wasEditingId || this.editingQueueId) this.cancelQueueEdit(Boolean(wasEditingId));
             this.shouldStick = true;
             this.scrollBottom();
             this.input.focus();

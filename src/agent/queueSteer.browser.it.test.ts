@@ -116,6 +116,8 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
             return true;
         })()`);
         expect(await until(async () => await page.evaluate(`document.querySelectorAll('[data-queue-item]').length === 1 && document.querySelector('#input').value === ''`))).toBe(true);
+        // With only 1 queued item, Steer all must NOT render in the header.
+        expect(await page.evaluate(`!!document.querySelector('#chat-queue-tray .w-queue-head [data-queue-steer-all]')`)).toBe(false);
 
         await page.evaluate(`(() => {
             const input = document.querySelector('#input');
@@ -131,6 +133,7 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
             const row = document.querySelector('.w-queue-item');
             const textEl = row?.querySelector('.w-queue-text');
             const actsEl = row?.querySelector('.w-queue-actions');
+            const steerAllBtn = document.querySelector('#chat-queue-tray .w-queue-head [data-queue-steer-all]');
             const trayRect = tray?.getBoundingClientRect();
             const textRect = textEl?.getBoundingClientRect();
             const actsRect = actsEl?.getBoundingClientRect();
@@ -139,6 +142,8 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
                 ariaLive: document.querySelector('#chat-queue-tray')?.getAttribute('aria-live'),
                 listRole: document.querySelector('.w-queue-list')?.getAttribute('role'),
                 title: document.querySelector('.w-queue-title')?.textContent?.trim(),
+                steerAllLabel: steerAllBtn?.getAttribute('aria-label') ?? null,
+                steerAllTitle: steerAllBtn?.getAttribute('title') ?? null,
                 items: [...document.querySelectorAll('.w-queue-text')].map(el => el.textContent.trim()),
                 hasCardBorder: !!trayStyle && parseFloat(trayStyle.borderTopWidth) >= 1 && parseFloat(trayStyle.borderTopLeftRadius) >= 8,
                 actionsRightAligned: !!trayRect && !!textRect && !!actsRect && actsRect.left >= textRect.right && Math.abs(trayRect.right - actsRect.right) <= 24,
@@ -150,6 +155,8 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
             ariaLive: "polite",
             listRole: "list",
             title: "Queued · 2",
+            steerAllLabel: "Steer all 2 queued messages",
+            steerAllTitle: "Combine and steer all queued messages now",
             items: ["First queued follow-up", "Second queued follow-up"],
             hasCardBorder: true,
             actionsRightAligned: true,
@@ -180,6 +187,10 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
             if (narrowCheck.effortText) expect(narrowCheck.effortTrunc).toBe(false);
             expect(narrowCheck.overflow).toBe(false);
             expect(narrowCheck.panelOverflow).toBe(false);
+            expect(await narrow.evaluate(`!!document.querySelector('#chat-queue-tray .w-queue-head [data-queue-steer-all]')`)).toBe(true);
+            await narrow.setViewport(1024, 720);
+            await Bun.sleep(100);
+            expect(await narrow.evaluate(`document.documentElement.scrollWidth <= document.documentElement.clientWidth && document.querySelector('#chat-panel').scrollWidth <= document.querySelector('#chat-panel').clientWidth`)).toBe(true);
             expect(narrow.consoleErrors).toEqual([]);
             expect(narrow.pageErrors).toEqual([]);
         } finally {
@@ -205,14 +216,16 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
         })()`);
         expect(await until(async () => await page.evaluate(`[...document.querySelectorAll('.w-queue-text')].map(el => el.textContent.trim()).join('|') === 'First queued follow-up|Second edited follow-up'`))).toBe(true);
 
-        // 5. Remove item #2 via its Remove (x) button -> tray updates live to Queued (1).
+        // 5. Remove item #2 via its Remove (x) button -> tray updates live to Queued (1) and hides Steer all.
         await page.evaluate(`document.querySelectorAll('[data-action="queue-remove"]')[1].click(); true`);
         expect(await until(async () => await page.evaluate(`document.querySelectorAll('[data-queue-item]').length === 1`))).toBe(true);
         expect(await page.evaluate(`({
             title: document.querySelector('.w-queue-title')?.textContent?.trim(),
+            hasSteerAll: !!document.querySelector('#chat-queue-tray [data-queue-steer-all]'),
             items: [...document.querySelectorAll('.w-queue-text')].map(el => el.textContent.trim()),
         })`)).toEqual({
             title: "Queued · 1",
+            hasSteerAll: false,
             items: ["First queued follow-up"],
         });
 
@@ -282,6 +295,38 @@ test.skipIf(!CDP)("busy composer shows Queue + Steer, live tray updates on enque
             return true;
         })()`);
         expect(await until(async () => await page.evaluate(`document.querySelectorAll('[data-queue-item]').length === 0 && document.querySelector('#messages')?.textContent?.includes('Edited then steered in place')`))).toBe(true);
+
+        // 11. Enqueue 3 items (Cmd+Enter while default=steer), edit item #3 in place, then click Steer all ->
+        // saves active edit, clears editing state, combines all 3 in FIFO order with \n\n, clears tray live.
+        const steerAllMsgs = ["Steer all alpha", "Steer all beta", "Steer all gamma"];
+        for (let i = 0; i < steerAllMsgs.length; i++) {
+            const msg = steerAllMsgs[i]!;
+            await page.evaluate(`(() => {
+                const input = document.querySelector('#input');
+                input.focus();
+                input.value = ${JSON.stringify(msg)};
+                input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+                return true;
+            })()`);
+            expect(await until(async () => await page.evaluate(`document.querySelectorAll('[data-queue-item]').length === ${i + 1} && document.querySelector('#input').value === ''`))).toBe(true);
+        }
+        expect(await until(async () => await page.evaluate(`document.querySelector('#chat-queue-tray [data-queue-steer-all]')?.getAttribute('aria-label') === 'Steer all 3 queued messages'`))).toBe(true);
+
+        await page.evaluate(`(() => {
+            const input = document.querySelector('#input');
+            input.focus();
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+            input.value = 'Steer all gamma edited';
+            return true;
+        })()`);
+        expect(await page.evaluate(`document.querySelector('#form')?.dataset?.editingQueue ? true : false`)).toBe(true);
+
+        await page.evaluate(`document.querySelector('#chat-queue-tray [data-queue-steer-all]').click(); true`);
+        expect(await until(async () => await page.evaluate(`document.querySelectorAll('[data-queue-item]').length === 0 && document.querySelector('#input').value === '' && !document.querySelector('#form')?.dataset?.editingQueue`))).toBe(true);
+        expect(await until(async () => await page.evaluate(`(() => {
+            const text = document.querySelector('#messages')?.textContent || '';
+            return text.includes('Steer all alpha') && text.includes('Steer all beta') && text.includes('Steer all gamma edited') && text.includes('steered (3 queued)');
+        })()`))).toBe(true);
 
         const finalOverflow = await page.evaluate(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
         expect(finalOverflow).toBe(false);

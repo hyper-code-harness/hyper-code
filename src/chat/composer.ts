@@ -44,6 +44,7 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
             jobs: await ctx.fns.jobs.badge(part),
             ring: await ctx.fns.chat.contextRing(part),
             stop: await ctx.fns.agent.renderStatusBar({ ...part, part: "stop" }),
+            queue: await ctx.fns.agent.queueTray(part),
             // A custom or switched-off inject takes a line above the text; the instance default is a quiet icon.
             inject: { above: inject.mode !== "global", trigger: inject.trigger, panel: inject.panel },
             // Plugin tools before send ($chattool_ files, e.g. dictation's microphone), each already drawn.

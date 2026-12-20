@@ -30,6 +30,8 @@ export type Agent = {
     abortController: AbortController | null;
     /** Cancels only the current provider sampling request when new user input arrives. */
     samplingAbortController?: AbortController | null;
+    /** Set when a user steer arrives mid-turn so unstarted sibling tool calls yield to the next model turn. */
+    steerRequested?: boolean;
     scratchpad: Record<string, any>;
     parentId?: string | null;
     statusLine?: string;

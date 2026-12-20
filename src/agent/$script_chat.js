@@ -25,6 +25,7 @@
             this.loadingOlder = false;
             this.ownSwaps = new WeakSet();
             this.submitting = false;
+            this.editingQueueId = null;
             this.lastAssistant = this.latestAssistant();
         }
 
@@ -51,13 +52,64 @@
             this.input.addEventListener('input', () => { this.mentionUpdate(); this.fit(); }, { signal });
             this.input.addEventListener('blur', () => setTimeout(() => this.mentionClose(), 150), { signal });
             this.input.addEventListener('keydown', (event) => {
-                if (event.isComposing || event.key === 'Process') return;
+                if (event.isComposing || event.key === 'Process' || event.keyCode === 229) return;
                 if (this.mentionKey(event)) return;
-                if (event.key === 'Enter' && !event.shiftKey) {
+                if (event.key === 'Escape' && this.editingQueueId) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    this.cancelQueueEdit(true);
+                    return;
+                }
+                if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.key === 'ArrowUp') {
+                    const items = this.panel.querySelectorAll('[data-queue-item]');
+                    const last = items[items.length - 1];
+                    if (last) {
+                        event.preventDefault();
+                        this.startQueueEdit(last);
+                    }
+                    return;
+                }
+                const mod = event.metaKey || event.ctrlKey;
+                if (mod && event.shiftKey && !event.altKey && event.key === 'Enter') {
+                    const oldestSteer = this.panel.querySelector('[data-queue-item] [data-action="queue-steer"]');
+                    if (oldestSteer) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        oldestSteer.click();
+                    }
+                    return;
+                }
+                if (mod && !event.shiftKey && !event.altKey && event.key === 'Enter') {
+                    if (!this.isBusy()) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (!this.input.value.trim() && !this.fileInput?.files?.length) return;
+                    this.submitWithMode(this.oppositeMode() || 'steer');
+                    return;
+                }
+                if (event.altKey && !event.shiftKey && !mod && event.key === 'Enter') {
                     event.preventDefault();
                     if (!this.input.value.trim() && !this.fileInput?.files?.length) return;
-                    this.form.requestSubmit();
+                    this.submitWithMode(this.oppositeMode() || 'steer');
+                    return;
                 }
+                if (event.key === 'Enter' && !event.shiftKey && !mod && !event.altKey) {
+                    event.preventDefault();
+                    if (!this.input.value.trim() && !this.fileInput?.files?.length) return;
+                    if (this.editingQueueId) {
+                        void this.saveQueueEdit();
+                        return;
+                    }
+                    this.submitWithMode(this.defaultMode());
+                }
+            }, { signal });
+            this.panel.addEventListener('click', (event) => {
+                const editBtn = event.target?.closest?.('[data-action="queue-edit"]');
+                if (!editBtn || !this.panel.contains(editBtn)) return;
+                const row = editBtn.closest('[data-queue-item]');
+                if (!row) return;
+                event.preventDefault();
+                this.startQueueEdit(row);
             }, { signal });
             // Copying a piece of the chat copies what was said, not the controls
             // around it: message buttons (Delete message, Delete from here…),
@@ -83,6 +135,21 @@
                 if (event.target !== this.form) return;
                 const stopIt = () => { event.preventDefault(); event.stopImmediatePropagation(); };
                 if (!this.input.value.trim() && !this.fileInput?.files?.length) return stopIt();
+                if (this.editingQueueId) {
+                    const submitMode = event.submitter?.dataset?.submitMode;
+                    if (submitMode === 'steer') {
+                        const oldId = this.editingQueueId;
+                        this.cancelQueueEdit(false);
+                        void fetch('/agent/' + encodeURIComponent(this.agentId) + '/queue/' + encodeURIComponent(oldId) + '/remove', {
+                            method: 'POST',
+                            headers: window.hyperRpcCsrfHeaders?.() || {},
+                        }).catch(() => undefined);
+                    } else {
+                        stopIt();
+                        void this.saveQueueEdit();
+                        return;
+                    }
+                }
                 if (this.submitting) return stopIt();
                 this.submitting = true;
                 // Safety net: a request that never reports back must not lock the box for good.
@@ -90,12 +157,20 @@
                 this.submitTimer = setTimeout(() => { this.submitting = false; }, 30000);
                 const requestId = this.form.elements.requestId;
                 if (requestId && !requestId.value) requestId.value = crypto.randomUUID();
+                const modeInput = this.form.elements.mode;
+                if (modeInput) {
+                    const submitMode = event.submitter?.dataset?.submitMode;
+                    if (submitMode) modeInput.value = submitMode;
+                    else if (!modeInput.value) modeInput.value = this.defaultMode();
+                }
                 this.shouldStick = true;
             }, { signal, capture: true });
             this.form.addEventListener('htmx:after:request', event => {
                 const ctx = event.detail?.ctx;
                 if (ctx?.sourceElement !== this.form) return;
                 this.submitting = false; clearTimeout(this.submitTimer);
+                const modeInput = this.form.elements.mode;
+                if (modeInput) modeInput.value = '';
                 if (!(ctx?.response?.status < 400)) return;
                 const requestId = this.form.elements.requestId;
                 if (requestId) requestId.value = '';
@@ -281,6 +356,75 @@
                 this.input.dispatchEvent(new Event('input', { bubbles: true }));
             }
             if (this.fileInput && files.length) { this.fileInput.value = ''; this.renderAttachments(); }
+            this.input.focus();
+        }
+
+        isBusy() {
+            return !!this.form?.querySelector('button[data-default-mode]');
+        }
+
+        defaultMode() {
+            return this.form?.querySelector('button[data-default-mode]')?.dataset.defaultMode || '';
+        }
+
+        oppositeMode() {
+            return this.form?.querySelector('button[data-opposite-mode]')?.dataset.oppositeMode || '';
+        }
+
+        submitWithMode(mode) {
+            const modeInput = this.form.elements.mode;
+            if (modeInput) modeInput.value = mode || '';
+            const btn = mode ? this.form.querySelector(`button[data-submit-mode="${mode}"]`) : null;
+            if (btn) this.form.requestSubmit(btn);
+            else this.form.requestSubmit();
+        }
+
+        startQueueEdit(itemEl) {
+            const itemId = itemEl?.dataset?.queueItem;
+            if (!itemId) return;
+            this.panel.querySelectorAll('[data-queue-item][data-editing]').forEach(el => el.removeAttribute('data-editing'));
+            itemEl.setAttribute('data-editing', '');
+            this.editingQueueId = itemId;
+            this.form.dataset.editingQueue = itemId;
+            const raw = itemEl.dataset.queueText ?? itemEl.querySelector('.w-queue-text')?.textContent ?? '';
+            this.input.value = raw;
+            this.fit();
+            this.input.focus();
+            const len = this.input.value.length;
+            this.input.setSelectionRange(len, len);
+        }
+
+        cancelQueueEdit(clearInput) {
+            this.editingQueueId = null;
+            delete this.form.dataset.editingQueue;
+            this.panel.querySelectorAll('[data-queue-item][data-editing]').forEach(el => el.removeAttribute('data-editing'));
+            if (clearInput) {
+                this.input.value = '';
+                this.fit();
+            }
+        }
+
+        async saveQueueEdit() {
+            const itemId = this.editingQueueId;
+            const text = this.input.value.trim();
+            if (!itemId || !text || this.submitting) return;
+            this.submitting = true;
+            const body = new URLSearchParams({ text });
+            let res = null;
+            try {
+                res = await fetch('/agent/' + encodeURIComponent(this.agentId) + '/queue/' + encodeURIComponent(itemId) + '/edit', {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/x-www-form-urlencoded', 'hx-request': 'true', ...(window.hyperRpcCsrfHeaders?.() || {}) },
+                    body,
+                });
+            } catch {}
+            this.submitting = false;
+            if (!res?.ok) {
+                window.toast?.({ level: 'error', message: 'Could not update queued message' });
+                return;
+            }
+            if (!this.alive()) return;
+            this.cancelQueueEdit(true);
             this.input.focus();
         }
 
@@ -477,7 +621,7 @@
         title: 'Add what is in the message box to the plan',
         group: 'chat',
         run: () => void current?.toTask(),
-        when: () => !!current && document.activeElement === current.input && !current.mention
+        when: () => !!current && !current.isBusy() && document.activeElement === current.input && !current.mention
             && (!!current.input.value.trim() || !!current.fileInput?.files?.length),
     };
     mount();

@@ -19,6 +19,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
     part: "stop";
     /** A run is in progress or queued — stop instead of send. */
     busy: boolean;
+    /** Default follow-up action while running: "queue" (default) or "steer". */
+    followUpMode?: "queue" | "steer";
 } | {
     /** Chat whose statusbar route the region re-fetches. */
     agentId: string;
@@ -37,7 +39,51 @@ export default function (ctx: Context, _session: Session | null, opts: {
 }): string {
     const w = ctx.fns.w;
     const id = encodeURIComponent(opts.agentId);
-    if (opts.part === "stop") return w.sendButton({ running: opts.busy, stop: { post: `/agent/${id}/stop`, swap: "none" }, marks: { action: "stop", entity: "agent", id: opts.agentId } });
+    if (opts.part === "stop") {
+        if (!opts.busy) return w.sendButton({ running: false });
+        const defaultMode = opts.followUpMode === "steer" ? "steer" : "queue";
+        const oppositeMode = defaultMode === "queue" ? "steer" : "queue";
+        const queueBtn = w.button({
+            label: "Queue",
+            size: "sm",
+            tone: defaultMode === "queue" ? "primary" : "neutral",
+            submit: { name: "mode", value: "queue" },
+            title: defaultMode === "queue"
+                ? "Queue for next turn · Enter (⌘Enter / Ctrl+Enter to steer)"
+                : "Queue for next turn · ⌘Enter / Ctrl+Enter",
+            marks: { action: "queue-send", entity: "agent", id: opts.agentId },
+            attrs: {
+                "data-submit-mode": "queue",
+                ...(defaultMode === "queue" ? { "data-default-mode": "queue" } : { "data-opposite-mode": "queue" }),
+                "aria-label": "Queue message for next turn",
+            },
+        });
+        const steerBtn = w.button({
+            label: "Steer",
+            size: "sm",
+            tone: defaultMode === "steer" ? "primary" : "neutral",
+            submit: { name: "mode", value: "steer" },
+            title: defaultMode === "steer"
+                ? "Steer active turn immediately · Enter (⌘Enter / Ctrl+Enter to queue)"
+                : "Steer active turn immediately · ⌘Enter / Ctrl+Enter",
+            marks: { action: "steer-send", entity: "agent", id: opts.agentId },
+            attrs: {
+                "data-submit-mode": "steer",
+                ...(defaultMode === "steer" ? { "data-default-mode": "steer" } : { "data-opposite-mode": "steer" }),
+                "aria-label": "Steer active turn immediately",
+            },
+        });
+        const toggleBtn = w.iconButton({
+            icon: "arrows-left-right",
+            size: 24,
+            label: `Default while running: ${defaultMode === "queue" ? "Queue" : "Steer"} — click to switch to ${oppositeMode === "queue" ? "Queue" : "Steer"}`,
+            action: { post: `/agent/${id}/follow-up-mode`, swap: "none" },
+            marks: { action: "toggle-follow-up-mode", entity: "agent", id: opts.agentId },
+        });
+        const stopBtn = w.sendButton({ running: true, stop: { post: `/agent/${id}/stop`, swap: "none" }, marks: { action: "stop", entity: "agent", id: opts.agentId } });
+        const ordered = defaultMode === "queue" ? `${queueBtn}${steerBtn}` : `${steerBtn}${queueBtn}`;
+        return `${toggleBtn}${ordered}${stopBtn}`;
+    }
     // A live region: the shared stream tells it when its agent moved, and the interval is only a watchdog.
     return ctx.fns.ui.live({
         id: "status-bar",

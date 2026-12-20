@@ -224,6 +224,7 @@ export default async function (
             await expandSkills();
         }
         consumedUserIdx = Math.max(consumedUserIdx, Number(seen?.i ?? -1));
+        agent.steerRequested = false;
         await ctx.fns.session.syncAgentState({ agent });
         // Files the person attached to the plan task in work reach the model here — the one safe moment: every tool
         // result of the previous step is written, the next request is not built yet.
@@ -471,6 +472,11 @@ export default async function (
             // After Stop the rest of the reply's calls do not start; each row says why.
             if (ac.signal.aborted) {
                 await ctx.fns.session.updateMessageContent({ id: agent.id, idx: pending[call.id]!, content: `(${call.name} not run — stopped by the user)` });
+                continue;
+            }
+            // After an explicit Steer mid-batch, keep completed tool results and yield remaining calls to the next LLM turn.
+            if (agent.steerRequested) {
+                await ctx.fns.session.updateMessageContent({ id: agent.id, idx: pending[call.id]!, content: `(${call.name} skipped — steered by user)` });
                 continue;
             }
             const r = await ctx.fns.tools.call({ name: call.name, args: call.args, agent });

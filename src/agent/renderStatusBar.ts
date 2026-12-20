@@ -52,7 +52,12 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         }
         const running = row?.run_state === 'running';
         const busy = running || !!row?.next_run_at;
-        if (opts.part === 'stop') return { agentId, part: 'stop', busy };
+        if (opts.part === 'stop') {
+            const followUpMode = busy ? await ctx.fns.agent.followUpMode?.({ agentId }) : "queue";
+            return followUpMode === "steer"
+                ? { agentId, part: 'stop', busy, followUpMode: 'steer' }
+                : { agentId, part: 'stop', busy };
+        }
 
         // One quiet badge says what is unusual; a normal run says nothing here (the arc around the stop button
         // and the clock after the tool row already say "running"). The tooltip carries the exact numbers.

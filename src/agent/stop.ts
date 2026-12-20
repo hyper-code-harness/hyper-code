@@ -10,7 +10,7 @@ clearQueue?: boolean }) {
     const clearQueue = opts.clearQueue === true;
     const now = Date.now();
 
-    // Abort the in-flight LLM call if any.
+    // Best-effort abort of any in-flight LLM call.
     try { agent.samplingAbortController?.abort('stopped_by_user'); } catch {}
     try { agent.abortController?.abort('stopped_by_user'); } catch {}
     // …and the tool calls it has in flight. Each call has its own controller (tools.beginRun), so aborting the run
@@ -57,7 +57,11 @@ clearQueue?: boolean }) {
 
     agent.samplingAbortController = null;
     agent.abortController = null;
+    agent.steerRequested = false;
     agent.isStreaming = false;
+    if (clearQueue) {
+        await ctx.fns.agent?.clearMessageQueue?.({ agentId: agent.id });
+    }
     // A stop is the person's own action, not a failure: one quiet grey line in the transcript, no red toast
     // and no error badge (renderEventHtml draws type "stopped").
     await ctx.fns.session.appendEventWithHtml({ id: agent.id, type: 'stopped', payload: { clearQueue } });

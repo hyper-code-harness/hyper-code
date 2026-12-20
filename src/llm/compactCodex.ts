@@ -40,7 +40,7 @@ export default async function (
         const body = { model: ep.modelId, instructions: opts.instructions || converted.instructions, input, tools: [], tool_choice: "auto", parallel_tool_calls: false, reasoning: { effort: "medium", summary: "auto" }, store: false, stream: true, include: [], client_metadata: { session_id: opts.sessionId, thread_id: opts.sessionId, "x-codex-turn-metadata": turnMetadata } };
         const headers = { authorization: `Bearer ${apiKey}`, "chatgpt-account-id": accountId, originator: "codex_cli_rs", version: await ctx.fns.llm.codexCliVersion({}), "OpenAI-Beta": "responses=experimental", accept: "text/event-stream", "content-type": "application/json", session_id: opts.sessionId, "x-codex-turn-metadata": turnMetadata };
         const headerTimeoutMs = typeof (ctx.fns.llm as any)?.responseHeadersTimeoutMs === "function"
-            ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: opts.sessionId, provider: ep.provider })
+            ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: opts.sessionId, model: ep.modelId, provider: ep.provider })
             : undefined;
         const send = () => ctx.fns.llm.connectFetch({
             url: ep.url,

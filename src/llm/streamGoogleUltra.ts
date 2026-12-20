@@ -28,7 +28,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const tools = ctx.fns.agent.wireTools({ agent, api: "responses" }).map((t: any) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
     if (tools.length) body.tools = tools;
     const headerTimeoutMs = typeof (ctx.fns.llm as any)?.responseHeadersTimeoutMs === "function"
-        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, provider: ep.provider })
+        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, model: ep.modelId, provider: ep.provider })
         : undefined;
     const send = () => ctx.fns.llm.connectFetch({
         url: ep.url,

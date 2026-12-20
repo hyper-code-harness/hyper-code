@@ -23,9 +23,26 @@ describe("llm.responseHeadersTimeoutMs", () => {
         expect(await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: "a1", provider: "lmstudio" })).toBe(150_000);
         expect(await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: "a1", provider: "openai" })).toBe(120_000);
 
+        await ctx.fns.settings.set({ module: "llm", scopeType: "model", scopeId: "slow-model", key: "responseHeadersTimeoutMs", value: 165_000 });
+        expect(await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: "a1", model: "slow-model", provider: "lmstudio" })).toBe(165_000);
+        expect(await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: "a1", model: "lmstudio:slow-model", provider: "lmstudio" })).toBe(165_000);
+        expect(await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: "a1", model: "other-model", provider: "lmstudio" })).toBe(150_000);
+
         await ctx.fns.settings.set({ module: "llm", scopeType: "agent", scopeId: "a1", key: "responseHeadersTimeoutMs", value: 180_000 });
-        expect(await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: "a1", provider: "lmstudio" })).toBe(180_000);
+        expect(await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: "a1", model: "slow-model", provider: "lmstudio" })).toBe(180_000);
+        expect(await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: "a2", model: "slow-model", provider: "lmstudio" })).toBe(165_000);
         expect(await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: "a2", provider: "lmstudio" })).toBe(150_000);
+    });
+
+    test("every level is clamped to 1 s … 1 h, so a mistyped value cannot break every request", async () => {
+        const ctx = await mkTestCtx();
+        ctx.env.LLM_RESPONSE_HEADERS_TIMEOUT_MS = "10";
+        expect(await ctx.fns.llm.responseHeadersTimeoutMs({})).toBe(1_000);
+        await ctx.fns.settings.set({ module: "llm", scopeType: "provider", scopeId: "openai", key: "responseHeadersTimeoutMs", value: 36_000_000 });
+        expect(await ctx.fns.llm.responseHeadersTimeoutMs({ provider: "openai" })).toBe(3_600_000);
+        await ctx.fns.settings.set({ module: "llm", scopeType: "model", scopeId: "m", key: "responseHeadersTimeoutMs", value: 5 });
+        expect(await ctx.fns.llm.responseHeadersTimeoutMs({ model: "m", provider: "openai" })).toBe(1_000);
+        expect(await ctx.fns.llm.responseHeadersTimeoutMs({ fallback: 1 })).toBe(1_000);
     });
 
     test("streamOpenAI honors per-agent and provider responseHeadersTimeoutMs against a slow loopback SSE endpoint", async () => {
@@ -64,15 +81,14 @@ describe("llm.responseHeadersTimeoutMs", () => {
 
             const agent = await ctx.fns.agent.start({ model: "lmstudio:slow-model", systemPrompt: "Be concise." });
             agent.messages.push({ role: "user", content: "ping" });
+            // Sub-second deadlines are below the 1 s clamp, so the resolver is stubbed here; its own levels and
+            // clamping are covered above. What this test proves is the wiring: streamOpenAI asks with the agent,
+            // the model and the provider, and the answer becomes the header deadline.
+            let deadlineMs = 50;
+            const asked: any[] = [];
+            ctx.state.registry.llm.responseHeadersTimeoutMs = async (_c: any, _s: any, o: any) => { asked.push(o); return deadlineMs; };
 
-            // 1. Tight per-agent header timeout below 150ms fails with diagnostic and aborts the server request.
-            await ctx.fns.settings.set({
-                module: "llm",
-                scopeType: "agent",
-                scopeId: agent.id,
-                key: "responseHeadersTimeoutMs",
-                value: 50,
-            });
+            // 1. A header deadline below the server's 150 ms delay fails with a diagnostic and aborts the server request.
             const err = await ctx.fns.llm.streamOpenAI({ agent }).catch((e: any) => e);
             expect(err).toBeInstanceOf(Error);
             expect(err.message).toContain("no response from provider in 0.05s");
@@ -80,18 +96,13 @@ describe("llm.responseHeadersTimeoutMs", () => {
             expect(err.message).toContain("llm.responseHeadersTimeoutMs");
             for (let i = 0; i < 20 && !abortedOnServer; i++) await Bun.sleep(25);
             expect(abortedOnServer).toBe(true);
+            expect(asked[0]).toMatchObject({ agentId: agent.id, model: "slow-model", provider: "lmstudio" });
 
             // 2. Raising per-agent header timeout above 150ms succeeds AND lets a slow SSE body (> header timeout) finish.
             abortedOnServer = false;
             headerDelayMs = 120;
             bodyChunkDelayMs = 350;
-            await ctx.fns.settings.set({
-                module: "llm",
-                scopeType: "agent",
-                scopeId: agent.id,
-                key: "responseHeadersTimeoutMs",
-                value: 250,
-            });
+            deadlineMs = 250;
             const deltas: string[] = [];
             const res = await ctx.fns.llm.streamOpenAI({
                 agent,
@@ -102,20 +113,8 @@ describe("llm.responseHeadersTimeoutMs", () => {
             expect(res.finishReason).toBe("stop");
             expect(abortedOnServer).toBe(false);
 
-            // 3. Removing agent override falls back to provider override.
-            await ctx.fns.settings.remove({
-                module: "llm",
-                scopeType: "agent",
-                scopeId: agent.id,
-                key: "responseHeadersTimeoutMs",
-            });
-            await ctx.fns.settings.set({
-                module: "llm",
-                scopeType: "provider",
-                scopeId: "lmstudio",
-                key: "responseHeadersTimeoutMs",
-                value: 40,
-            });
+            // 3. A shorter deadline again fails, at the new value.
+            deadlineMs = 40;
             headerDelayMs = 140;
             await expect(ctx.fns.llm.streamOpenAI({ agent })).rejects.toThrow("no response from provider in 0.04s");
         } finally {

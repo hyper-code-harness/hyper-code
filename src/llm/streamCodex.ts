@@ -82,7 +82,7 @@ export default async function (
     };
     const bodyJson = JSON.stringify(body);
     const headerTimeoutMs = typeof (ctx.fns.llm as any)?.responseHeadersTimeoutMs === "function"
-        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, provider: ep.provider })
+        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, model: ep.modelId, provider: ep.provider })
         : undefined;
     const MAX_RETRIES = 3;
     let res: Response | null = null;

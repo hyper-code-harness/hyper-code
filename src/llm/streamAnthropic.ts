@@ -117,7 +117,7 @@ export default async function (
     }
 
     const headerTimeoutMs = typeof (ctx.fns.llm as any)?.responseHeadersTimeoutMs === "function"
-        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, provider: ep.provider })
+        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, model: ep.modelId, provider: ep.provider })
         : undefined;
     let credential = { provider: ep.provider, account: ep.account, pooled: false };
     const send = async () => {

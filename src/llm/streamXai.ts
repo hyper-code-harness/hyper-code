@@ -30,7 +30,7 @@ export default async function (
     const tools = ctx.fns.agent.wireTools({ agent, api: "responses" });
     if (tools.length) { body.tools = tools; body.parallel_tool_calls = true; }
     const headerTimeoutMs = typeof (ctx.fns.llm as any)?.responseHeadersTimeoutMs === "function"
-        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, provider: ep.provider })
+        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, model: ep.modelId, provider: ep.provider })
         : undefined;
     const send = () => ctx.fns.llm.connectFetch({
         url: ep.url,

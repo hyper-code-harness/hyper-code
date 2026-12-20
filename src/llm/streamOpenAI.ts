@@ -51,7 +51,7 @@ export default async function (
     if (ep.apiKey) headers["authorization"] = `Bearer ${ep.apiKey}`;
 
     const headerTimeoutMs = typeof (ctx.fns.llm as any)?.responseHeadersTimeoutMs === "function"
-        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, provider: ep.provider })
+        ? await ctx.fns.llm.responseHeadersTimeoutMs({ agentId: agent.id, model: ep.modelId, provider: ep.provider })
         : undefined;
     const send = () => ctx.fns.llm.connectFetch({
         url: ep.url,

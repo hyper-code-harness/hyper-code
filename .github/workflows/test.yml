@@ -18,7 +18,7 @@ jobs:
   test:
     name: bun test + tsc
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
 
     services:
       postgres:

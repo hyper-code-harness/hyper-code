@@ -5,6 +5,17 @@
     window.__hyperChatControllerInstalled = true;
 
     const STICKY_BOTTOM_PX = 48;
+    const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+    const SELECTION_NOISE = 'button, [role="button"], .sr-only, i.ph, svg, input, select, textarea, form, [data-no-copy], .w-menu';
+    const supportsPopover = () => Object.hasOwn(HTMLElement.prototype, 'popover') && typeof HTMLElement.prototype.showPopover === 'function';
+    const formatQuote = (text, messageId) => {
+        const cleaned = String(text ?? '').replace(/\r\n?/g, '\n').trim();
+        if (!cleaned) return '';
+        const lines = cleaned.split('\n').map(line => (line.length > 0 ? '> ' + line : '>'));
+        const ref = typeof messageId === 'string' && /^m-\d+$/.test(messageId) ? messageId : '';
+        if (ref) lines.push(`> — [#${ref}](#${ref})`);
+        return lines.join('\n') + '\n\n';
+    };
     let current = null;
 
     class ChatController {
@@ -26,6 +37,11 @@
             this.ownSwaps = new WeakSet();
             this.submitting = false;
             this.lastAssistant = this.latestAssistant();
+            this.selectionPill = null;
+            this.selectionSnapshot = null;
+            this.selectingInMessages = false;
+            this.selectionRaf = 0;
+            this.openingSide = false;
         }
 
         // The composer grows with what is typed (up to 40vh, then scrolls). CSS field-sizing does it where
@@ -45,7 +61,38 @@
                 // opt back into automatic positioning.
                 if (!this.isNearBottom()) this.shouldStick = false;
                 if (this.messages.scrollTop < 80) this.loadOlder();
+                this.hideSelectionPill();
             }, { passive: true, signal });
+            this.messages.addEventListener('mousedown', event => {
+                if (event.button === 0 && event.target instanceof Element && event.target.closest('.w-msg') && !event.target.closest('button, a, [data-no-copy]')) {
+                    this.selectingInMessages = true;
+                    this.hideSelectionPill();
+                }
+            }, { signal });
+            document.addEventListener('mousedown', event => {
+                if (this.selectionPill && event.target instanceof Node && !this.selectionPill.contains(event.target) && !this.messages.contains(event.target)) {
+                    this.hideSelectionPill();
+                }
+            }, { signal });
+            document.addEventListener('mouseup', () => {
+                if (!this.selectingInMessages) return;
+                this.selectingInMessages = false;
+                this.scheduleSelectionSync();
+            }, { signal });
+            document.addEventListener('keyup', event => {
+                if (event.shiftKey || event.key?.startsWith('Arrow')) this.scheduleSelectionSync();
+            }, { signal });
+            document.addEventListener('selectionchange', () => {
+                if (!this.selectingInMessages) this.scheduleSelectionSync();
+            }, { signal });
+            document.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && this.isSelectionPillOpen()) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    this.hideSelectionPill();
+                }
+            }, { signal, capture: true });
+            window.addEventListener('resize', () => this.hideSelectionPill(), { passive: true, signal });
             // @mentions: typing @ suggests people; "/" at the very start of the message suggests skills.
             // The list owns arrows/Enter/Tab/Esc while open.
             this.input.addEventListener('input', () => { this.mentionUpdate(); this.fit(); }, { signal });
@@ -114,6 +161,13 @@
             document.body.dataset.agentId = this.agentId;
             requestAnimationFrame(() => {
                 if (!this.alive()) return;
+                const prefill = this.messages.dataset.sidePrefill;
+                if (prefill && !this.input.value.trim()) {
+                    this.input.value = prefill;
+                    this.input.setSelectionRange?.(prefill.length, prefill.length);
+                    this.input.dispatchEvent(new Event('input', { bubbles: true }));
+                    this.fit();
+                }
                 if (this.jumpToHash()) return;
                 this.scrollBottom();
                 this.shouldStick = this.isNearBottom();
@@ -153,7 +207,11 @@
         }
 
         async slashUpdate(slash) {
-            const skills = await this.skillCommands();
+            const builtins = [
+                { name: 'side', hint: '<question>', description: 'Ask a side question in a hidden canvas tab' },
+                { name: 'btw', hint: '<question>', description: 'Alias for /side — ask without polluting this chat' },
+            ];
+            const skills = [...builtins, ...(await this.skillCommands())];
             if (this.slashQuery()?.query !== slash.query) return;
             const q = slash.query;
             // A description matches only from three letters on: one letter is in every description.
@@ -423,14 +481,212 @@
             }
         }
 
+        extractSelectionText(range) {
+            if (range.startContainer === range.endContainer && range.startContainer.nodeType === Node.TEXT_NODE) {
+                return range.toString().replace(/\n{3,}/g, '\n\n').trim();
+            }
+            const holder = document.createElement('div');
+            holder.append(range.cloneContents());
+            holder.querySelectorAll(SELECTION_NOISE).forEach(el => el.remove());
+            if (!holder.textContent?.trim()) return '';
+            holder.style.cssText = 'position:fixed;left:-99999px;top:0;white-space:pre-wrap';
+            document.body.append(holder);
+            const text = holder.innerText.replace(/\n{3,}/g, '\n\n').trim();
+            holder.remove();
+            return text;
+        }
+
+        getSelectedMessage() {
+            const sel = window.getSelection?.();
+            if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+            const range = sel.getRangeAt(0);
+            const nodeEl = n => (n instanceof Element ? n : n?.parentElement || null);
+            const startEl = nodeEl(range.startContainer);
+            const endEl = nodeEl(range.endContainer);
+            const commonEl = nodeEl(range.commonAncestorContainer);
+            if (!startEl || !endEl || !commonEl || !this.messages.contains(commonEl)) return null;
+            const startMsg = startEl.closest('.w-msg');
+            const endMsg = endEl.closest('.w-msg');
+            const inMsg = !!(startMsg || endMsg || [...this.messages.querySelectorAll('.w-msg')].some(el => {
+                try { return range.intersectsNode(el); } catch { return false; }
+            }));
+            if (!inMsg) return null;
+            const chrome = '[data-no-copy], button, [role="button"], .w-menu';
+            const startChrome = startEl.closest(chrome);
+            if (startChrome && startChrome === endEl.closest(chrome)) return null;
+            const text = this.extractSelectionText(range);
+            if (!text) return null;
+            const singleMsg = startMsg && endMsg && startMsg === endMsg
+                ? startMsg
+                : (startMsg && !endMsg ? startMsg : (!startMsg && endMsg ? endMsg : null));
+            const messageId = singleMsg && /^m-\d+$/.test(singleMsg.id) ? singleMsg.id : '';
+            return { text, messageId, range };
+        }
+
+        ensureSelectionPill() {
+            if (this.selectionPill?.isConnected) return this.selectionPill;
+            const pill = document.createElement('div');
+            pill.className = 'w-selection-pill';
+            pill.setAttribute('popover', 'manual');
+            pill.setAttribute('role', 'group');
+            pill.setAttribute('aria-label', 'Selection actions');
+            pill.setAttribute('data-selection-pill', '');
+            pill.setAttribute('data-no-copy', '');
+            const quoteKey = window.hyperKeys?.label('chat.quoteSelection') || (MAC ? '⌘L' : 'Ctrl+L');
+            const sideKey = window.hyperKeys?.label('chat.sideQuestion') || (MAC ? '⌘E' : 'Ctrl+E');
+            const quoteShortcut = MAC ? 'Meta+L' : 'Control+L';
+            const sideShortcut = MAC ? 'Meta+E' : 'Control+E';
+            const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+            pill.innerHTML =
+                `<button type="button" class="w-selection-pill-btn" data-selection-action="quote" aria-keyshortcuts="${esc(quoteShortcut)}">`
+                + `<i class="ph ph-quotes w-icon" data-size="14" aria-hidden="true"></i>`
+                + `<span>Quote</span>`
+                + `<kbd class="w-selection-pill-kbd">${esc(quoteKey)}</kbd>`
+                + `</button>`
+                + `<span class="w-selection-pill-sep" aria-hidden="true"></span>`
+                + `<button type="button" class="w-selection-pill-btn" data-selection-action="side" aria-keyshortcuts="${esc(sideShortcut)}">`
+                + `<i class="ph ph-chats-circle w-icon" data-size="14" aria-hidden="true"></i>`
+                + `<span>Side Question</span>`
+                + `<kbd class="w-selection-pill-kbd">${esc(sideKey)}</kbd>`
+                + `</button>`;
+            // Keep the message selection intact on pointer press so click always receives the active selection.
+            pill.addEventListener('mousedown', event => event.preventDefault());
+            pill.addEventListener('click', event => {
+                const btn = event.target instanceof Element ? event.target.closest('[data-selection-action]') : null;
+                if (!btn) return;
+                event.preventDefault();
+                if (btn.dataset.selectionAction === 'quote') this.quoteSelection();
+                else if (btn.dataset.selectionAction === 'side') void this.sideQuestion();
+            });
+            document.body.append(pill);
+            this.selectionPill = pill;
+            return pill;
+        }
+
+        isSelectionPillOpen() {
+            const pill = this.selectionPill;
+            if (!pill?.isConnected) return false;
+            return supportsPopover() ? pill.matches(':popover-open') : pill.hasAttribute('data-open');
+        }
+
+        hideSelectionPill() {
+            this.selectionSnapshot = null;
+            const pill = this.selectionPill;
+            if (!pill?.isConnected) return;
+            if (supportsPopover()) {
+                if (pill.matches(':popover-open')) pill.hidePopover();
+            } else {
+                pill.removeAttribute('data-open');
+            }
+        }
+
+        scheduleSelectionSync() {
+            cancelAnimationFrame(this.selectionRaf);
+            this.selectionRaf = requestAnimationFrame(() => {
+                if (this.alive()) this.syncSelectionPill();
+            });
+        }
+
+        syncSelectionPill() {
+            const found = this.getSelectedMessage();
+            if (!found) { this.hideSelectionPill(); return; }
+            let rect = found.range.getBoundingClientRect();
+            if (rect.width === 0 && rect.height === 0) {
+                const first = found.range.getClientRects()[0];
+                if (!first) { this.hideSelectionPill(); return; }
+                rect = first;
+            }
+            const hostRect = this.messages.getBoundingClientRect();
+            if (rect.bottom < hostRect.top || rect.top > hostRect.bottom) {
+                this.hideSelectionPill();
+                return;
+            }
+            this.selectionSnapshot = { text: found.text, messageId: found.messageId };
+            const pill = this.ensureSelectionPill();
+            pill.style.left = '0px';
+            pill.style.top = '0px';
+            if (supportsPopover()) {
+                if (!pill.matches(':popover-open')) pill.showPopover();
+            } else {
+                pill.setAttribute('data-open', '');
+            }
+            const margin = 8;
+            const gap = 8;
+            const pillW = pill.offsetWidth || 240;
+            const pillH = pill.offsetHeight || 34;
+            let top = rect.top - pillH - gap;
+            let placement = 'above';
+            if (top < margin) {
+                top = rect.bottom + gap;
+                placement = 'below';
+            }
+            top = Math.max(margin, Math.min(top, window.innerHeight - pillH - margin));
+            const left = Math.max(margin, Math.min(rect.left + rect.width / 2 - pillW / 2, window.innerWidth - pillW - margin));
+            pill.setAttribute('data-placement', placement);
+            pill.style.left = Math.round(left) + 'px';
+            pill.style.top = Math.round(top) + 'px';
+        }
+
+        quoteSelection() {
+            const active = this.getSelectedMessage() || this.selectionSnapshot;
+            if (!active?.text) return false;
+            const quote = formatQuote(active.text, active.messageId);
+            if (!quote) return false;
+            const currentVal = this.input.value;
+            let nextVal;
+            if (!currentVal.trim()) {
+                nextVal = quote;
+            } else if (currentVal.endsWith('\n\n')) {
+                nextVal = currentVal + quote;
+            } else if (currentVal.endsWith('\n')) {
+                nextVal = currentVal + '\n' + quote;
+            } else {
+                nextVal = currentVal + '\n\n' + quote;
+            }
+            window.getSelection?.()?.removeAllRanges();
+            this.hideSelectionPill();
+            this.input.value = nextVal;
+            this.input.focus();
+            const end = nextVal.length;
+            this.input.setSelectionRange?.(end, end);
+            this.input.dispatchEvent(new Event('input', { bubbles: true }));
+            this.fit();
+            return true;
+        }
+
+        async sideQuestion() {
+            const active = this.getSelectedMessage() || this.selectionSnapshot;
+            if (!active?.text || this.openingSide || !this.agentId) return false;
+            this.openingSide = true;
+            const { text, messageId } = active;
+            window.getSelection?.()?.removeAllRanges();
+            this.hideSelectionPill();
+            let res = null;
+            try {
+                res = await fetch('/agent/' + encodeURIComponent(this.agentId) + '/side', {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', ...(window.hyperRpcCsrfHeaders?.() || {}) },
+                    body: JSON.stringify({ quote: text, ...(messageId ? { messageId } : {}) }),
+                });
+            } catch {}
+            this.openingSide = false;
+            if (!res?.ok) {
+                let message = 'Could not open side question';
+                try { message = (await res.json()).error || message; } catch {}
+                window.toast?.({ level: 'error', message });
+                return false;
+            }
+            window.hyperCanvas?.refresh?.();
+            return true;
+        }
+
         copyClean(event) {
             const selection = window.getSelection();
             if (!selection || selection.isCollapsed || !event.clipboardData) return;
             const holder = document.createElement('div');
             for (let i = 0; i < selection.rangeCount; i++) holder.append(selection.getRangeAt(i).cloneContents());
-            const noise = 'button, [role="button"], .sr-only, i.ph, svg, input, select, textarea, form, [data-no-copy]';
-            if (!holder.querySelector(noise)) return; // nothing to strip: let the browser copy as usual
-            holder.querySelectorAll(noise).forEach(el => el.remove());
+            if (!holder.querySelector(SELECTION_NOISE)) return; // nothing to strip: let the browser copy as usual
+            holder.querySelectorAll(SELECTION_NOISE).forEach(el => el.remove());
             // innerText needs layout to keep line breaks between blocks.
             holder.style.cssText = 'position:fixed;left:-99999px;top:0;white-space:pre-wrap';
             document.body.append(holder);
@@ -443,6 +699,10 @@
         }
 
         destroy() {
+            cancelAnimationFrame(this.selectionRaf);
+            this.hideSelectionPill();
+            this.selectionPill?.remove();
+            this.selectionPill = null;
             this.mentionBox?.remove();
             this.abort.abort();
         }
@@ -479,6 +739,25 @@
         run: () => void current?.toTask(),
         when: () => !!current && document.activeElement === current.input && !current.mention
             && (!!current.input.value.trim() || !!current.fileInput?.files?.length),
+    };
+    (window.hyperKeyScopes ??= {}).selection = () => !!current?.isSelectionPillOpen();
+    window.hyperCommands['chat.dismissSelection'] = {
+        title: 'Dismiss selection actions',
+        group: 'chat',
+        run: () => current?.hideSelectionPill(),
+        when: () => !!current?.isSelectionPillOpen(),
+    };
+    window.hyperCommands['chat.quoteSelection'] = {
+        title: 'Quote selected message text in the composer',
+        group: 'chat',
+        run: () => current?.quoteSelection(),
+        when: () => !!current?.getSelectedMessage(),
+    };
+    window.hyperCommands['chat.sideQuestion'] = {
+        title: 'Open a side question from selected message text',
+        group: 'chat',
+        run: () => void current?.sideQuestion(),
+        when: () => !!current?.getSelectedMessage(),
     };
     mount();
 

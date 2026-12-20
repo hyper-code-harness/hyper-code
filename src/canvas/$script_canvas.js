@@ -800,6 +800,14 @@
         list.querySelector('.w-row[aria-current]')?.scrollIntoView({ block: 'nearest' });
     }, true);
 
+    window.hyperCanvas = {
+        refresh: () => {
+            const root = page();
+            if (!root) return;
+            apply(root, { open: true });
+            void refreshPanel(root, false);
+        },
+    };
     const init = () => { const root = page(); if (root) { paintButtons(root); showActiveTab(root); } syncFold(); };
     document.addEventListener('htmx:after:swap', init);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

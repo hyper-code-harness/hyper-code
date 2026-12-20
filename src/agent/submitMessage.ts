@@ -32,7 +32,7 @@ export default async function (
         /** Delay before the agent runs. @default the agent's, then the global debounce setting */
         debounceMs?: number;
     },
-): Promise<{ messageIdx: number; duplicate: boolean; sendAt: number | null; attachments: Array<{ id: string; fileName: string; mimeType: string; size: number; kind: string }> }> {
+): Promise<{ messageIdx: number; duplicate: boolean; sendAt: number | null; attachments: Array<{ id: string; fileName: string; mimeType: string; size: number; kind: string }>; sideAgentId?: string }> {
     const id = String(opts.agentId ?? "");
     const bad = (message: string) => Object.assign(new Error(message), { code: "bad_input" });
     const text = String(opts.text ?? "").trim();
@@ -52,6 +52,13 @@ export default async function (
         const enabled = mode === "on" ? true : mode === "off" ? false : mode === "default" ? null : !before.enabled;
         await ctx.fns.agent.setSelfCompaction({ id, enabled });
         return { messageIdx: -1, duplicate: false, sendAt: null, attachments: [] };
+    }
+    // `/side [question]` and `/btw [question]` branch a hidden side chat on the canvas without touching this transcript.
+    const sideCmd = files.length === 0 ? /^\/(?:side|btw)(?:\s+([\s\S]+))?$/i.exec(text) : null;
+    if (sideCmd) {
+        const question = String(sideCmd[1] ?? "").trim();
+        const out = await ctx.fns.agent.startSide({ id, ...(question ? { question } : {}) });
+        return { messageIdx: -1, duplicate: false, sendAt: null, attachments: [], sideAgentId: out.agent.id };
     }
     const context = String(opts.context ?? "").trim();
     // What the model reads: the person's text, then the context the form attached.
@@ -123,6 +130,7 @@ export default async function (
     // again. Tool execution has no sampling controller, so tools finish at
     // their safe boundary before the new input is consumed.
     if (agent.isStreaming && agent.samplingAbortController && !agent.samplingAbortController.signal.aborted) {
+        // Best-effort abort: the provider request may already have settled.
         try { agent.samplingAbortController.abort("new_user_input"); } catch {}
     }
 

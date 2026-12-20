@@ -16,6 +16,9 @@ export default {
         // In the message box: what is written (and the picked files) becomes a task at the end of the plan's to-do
         // list instead of a message to the agent. Enter sends, so ⌘Enter is free there.
         "Mod-Enter": "chat.toTask",
+        // Message selection actions: active only when text is selected inside #messages (left to browser otherwise).
+        "Mod-l": { command: "chat.quoteSelection", inInput: true },
+        "Mod-e": { command: "chat.sideQuestion", inInput: true },
         // Leaves the message box; bound inside text fields on purpose.
         "Escape": { command: "chat.blur", inInput: true },
         // The cheat sheet: "?" outside text fields (Shift is part of the symbol, so it is not written).
@@ -27,6 +30,9 @@ export default {
         help: {
             "Escape": "keys.helpClose",
             "?": "keys.helpClose",
+        },
+        selection: {
+            "Escape": { command: "chat.dismissSelection", inInput: true },
         },
         menu: {
             "Mod-j": "menu.next",

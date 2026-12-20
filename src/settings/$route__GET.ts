@@ -59,12 +59,21 @@ export default async function (ctx: Context, _session: Session | null, _opts: {
 </form>`;
     };
 
+    const safeVerificationUrl = (raw: string | undefined): string | null => {
+        if (!raw) return null;
+        const checked = ctx.fns.w.safeUrl({ url: raw });
+        return checked && /^https?:\/\//i.test(checked) ? checked : null;
+    };
+
     const loginBox = (state: LoginState, host: string): string => {
         if (state?.status === "pending" && state.verificationUri && state.userCode) {
-            const url = state.verificationUriComplete ?? state.verificationUri;
+            const url = safeVerificationUrl(state.verificationUriComplete) ?? safeVerificationUrl(state.verificationUri);
+            const body = url
+                ? `Open <a class="w-link" target="_blank" rel="noopener noreferrer" href="${esc(url)}">${esc(url)}</a> and enter code ${code(state.userCode)}.`
+                : `Enter code ${code(state.userCode)} on ${esc(host)}.`;
             return `<div class="settings-notice" data-tone="info" role="status">
   <p class="settings-notice-title">Authorize on ${esc(host)}</p>
-  <p class="settings-notice-body">Open <a class="w-link" target="_blank" rel="noopener noreferrer" href="${esc(url)}">${esc(url)}</a> and enter code ${code(state.userCode)}.</p>
+  <p class="settings-notice-body">${body}</p>
   <p class="settings-notice-meta">Polling — page auto-refreshes.</p>
 </div>
 <script>setTimeout(() => location.reload(), 3000);</script>`;

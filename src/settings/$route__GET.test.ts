@@ -71,12 +71,25 @@ describe("GET /settings and POST /settings/env", () => {
         expect(html).toContain('data-action="codex-login"');
     });
 
-    test("POST /settings/env saves, clears, and rejects missing keys", async () => {
+    test("POST /settings/env saves, preserves on empty Save, clears on clear=1, and rejects disallowed keys", async () => {
         const ctx = await mkTestCtx();
+        ctx.env.OPENAI_API_KEY = "sk-existing";
         const saved: Array<Record<string, string>> = [];
         ctx.state.registry.settings.saveEnv = async (_c: Context, _s: Session | null, o: { entries: Record<string, string> }) => {
             saved.push(o.entries);
         };
+
+        // Saving an empty or whitespace-only value without clear=1 must be a no-op and preserve the existing key.
+        for (const emptyValue of ["", "   "]) {
+            const emptyForm = new FormData();
+            emptyForm.set("key", "OPENAI_API_KEY");
+            emptyForm.set("value", emptyValue);
+            const emptyRes = await ctx.fns.procs.http.dispatch({ method: "POST", url: "/settings/env", body: emptyForm });
+            expect(emptyRes.status).toBe(303);
+            expect(emptyRes.headers.get("location")).toBe("/settings");
+        }
+        expect(saved.length).toBe(0);
+        expect(ctx.env.OPENAI_API_KEY).toBe("sk-existing");
 
         const saveForm = new FormData();
         saveForm.set("key", "OPENAI_API_KEY");
@@ -99,5 +112,57 @@ describe("GET /settings and POST /settings/env", () => {
         badForm.set("value", "no-key");
         const badRes = await ctx.fns.procs.http.dispatch({ method: "POST", url: "/settings/env", body: badForm });
         expect(badRes.status).toBe(400);
+
+        // Arbitrary env variables and malformed keys are rejected with 400 and never reach saveEnv.
+        for (const disallowedKey of ["PATH", "NODE_OPTIONS", "HYPER_OAUTH_ENCRYPTION_KEY", "bad-key"]) {
+            const disallowedForm = new FormData();
+            disallowedForm.set("key", disallowedKey);
+            disallowedForm.set("value", "injected");
+            const disallowedRes = await ctx.fns.procs.http.dispatch({ method: "POST", url: "/settings/env", body: disallowedForm });
+            expect(disallowedRes.status).toBe(400);
+        }
+        expect(saved.length).toBe(2);
+    });
+
+    test("GET /settings blocks non-http(s) OAuth verification URLs and renders valid https URLs", async () => {
+        const ctx = await mkTestCtx();
+
+        // Non-http(s) URLs must never be rendered into href.
+        (ctx.state as { settings?: Record<string, unknown> }).settings = {
+            kimi: {
+                status: "pending",
+                verificationUri: "javascript:alert(1)",
+                userCode: "KIMI-1234",
+            },
+            codex: {
+                status: "pending",
+                verificationUri: "data:text/html,<script>alert(1)</script>",
+                verificationUriComplete: "/relative/path",
+                userCode: "CODEX-5678",
+            },
+        };
+        const blockedRes = await ctx.fns.procs.http.dispatch({ url: "/settings" });
+        expect(blockedRes.status).toBe(200);
+        const blockedHtml = await blockedRes.text();
+        expect(blockedHtml).toContain("KIMI-1234");
+        expect(blockedHtml).toContain("CODEX-5678");
+        expect(blockedHtml).not.toContain("javascript:");
+        expect(blockedHtml).not.toContain("data:text/html");
+        expect(blockedHtml).not.toContain('href="/relative/path"');
+
+        // Valid https URL renders normally, and unsafe verificationUriComplete falls back to safe verificationUri.
+        (ctx.state as { settings?: Record<string, unknown> }).settings = {
+            kimi: {
+                status: "pending",
+                verificationUri: "https://auth.kimi.com/device",
+                verificationUriComplete: "javascript:alert(1)",
+                userCode: "SAFE-9999",
+            },
+        };
+        const safeRes = await ctx.fns.procs.http.dispatch({ url: "/settings" });
+        expect(safeRes.status).toBe(200);
+        const safeHtml = await safeRes.text();
+        expect(safeHtml).toContain('href="https://auth.kimi.com/device"');
+        expect(safeHtml).not.toContain("javascript:");
     });
 });

@@ -18,11 +18,13 @@ export default async function (
     const w = ctx.fns.w;
     const id = w.escape({ text: opts.agentId });
     const esc = (text: string) => w.escape({ text });
-    const items = await ctx.fns.canvas.list({ agentId: opts.agentId }).catch(() => [] as types.canvas.Item[]);
+    const [items, closed] = await Promise.all([
+        ctx.fns.canvas.list({ agentId: opts.agentId }).catch(() => [] as types.canvas.Item[]),
+        ctx.fns.canvas.list({ agentId: opts.agentId, closed: true, limit: 50 }).catch(() => [] as types.canvas.Item[]),
+    ]);
     const kinds = ((ctx.state as any).canvas?.kinds ?? {}) as Record<string, types.canvas.Registered>;
     const iconOf = (item: types.canvas.Item) => kinds[item.kind]?.icon ?? "square";
     const active = items.find(i => i.active) ?? null;
-    const closed = await ctx.fns.canvas.list({ agentId: opts.agentId, closed: true, limit: 50 }).catch(() => [] as types.canvas.Item[]);
     const now = Date.now();
     const ago = (ms: number) => {
         const s = Math.max(0, Math.round((now - ms) / 1000));
@@ -33,7 +35,7 @@ export default async function (
     };
     const stamp = (ms: number) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     const openUrl = `/canvas/${encodeURIComponent(opts.agentId)}`;
-    const rev = await ctx.fns.canvas.revision({ agentId: opts.agentId });
+    const revPromise = ctx.fns.canvas.revision({ agentId: opts.agentId, items, closed });
 
     // Tabs: macOS Finder-style equal segments (w.tabs). canvas.js selects and closes them by these hooks.
     // Pinned tabs come first (canvas.list orders them), drawn as their icon; every tab can be dragged (canvas.js
@@ -116,18 +118,20 @@ export default async function (
     const close = w.iconButton({ icon: "x", label: "Close canvas", size: 28, marks: { action: "close-canvas" }, attrs: { "data-canvas-toggle": "close" } });
     const header = w.paneHeader({ center: tabs, actions: history + foldChat + reload + close + tabMenus, attrs: { "data-canvas-header": true } });
 
-    let body: string;
-    if (!active) {
-        body = w.empty({ icon: "square-half", title: "Canvas is empty", hint: "Files, images, documents and diagrams opened by you or the agent will appear here." });
-    } else {
-        const kind = kinds[active.kind];
-        try {
-            if (!kind) throw new Error(`canvas kind "${active.kind}" is not loaded`);
-            body = await kind.render(ctx, { agentId: opts.agentId, item: active });
-        } catch (error: any) {
-            body = w.empty({ icon: "warning", title: "This tab could not be drawn", hint: String(error?.message ?? error), tone: "danger" });
-        }
-    }
+    const [rev, body] = await Promise.all([
+        revPromise,
+        !active
+            ? Promise.resolve(w.empty({ icon: "square-half", title: "Canvas is empty", hint: "Files, images, documents and diagrams opened by you or the agent will appear here." }))
+            : (async () => {
+                const kind = kinds[active.kind];
+                try {
+                    if (!kind) throw new Error(`canvas kind "${active.kind}" is not loaded`);
+                    return await kind.render(ctx, { agentId: opts.agentId, item: active });
+                } catch (error: any) {
+                    return w.empty({ icon: "warning", title: "This tab could not be drawn", hint: String(error?.message ?? error), tone: "danger" });
+                }
+            })(),
+    ]);
 
     // The canvas folded into a bar (shown only while the canvas is closed, ui.layout CSS): a header cell that opens
     // it, then one icon per tab that opens it on that tab. Plain htmx posts; every page follows canvas.changed.

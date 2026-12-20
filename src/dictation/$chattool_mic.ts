@@ -11,7 +11,7 @@ async function ready(ctx: Context): Promise<boolean> {
         .then(s => { st.ready = s.ok && s.tokenSet && s.engines.some(e => e.available); st.at = Date.now(); })
         .catch(() => { st.ready = false; st.at = Date.now(); })
         .finally(() => { st.pending = null; }));
-    if (st.at === undefined) await Promise.race([refresh(), Bun.sleep(1000)]);
+    if (st.at === undefined) await Promise.race([refresh(), Bun.sleep(150)]);
     else if (Date.now() - st.at > (st.ready ? FRESH_MS : RETRY_MS)) refresh().catch(() => {});
     return !!st.ready;
 }

@@ -185,6 +185,25 @@ html[data-dock-mode="dot"] #main:not(:has(> [data-page="agent"])) { padding-left
   margin-left: auto !important;
   margin-right: auto !important;
 }
+/* Skip layout and paint for off-screen transcript rows while preserving Cmd+F and accessibility.
+   Exempt the newest bottom rows in the initial fold (:nth-last-child(-n+6), including #msg-tail)
+   so above-the-fold messages render without visibility-boundary overhead. The auto keyword
+   remembers each row's measured block size after scrolling so the scrollbar stays stable. */
+#messages > :is(.w-msg, .chat-tools, .w-note, .w-thinking):not(:nth-last-child(-n+6)) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 6rem;
+}
+#messages > .w-msg[data-role="user"]:not(:nth-last-child(-n+6)) {
+  contain-intrinsic-block-size: auto 3rem;
+}
+#messages > :is(.chat-tools, .w-note, .w-thinking):not(:nth-last-child(-n+6)) {
+  contain-intrinsic-block-size: auto 2rem;
+}
+@supports not (content-visibility: auto) {
+  #messages > :is(.w-msg, .chat-tools, .w-note, .w-thinking):not(:nth-last-child(-n+6)) {
+    contain: layout style paint;
+  }
+}
 
 
 

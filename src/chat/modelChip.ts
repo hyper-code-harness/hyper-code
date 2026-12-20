@@ -29,8 +29,10 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         const route = String(agent.model ?? "");
         const name = (route.split(":").pop() || route).replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2").replace(/-/g, " ").replace(/^\w/, c => c.toUpperCase());
         const requested = String(agent.reasoningEffort ?? "auto");
-        const caps = await ctx.fns.llm.reasoningCapabilities({ model: route }).catch(() => null);
-        const r = await ctx.fns.llm.resolveReasoningEffort({ model: route, effort: requested as any }).catch(() => null);
+        const [caps, r] = await Promise.all([
+            ctx.fns.llm.reasoningCapabilities({ model: route }).catch(() => null),
+            ctx.fns.llm.resolveReasoningEffort({ model: route, effort: requested as any }).catch(() => null),
+        ]);
         const applied = String(r?.applied ?? "");
         const names: Record<string, string> = { auto: "Auto", off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Max" };
         const hasLevels = !!caps && caps.supported.filter((e: string) => e !== "off" && e !== "auto").length > 0;

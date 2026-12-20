@@ -102,13 +102,27 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     if (!/^\\/(?!\\/)/.test(href) || !window.htmx?.ajax || !document.getElementById('main')) return false;
     return !/^\\/(?:auth|files\\/raw|rpc|procs)(?:\\/|$|\\?)/.test(href);
   };
-  const go = href => {
+  let navSeq = 0;
+  const clearPending = () => {
+    document.querySelectorAll('[data-nav-pending]').forEach(el => {
+      el.removeAttribute('data-nav-pending');
+      el.removeAttribute('aria-busy');
+    });
+  };
+  const go = (href, trigger) => {
     if (!partial(href)) { location.href = href; return; }
-    window.__navClose?.();
+    if (window.__navIsOpen?.()) window.__navClose?.();
+    clearPending();
+    const seq = ++navSeq;
+    if (trigger) {
+      trigger.setAttribute('data-nav-pending', 'true');
+      trigger.setAttribute('aria-busy', 'true');
+    }
     // push through htmx, not a bare pushState: htmx restores Back/Forward only for entries it marked
     // ({ htmx: true }); a bare pushState entry changed the address on Back but left the old page in #main.
     Promise.resolve(window.htmx.ajax('GET', href, { target: '#main', swap: 'innerHTML', push: 'true' }))
-      .catch(() => { location.href = href; });
+      .catch(() => { location.href = href; })
+      .finally(() => { if (seq === navSeq) clearPending(); });
   };
   window.__navGo = go;
   const openSelected = beside => {
@@ -137,12 +151,12 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     if (id) showTab(id);
   });
   document.addEventListener('click', event => {
-    const link = event.target.closest?.('#nav-results a[data-nav-row][href]');
+    const link = event.target.closest?.('#nav-results a[data-nav-row][href], #dock-panel a[data-nav-row][href], #dock a.w-rail-item[href]');
     if (link && !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
         && link.getAttribute('target') !== '_blank' && !link.hasAttribute('data-nav-new-tab') && !link.hasAttribute('hx-post')
         && !event.target.closest('button') && partial(link.getAttribute('href'))) {
       event.preventDefault();
-      go(link.getAttribute('href'));
+      go(link.getAttribute('href'), link);
       return;
     }
     const toggle = event.target.closest?.('#nav-results [data-nav-edit-toggle]');

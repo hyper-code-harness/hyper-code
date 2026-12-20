@@ -33,4 +33,43 @@ describe('GET /agent/:id', () => {
         expect(html).toContain('Change model: mock:test');
     });
 
+    test('renders only the bounded initial window with #msg-head when history exceeds 35 events', async () => {
+        const ctx: any = await mkTestCtx();
+        const agent = await ctx.fns.agent.start({ model: 'mock:test', systemPrompt: '' });
+        for (let i = 0; i < 60; i++) {
+            await ctx.fns.session.appendEvent({ id: agent.id, event: { type: 'user', text: `msg-marker-${i}` } });
+        }
+
+        const res = await ctx.fns.procs.http.dispatch({
+            url: '/agent/' + agent.id,
+            headers: { 'hx-request': 'true', 'hx-target': 'main#main' },
+        });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(html).toContain('id="msg-head"');
+        expect(html).toContain(`/agent/${agent.id}/events.html?before=25&limit=50`);
+        expect(html).toContain('msg-marker-59');
+        expect(html).toContain('msg-marker-25');
+        expect(html).not.toContain('msg-marker-24');
+        expect(html).not.toContain('msg-marker-0');
+    });
+
+    test('omits #msg-head when all events fit inside the initial window', async () => {
+        const ctx: any = await mkTestCtx();
+        const agent = await ctx.fns.agent.start({ model: 'mock:test', systemPrompt: '' });
+        for (let i = 0; i < 10; i++) {
+            await ctx.fns.session.appendEvent({ id: agent.id, event: { type: 'user', text: `short-msg-${i}` } });
+        }
+
+        const res = await ctx.fns.procs.http.dispatch({
+            url: '/agent/' + agent.id,
+            headers: { 'hx-request': 'true', 'hx-target': 'main#main' },
+        });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(html).not.toContain('id="msg-head"');
+        expect(html).toContain('short-msg-0');
+        expect(html).toContain('short-msg-9');
+    });
+
 });

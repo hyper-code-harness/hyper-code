@@ -28,13 +28,15 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
     async function read(): Promise<Model | null> {
         const agentId = String(opts.agentId ?? "");
         if (!agentId || !(await ctx.fns.jobs.canSee({ agentId }))) return null;
-        const rows = await ctx.fns.procs.db.select({
-            sql: "SELECT count(*)::int AS n, min(started_at) AS since FROM jobs WHERE agent_id = ? AND kind = 'exec' AND status = 'running'",
-            params: [agentId],
-        }) as Array<{ n: number; since: number | null }>;
+        const [rows, wakes] = await Promise.all([
+            ctx.fns.procs.db.select({
+                sql: "SELECT count(*)::int AS n, min(started_at) AS since FROM jobs WHERE agent_id = ? AND kind = 'exec' AND status = 'running'",
+                params: [agentId],
+            }) as Promise<Array<{ n: number; since: number | null }>>,
+            // The chat's wake-ups, schedules and watches: an alarm with the soonest time before the hourglass.
+            ctx.fns.jobs.wakeups({ agentId }),
+        ]);
         const n = Number(rows[0]?.n ?? 0);
-        // The chat's wake-ups, schedules and watches: an alarm with the soonest time before the hourglass.
-        const wakes = await ctx.fns.jobs.wakeups({ agentId });
         const next = wakes.find((w) => w.kind !== "watch");
         const more = wakes.length > 1 ? ` · ${wakes.length} scheduled` : "";
         const wake = next

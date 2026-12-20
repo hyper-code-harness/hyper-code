@@ -16,9 +16,11 @@ export default async function (
     const agent = (ctx.state as any).agent?.[id] ?? await ctx.fns.session.load({ id });
     if (!agent) return null;
     const parentId = agent.parentId ? String(agent.parentId) : "";
-    const parent = parentId ? (ctx.state as any).agent?.[parentId] ?? await ctx.fns.session.load({ id: parentId }) : null;
-    const inheritedCount = agent.parentId
-        ? (await ctx.fns.session.getFullMessages({ id })).length - (await ctx.fns.session.getMessages({ id })).length
-        : 0;
-    return { agent, parent, inheritedCount };
+    if (!parentId) return { agent, parent: null, inheritedCount: 0 };
+    const [parent, fullMessages, ownMessages] = await Promise.all([
+        (ctx.state as any).agent?.[parentId] ?? ctx.fns.session.load({ id: parentId }),
+        ctx.fns.session.getFullMessages({ id }),
+        ctx.fns.session.getMessages({ id }),
+    ]);
+    return { agent, parent, inheritedCount: fullMessages.length - ownMessages.length };
 }

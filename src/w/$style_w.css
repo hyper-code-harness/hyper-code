@@ -435,7 +435,7 @@ details.w-section > .w-section-head { cursor: pointer; } details.w-section > .w-
 .w-queue-act + .w-queue-act { border-left: var(--w-rule); }
 .w-queue-act[data-label] { padding: 0 var(--w-s2); color: var(--w-ink); }
 .w-queue-act:hover { background: var(--w-hover); color: var(--w-ink); }
-.w-queue-act:disabled { opacity: .55; cursor: default; }
+.w-queue-act:disabled { opacity: var(--w-disabled-opacity); cursor: default; }
 .w-queue-act:disabled:hover { background: none; }
 .w-queue-act[data-tone="danger"]:hover { color: var(--w-danger); }
 .w-queue-act:focus-visible { outline: var(--w-focus-width) solid var(--w-focus); outline-offset: -2px; }

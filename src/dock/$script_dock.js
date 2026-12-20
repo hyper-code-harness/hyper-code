@@ -121,6 +121,7 @@
         try { localStorage.setItem('hyper-dock-mode', next); } catch (_) {}
         document.body.dispatchEvent(new CustomEvent('dock-mode', { detail: { mode: next } }));
         paintMode();
+        syncResizerAria();
         if (next === 'menu') loadPanel(true);
     }
     // The side panel (projects, recent chats) is fetched the first time it is shown, then lives on the agents topic.
@@ -150,8 +151,153 @@
         run: () => setMode(MODES[(MODES.indexOf(mode()) + 1) % MODES.length]),
         when: () => !!dock(),
     };
-    // Another browser tab changed the mode: follow it.
-    window.addEventListener('storage', e => { if (e.key === 'hyper-dock-mode') setMode(e.newValue || 'bar'); });
+    // ── side panel resize (#dock-panel-resizer): drag, double-click reset, keyboard, localStorage ──
+    const PANEL_WIDTH_KEY = 'hyper-dock-panel-width';
+    const PANEL_MIN = 180;
+    const PANEL_MAX = 480;
+    const PANEL_STEP = 16;
+    const PANEL_STEP_LARGE = 48;
+
+    const panelMax = () => Math.min(PANEL_MAX, Math.floor(window.innerWidth * 0.5));
+    const panelMin = () => Math.min(PANEL_MIN, panelMax());
+    const clampPanelWidth = value => Math.round(Math.max(panelMin(), Math.min(value, panelMax())));
+    const parsePanelWidth = raw => {
+        if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+        const n = Number(raw);
+        return Number.isFinite(n) && n > 0 ? clampPanelWidth(n) : null;
+    };
+    const defaultPanelWidth = () => {
+        const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+        return clampPanelWidth(16.5 * rootFont);
+    };
+    const currentPanelWidth = () => {
+        const panel = document.getElementById('dock-panel');
+        const measured = panel?.getBoundingClientRect().width;
+        if (measured && measured > 0) return clampPanelWidth(measured);
+        let stored = null;
+        try { stored = parsePanelWidth(localStorage.getItem(PANEL_WIDTH_KEY)); } catch (_) {}
+        return stored ?? defaultPanelWidth();
+    };
+    function syncResizerAria(width) {
+        const handle = document.querySelector('[data-dock-resizer]');
+        if (!handle) return;
+        const min = panelMin();
+        const max = panelMax();
+        const now = width != null ? clampPanelWidth(width) : currentPanelWidth();
+        handle.setAttribute('aria-valuemin', String(min));
+        handle.setAttribute('aria-valuemax', String(max));
+        handle.setAttribute('aria-valuenow', String(now));
+    }
+    function applyPanelWidth(width, { persist = false } = {}) {
+        const root = document.documentElement;
+        if (width == null) {
+            root.style.removeProperty('--dock-panel-w');
+            if (persist) { try { localStorage.removeItem(PANEL_WIDTH_KEY); } catch (_) {} }
+            syncResizerAria(defaultPanelWidth());
+            return null;
+        }
+        const clamped = clampPanelWidth(width);
+        root.style.setProperty('--dock-panel-w', `${clamped}px`);
+        if (persist) { try { localStorage.setItem(PANEL_WIDTH_KEY, String(clamped)); } catch (_) {} }
+        syncResizerAria(clamped);
+        return clamped;
+    }
+    window.hyperDockWidth = {
+        get: currentPanelWidth,
+        set: width => applyPanelWidth(width, { persist: true }),
+        reset: () => applyPanelWidth(null, { persist: true }),
+    };
+
+    // Another browser tab changed the mode or panel width: follow it.
+    window.addEventListener('storage', e => {
+        if (e.key === 'hyper-dock-mode') setMode(e.newValue || 'bar');
+        if (e.key === PANEL_WIDTH_KEY || e.key === null) {
+            try { if (e.storageArea && e.storageArea !== window.localStorage) return; } catch (_) {}
+            applyPanelWidth(e.key === null ? null : parsePanelWidth(e.newValue), { persist: false });
+        }
+    });
+
+    document.addEventListener('pointerdown', event => {
+        const handle = event.target.closest?.('[data-dock-resizer]');
+        if (!handle || event.button !== 0 || mode() !== 'menu') return;
+        const panel = document.getElementById('dock-panel');
+        if (!panel) return;
+        event.preventDefault();
+        const pointerId = event.pointerId;
+        const startX = event.clientX;
+        const startWidth = panel.getBoundingClientRect().width;
+        const hadOverride = !!document.documentElement.style.getPropertyValue('--dock-panel-w');
+        const expectPrimaryButton = (event.buttons & 1) === 1;
+        try { handle.setPointerCapture(pointerId); } catch (_) {}
+        document.documentElement.classList.add('dock-resizing');
+        let moved = false;
+        let width = startWidth;
+        let finished = false;
+        const finish = commit => {
+            if (finished) return;
+            finished = true;
+            window.removeEventListener('pointermove', move, true);
+            window.removeEventListener('pointerup', onUp, true);
+            window.removeEventListener('pointercancel', onCancel, true);
+            window.removeEventListener('blur', onBlur);
+            handle.removeEventListener('lostpointercapture', onLost);
+            try { if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture(pointerId); } catch (_) {}
+            document.documentElement.classList.remove('dock-resizing');
+            if (!moved) return;
+            if (commit) applyPanelWidth(width, { persist: true });
+            else applyPanelWidth(hadOverride ? startWidth : null, { persist: false });
+        };
+        const move = e => {
+            if (e.pointerId !== pointerId) return;
+            if (mode() !== 'menu') return finish(false);
+            if (expectPrimaryButton && e.pointerType === 'mouse' && !(e.buttons & 1)) return finish(true);
+            if (!moved && e.clientX === startX) return;
+            moved = true;
+            width = applyPanelWidth(startWidth + (e.clientX - startX), { persist: false });
+        };
+        const onUp = e => { if (e.pointerId === pointerId) finish(true); };
+        const onCancel = e => { if (e.pointerId === pointerId) finish(false); };
+        const onBlur = () => finish(true);
+        const onLost = e => { if (e.pointerId === pointerId) finish(true); };
+        window.addEventListener('pointermove', move, true);
+        window.addEventListener('pointerup', onUp, true);
+        window.addEventListener('pointercancel', onCancel, true);
+        window.addEventListener('blur', onBlur);
+        handle.addEventListener('lostpointercapture', onLost);
+    });
+    document.addEventListener('dblclick', event => {
+        const handle = event.target.closest?.('[data-dock-resizer]');
+        if (!handle || mode() !== 'menu') return;
+        event.preventDefault();
+        applyPanelWidth(null, { persist: true });
+    });
+    document.addEventListener('keydown', event => {
+        const handle = event.target.closest?.('[data-dock-resizer]');
+        if (!handle || mode() !== 'menu' || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            event.preventDefault();
+            const step = event.shiftKey ? PANEL_STEP_LARGE : PANEL_STEP;
+            const delta = event.key === 'ArrowRight' ? step : -step;
+            applyPanelWidth(currentPanelWidth() + delta, { persist: true });
+        } else if (event.key === 'Home') {
+            event.preventDefault();
+            applyPanelWidth(panelMin(), { persist: true });
+        } else if (event.key === 'End') {
+            event.preventDefault();
+            applyPanelWidth(panelMax(), { persist: true });
+        } else if (event.key === 'Enter') {
+            event.preventDefault();
+            applyPanelWidth(null, { persist: true });
+        }
+    });
+    window.addEventListener('resize', () => syncResizerAria());
+    // Fallback restore if the page loaded dock.js without layout's synchronous head script.
+    if (!document.documentElement.style.getPropertyValue('--dock-panel-w')) {
+        try {
+            const initial = parsePanelWidth(localStorage.getItem(PANEL_WIDTH_KEY));
+            if (initial != null) applyPanelWidth(initial, { persist: false });
+        } catch (_) {}
+    }
 
     // The settings gear carries a dot while the update badge inside its popover is visible.
     function paintUpdate() {
@@ -198,6 +344,6 @@
     document.addEventListener('mousedown', hideTip, true);
     window.addEventListener('blur', hideTip);
 
-    const setup = () => { paintMode(); window.hyperTheme?.paint(); paintUpdate(); if (mode() === 'menu') loadPanel(); };
+    const setup = () => { paintMode(); syncResizerAria(); window.hyperTheme?.paint(); paintUpdate(); if (mode() === 'menu') loadPanel(); };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup); else setup();
 })();

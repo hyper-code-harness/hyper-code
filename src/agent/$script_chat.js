@@ -76,18 +76,26 @@
             this.form.addEventListener('dragover', event => { event.preventDefault(); this.form.setAttribute('data-drop', ''); }, { signal });
             this.form.addEventListener('dragleave', event => { if (!this.form.contains(event.relatedTarget)) this.form.removeAttribute('data-drop'); }, { signal });
             this.form.addEventListener('drop', event => { event.preventDefault(); this.form.removeAttribute('data-drop'); this.addFiles([...(event.dataTransfer?.files || [])]); }, { signal });
-            this.form.addEventListener('submit', event => {
-                if (!this.input.value.trim() && !this.fileInput?.files?.length) return event.preventDefault();
-                if (this.submitting) return event.preventDefault();
+            // One send at a time. Capture phase on the document runs before htmx's own submit listener on the form:
+            // htmx collects the form data at once, so the idempotency key must be set here, and a second Enter while
+            // the first request is in flight must be stopped before htmx sees it (htmx would queue it, not drop it).
+            document.addEventListener('submit', event => {
+                if (event.target !== this.form) return;
+                const stopIt = () => { event.preventDefault(); event.stopImmediatePropagation(); };
+                if (!this.input.value.trim() && !this.fileInput?.files?.length) return stopIt();
+                if (this.submitting) return stopIt();
                 this.submitting = true;
+                // Safety net: a request that never reports back must not lock the box for good.
+                clearTimeout(this.submitTimer);
+                this.submitTimer = setTimeout(() => { this.submitting = false; }, 30000);
                 const requestId = this.form.elements.requestId;
                 if (requestId && !requestId.value) requestId.value = crypto.randomUUID();
                 this.shouldStick = true;
-            }, { signal });
+            }, { signal, capture: true });
             this.form.addEventListener('htmx:after:request', event => {
                 const ctx = event.detail?.ctx;
                 if (ctx?.sourceElement !== this.form) return;
-                this.submitting = false;
+                this.submitting = false; clearTimeout(this.submitTimer);
                 if (!(ctx?.response?.status < 400)) return;
                 const requestId = this.form.elements.requestId;
                 if (requestId) requestId.value = '';

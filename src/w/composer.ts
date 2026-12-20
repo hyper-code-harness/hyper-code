@@ -82,7 +82,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
             + `</div>${opts.below ?? ""}</form>`;
     }
     if (!opts.post) throw new Error("w.composer: pass post or popup");
-    return `<form class="w-composer"${opts.compact ? " data-compact" : ""}${a("id", opts.id)}${ctx.fns.w.hooks({ attrs: opts.attrs })} hx-post="${esc(opts.post)}" hx-trigger="submit" hx-swap="none"${files ? ' hx-encoding="multipart/form-data"' : ""}>`
+    return `<form class="w-composer"${opts.compact ? " data-compact" : ""}${a("id", opts.id)}${ctx.fns.w.hooks({ attrs: opts.attrs })} hx-post="${esc(opts.post)}" hx-trigger="submit" hx-sync="this:drop" hx-swap="none"${files ? ' hx-encoding="multipart/form-data"' : ""}>`
         + hidden
         + (files ? `<div class="w-composer-files" data-attachments></div>` : "")
         + `<div class="w-composer-box">`

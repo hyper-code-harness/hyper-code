@@ -8,6 +8,12 @@ export type State = {
     runningByWorkspace?: Record<string, types.codeSafety.RunningGate>;
     /** Cancel callbacks for active scans keyed by resolved absolute workspace path. */
     cancelByWorkspace?: Record<string, () => void>;
+    /** Workspaces whose most recent scan was explicitly cancelled by the user. */
+    cancelledByWorkspace?: Record<string, boolean>;
+    /** Whether persisted gate cache has been hydrated from disk in this process. */
+    hydratedFromDisk?: boolean;
+    /** Guards one-shot non-blocking binary probe from sync UI renderers. */
+    probeInFlight?: boolean;
     /** Latest Wingbox impact run cached by `codeSafety.impact`. */
     lastImpact?: types.codeSafety.ImpactResult | null;
     /** Cached value of `codeSafety.guardWrites` for fast sync UI renders. */

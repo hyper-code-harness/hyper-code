@@ -125,7 +125,7 @@ function renderRunningProgressOob(
     });
     const stageLine = w.box({
         mix: { text: "small", ink: "muted" },
-        body: esc(`${running.stage} · ${running.workspace}`),
+        body: `<div class="cs-stage-row"><span>${esc(running.stage)}</span><code class="cs-path" title="${esc(running.workspace)}">${esc(running.workspace)}</code></div>`,
     });
     const logLines = running.logs.length > 0
         ? running.logs.join("\n")

@@ -5,11 +5,11 @@ description: Run offline Wingbox quality gates, inspect blast radius and callers
 
 # Code Safety
 
-Integrates the local Wingbox CLI with Hyper for deterministic static analysis, blast-radius inspection, and pre-write edit validation.
+Integrates the local [Wingbox](https://wingbox.dev) CLI with Hyper for deterministic static analysis, blast-radius inspection, and pre-write edit validation. Developed by [Aileron Technologies](https://aileron-tech.com).
 
 ## Prerequisites
 
-- A local `wingbox` executable on `PATH` (https://wingbox.dev), a custom command in setting `codeSafety.wingboxBin` (`CODE_SAFETY_WINGBOX_BIN`), or an active Python virtual environment (`VIRTUAL_ENV`) with `wingbox` installed.
+- A local `wingbox` executable on `PATH` ([Wingbox](https://wingbox.dev)), a custom command in setting `codeSafety.wingboxBin` (`CODE_SAFETY_WINGBOX_BIN`), or an active Python virtual environment (`VIRTUAL_ENV`) with `wingbox` installed.
 - A built code graph at `<workspace>/.wingbox/index.sexp` (`wingbox build <workspace>`) for graph-backed gate, impact, and caller queries.
 - Optional `<workspace>/.wingbox/config.yaml` with `dispatch_roots: ["ctx.fns"]` for context-dispatched call graphs (such as Hyper `ctx.fns.*` procedures).
 

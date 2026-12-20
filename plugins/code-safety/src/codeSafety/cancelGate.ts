@@ -39,6 +39,7 @@ export default async function (
 
     const hadRunning = Boolean(st.runningByWorkspace?.[workspace]);
     const cancelFn = st.cancelByWorkspace?.[workspace];
+    st.cancelledByWorkspace = { ...(st.cancelledByWorkspace ?? {}), [workspace]: true };
     if (st.runningByWorkspace) delete st.runningByWorkspace[workspace];
     if (st.cancelByWorkspace) delete st.cancelByWorkspace[workspace];
 

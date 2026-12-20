@@ -26,17 +26,39 @@ export default async function (
     );
     const activeWorkspace = status.workspace ? resolve(status.workspace) : "";
     const cachedState = (ctx.state as { codeSafety?: types.codeSafety.State }).codeSafety;
-    const running = (activeWorkspace ? cachedState?.runningByWorkspace?.[activeWorkspace] : null)
+    let running = (activeWorkspace ? cachedState?.runningByWorkspace?.[activeWorkspace] : null)
         ?? status.running
         ?? null;
 
     const fallbackGate = cachedState?.lastGate ?? null;
-    const lastGate = status.lastGate
+    const rawLastGate = status.lastGate
         ?? (activeWorkspace ? cachedState?.byWorkspace?.[activeWorkspace] : null)
         ?? (fallbackGate && (!activeWorkspace || !fallbackGate.workspace || resolve(fallbackGate.workspace) === activeWorkspace)
             ? fallbackGate
             : null);
+    const wasCancelled = Boolean(
+        (activeWorkspace && cachedState?.cancelledByWorkspace?.[activeWorkspace])
+        || isCancelledGate(rawLastGate),
+    );
+    const lastGate = isCancelledGate(rawLastGate) ? null : rawLastGate;
     const lastImpact = cachedState?.lastImpact ?? null;
+
+    // Auto-start a non-blocking diff gate when Wingbox is ready and this workspace has
+    // neither a cached/persisted result nor an explicit user cancellation.
+    if (status.enabled && status.available && !running && !lastGate && !wasCancelled && activeWorkspace) {
+        const startGateFn = (ctx.fns.codeSafety as {
+            startGate?: (o: { workspace?: string }) => Promise<{ started: boolean; running: types.codeSafety.RunningGate }>;
+        })?.startGate;
+        if (typeof startGateFn === "function") {
+            try {
+                const started = await startGateFn({ workspace: activeWorkspace });
+                running = started.running;
+                // Best-effort auto-start on dashboard load; fall back to idle state if startGate fails.
+            } catch {
+                // ignore
+            }
+        }
+    }
 
     const knownWorkspaces = await collectKnownWorkspaces(ctx, activeWorkspace, cachedState);
     const workspacePills = renderWorkspacePills(ctx, knownWorkspaces, activeWorkspace, cachedState);
@@ -60,9 +82,7 @@ export default async function (
         body: `<label for="${guardInputId}" class="w-switch" title="Pre-check agent code edits before saving to disk"><span class="w-switch-text"><span>Write guard</span></span><input id="${guardInputId}" type="checkbox" switch role="switch" data-field="enabled" name="enabled" value="1"${guardWrites ? " checked" : ""}><span class="w-switch-track" aria-hidden="true"></span></label>`,
     });
 
-    const actions = [
-        guardToggle,
-        `<span id="code-safety-running" class="htmx-indicator" aria-live="polite">${w.spinner({ size: 16 })}</span>`,
+    const actionButtons = [
         w.button({
             label: "Run Gate",
             icon: "play",
@@ -128,7 +148,13 @@ export default async function (
             marks: { action: "open-settings" },
             action: { href: "/plugins/code-safety?tab=settings" },
         }),
-    ].join(" ");
+    ].join("");
+
+    const actions = [
+        guardToggle,
+        `<span id="code-safety-running" class="htmx-indicator" aria-live="polite">${w.spinner({ size: 16 })}</span>`,
+        `<div class="cs-action-group">${actionButtons}</div>`,
+    ].join("");
 
     const wingboxStatTone: "success" | "warning" | "danger" = !status.enabled
         ? "warning"
@@ -146,7 +172,7 @@ export default async function (
             ? "binary not found"
             : status.binSource;
 
-    const gateSummaryStat = gateStat(lastGate, running);
+    const gateSummaryStat = gateStat(lastGate, running, wasCancelled, status);
 
     const overviewStats = `<div id="code-safety-overview">${w.stats({
         items: [
@@ -177,6 +203,7 @@ export default async function (
         ],
     })}</div>`;
 
+    const binDisplayText = status.binDisplay ?? "Not detected";
     const runtimeCard = w.card({
         title: "Workspace & Runtime",
         icon: "folder-open",
@@ -184,12 +211,12 @@ export default async function (
             w.keyValue({
                 cols: 2,
                 items: [
-                    { key: "Workspace", html: `<code>${esc(status.workspace)}</code>` },
-                    { key: "Binary", html: `<code>${esc(status.binDisplay ?? "Not detected")}</code>` },
+                    { key: "Workspace", html: `<code class="cs-path" title="${esc(status.workspace)}">${esc(status.workspace)}</code>` },
+                    { key: "Binary", html: `<code class="cs-path" title="${esc(binDisplayText)}">${esc(binDisplayText)}</code>` },
                     { key: "Version", value: status.version ?? "Unknown" },
                     { key: "Source", value: status.binSource },
-                    { key: "Config (.wingbox/config.yaml)", value: status.hasConfig ? "Present" : "Missing" },
-                    { key: "Graph (.wingbox/index.sexp)", value: status.hasGraph ? "Present" : "Missing" },
+                    { key: "Config", value: status.hasConfig ? "Present (.wingbox/config.yaml)" : "Missing (.wingbox/config.yaml)" },
+                    { key: "Graph", value: status.hasGraph ? "Present (.wingbox/index.sexp)" : "Missing (.wingbox/index.sexp)" },
                 ],
             }),
             status.error
@@ -205,7 +232,7 @@ export default async function (
 
     const findingsSection = running
         ? renderProgressCard(ctx, running)
-        : renderFindingsFragment(ctx, lastGate);
+        : renderFindingsFragment(ctx, lastGate, wasCancelled, status);
 
     const impactForm = w.form({
         form: "code-safety-impact",
@@ -221,15 +248,17 @@ export default async function (
                 placeholder: "src/agent/run.ts or ctx.fns.codeSafety.gate",
                 required: true,
                 mono: true,
+                autocomplete: "off",
             }),
             w.input({
                 name: "depth",
                 type: "number",
-                label: "Traversal depth",
+                label: "Depth",
                 value: 2,
                 min: 1,
                 max: 6,
                 width: "short",
+                inputmode: "numeric",
             }),
             w.button({
                 label: "Analyze Impact",
@@ -260,7 +289,7 @@ export default async function (
     const body = w.page({
         page: "code-safety",
         title: "Code Safety",
-        lead: 'Deterministic quality gates, findings and impact analysis powered by <a href="https://wingbox.dev" target="_blank" rel="noopener noreferrer">Wingbox</a>.',
+        lead: 'Deterministic quality gates, findings and impact analysis powered by <a href="https://wingbox.dev" target="_blank" rel="noopener noreferrer">Wingbox</a> (<a href="https://aileron-tech.com" target="_blank" rel="noopener noreferrer">Aileron Technologies</a>).',
         actions,
         body: w.box({
             mix: { layout: "stack", gap: "s4" },
@@ -384,7 +413,7 @@ function renderProgressCard(
 
     const stageLine = w.box({
         mix: { text: "small", ink: "muted" },
-        body: esc(`${running.stage} · ${running.workspace}`),
+        body: `<div class="cs-stage-row"><span>${esc(running.stage)}</span><code class="cs-path" title="${esc(running.workspace)}">${esc(running.workspace)}</code></div>`,
     });
 
     const logLines = running.logs.length > 0
@@ -420,9 +449,17 @@ function renderProgressCard(
     return `<div id="code-safety-findings" aria-busy="true" hx-get="${esc(progressUrl)}" hx-trigger="every 1s" hx-target="this" hx-swap="outerHTML">${card}</div>`;
 }
 
+function isCancelledGate(gate: types.codeSafety.GateResult | null | undefined): boolean {
+    if (!gate) return false;
+    return gate.status === "cancelled"
+        || (gate.status === "unavailable" && /cancelled/i.test(gate.error ?? ""));
+}
+
 function gateStat(
     lastGate: types.codeSafety.GateResult | null,
     running: types.codeSafety.RunningGate | null,
+    wasCancelled: boolean,
+    status: types.codeSafety.Status,
 ): {
     label: string;
     value: string | number;
@@ -440,10 +477,36 @@ function gateStat(
             role: "gate-status",
         };
     }
-    if (!lastGate) {
+    if (isCancelledGate(lastGate) || (!lastGate && wasCancelled)) {
         return {
             label: "Latest Gate",
-            value: "Not run",
+            value: "Cancelled",
+            sub: "Run Gate when ready",
+            role: "gate-status",
+        };
+    }
+    if (!lastGate) {
+        if (!status.enabled) {
+            return {
+                label: "Latest Gate",
+                value: "Disabled",
+                sub: "Enable in Settings",
+                tone: "warning",
+                role: "gate-status",
+            };
+        }
+        if (!status.available) {
+            return {
+                label: "Latest Gate",
+                value: "Unavailable",
+                sub: "Install Wingbox CLI",
+                tone: "danger",
+                role: "gate-status",
+            };
+        }
+        return {
+            label: "Latest Gate",
+            value: "Ready",
             sub: "Click Run Gate",
             role: "gate-status",
         };
@@ -478,15 +541,53 @@ function statusTone(status: types.codeSafety.GateResult["status"]): types.w.Tone
 function renderFindingsFragment(
     ctx: Context,
     gate: types.codeSafety.GateResult | null,
+    wasCancelled: boolean,
+    status: types.codeSafety.Status,
 ): string {
     const w = ctx.fns.w;
     const esc = (value: unknown): string => w.escape({ text: value });
+    if (isCancelledGate(gate) || (!gate && wasCancelled)) {
+        return `<div id="code-safety-findings">${w.card({
+            title: "Latest Gate Findings",
+            icon: "shield-check",
+            actions: w.badge({ text: "CANCELLED", tone: "neutral" }),
+            body: w.empty({
+                title: "Scan cancelled",
+                icon: "x-circle",
+                hint: "Run Gate (fast diff) or Full Scan when ready.",
+            }),
+        })}</div>`;
+    }
     if (!gate) {
+        if (!status.enabled) {
+            return `<div id="code-safety-findings">${w.card({
+                title: "Latest Gate Findings",
+                icon: "shield-check",
+                actions: w.badge({ text: "DISABLED", tone: "warning" }),
+                body: w.empty({
+                    title: "Code Safety is disabled",
+                    icon: "shield-slash",
+                    hint: "Enable codeSafety.enabled in Settings to run Wingbox quality gates.",
+                }),
+            })}</div>`;
+        }
+        if (!status.available) {
+            return `<div id="code-safety-findings">${w.card({
+                title: "Latest Gate Findings",
+                icon: "shield-check",
+                actions: w.badge({ text: "SETUP REQUIRED", tone: "warning" }),
+                body: w.empty({
+                    title: "Wingbox CLI not detected",
+                    icon: "wrench",
+                    hint: status.error ?? "Install wingbox on PATH or configure codeSafety.wingboxBin in Settings.",
+                }),
+            })}</div>`;
+        }
         return `<div id="code-safety-findings">${w.card({
             title: "Latest Gate Findings",
             icon: "shield-check",
             body: w.empty({
-                title: "No gate run yet",
+                title: "Ready to scan",
                 icon: "shield-check",
                 hint: "Click Run Gate to evaluate this workspace with Wingbox.",
             }),

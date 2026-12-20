@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import routeGet from "./$route_GET";
 import routeProgressGet from "./$route_progress_GET";
 import routeRunPost from "./$route_run_POST";
@@ -27,7 +30,7 @@ function esc(value: unknown): string {
 
 interface MockGateResult {
     ok: boolean;
-    status: "pass" | "warn" | "fail" | "unavailable" | "disabled";
+    status: "pass" | "warn" | "fail" | "unavailable" | "disabled" | "cancelled";
     workspace: string;
     ranAt: string;
     elapsedMs: number;
@@ -169,8 +172,8 @@ function makeW() {
             `<form class="w-form" data-form="${esc(opts.form)}"${opts.id ? ` id="${esc(opts.id)}"` : ""} hx-post="${esc(opts.post ?? "")}" hx-target="${esc(opts.target ?? "#main")}" hx-swap="${esc(opts.swap ?? "innerHTML")}"${opts.trigger ? ` hx-trigger="${esc(opts.trigger)}"` : ""}${opts.vals ? ` hx-vals="${esc(JSON.stringify(opts.vals))}"` : ""}>${opts.body}</form>`,
         switch: (opts: { name: string; on?: boolean; label: string; title?: string }) =>
             `<label class="w-switch"${opts.title ? ` title="${esc(opts.title)}"` : ""}><span>${esc(opts.label)}</span><input type="checkbox" role="switch" name="${esc(opts.name)}" value="1"${opts.on ? " checked" : ""}></label>`,
-        input: (opts: { name: string; type?: string; value?: string | number; placeholder?: string }) =>
-            `<input class="w-input" name="${esc(opts.name)}" type="${esc(opts.type ?? "text")}" value="${esc(opts.value ?? "")}" placeholder="${esc(opts.placeholder ?? "")}">`,
+        input: (opts: { name: string; type?: string; value?: string | number; placeholder?: string; label?: string }) =>
+            `<input class="w-input" name="${esc(opts.name)}" type="${esc(opts.type ?? "text")}" value="${esc(opts.value ?? "")}" placeholder="${esc(opts.placeholder ?? "")}"${opts.label ? ` aria-label="${esc(opts.label)}"` : ""}>`,
         table: (opts: { rows: Array<Record<string, unknown>>; columns?: Array<{ key: string; label?: string }>; empty?: string }) => {
             if (!opts.rows.length) return `<div class="w-empty">${esc(opts.empty ?? "No rows")}</div>`;
             const cols = opts.columns ?? Object.keys(opts.rows[0] ?? {}).map((key) => ({ key, label: key }));
@@ -272,24 +275,37 @@ function makeCtx(options: {
     lastGate?: MockGateResult | null;
     byWorkspace?: Record<string, MockGateResult>;
     runningByWorkspace?: Record<string, MockRunningGate>;
+    cancelledByWorkspace?: Record<string, boolean>;
+    lastBin?: { available: boolean; version: string | null; binSource: "setting" | "path" | "venv" | "none" };
+    guardWritesState?: boolean;
     lastImpact?: MockImpactResult | null;
+    resolveBin?: () => Promise<{ available: boolean; cmd: string[]; display: string | null; source: "setting" | "path" | "venv" | "none"; version: string | null; error?: string }>;
+    env?: Record<string, string>;
 } = {}): Context {
     const ctx = {
+        env: options.env ?? {},
         state: {
             codeSafety: {
                 lastGate: options.lastGate ?? null,
                 ...(options.byWorkspace ? { byWorkspace: options.byWorkspace } : {}),
                 ...(options.runningByWorkspace ? { runningByWorkspace: options.runningByWorkspace } : {}),
+                ...(options.cancelledByWorkspace ? { cancelledByWorkspace: options.cancelledByWorkspace } : {}),
+                ...(options.lastBin ? { lastBin: options.lastBin } : {}),
+                ...(options.guardWritesState !== undefined ? { guardWrites: options.guardWritesState } : {}),
                 lastImpact: options.lastImpact ?? null,
             },
         },
         fns: {
             w: makeW(),
             settings: {
-                get: async () => options.guardWritesSetting ?? true,
+                get: async (o?: { key?: string }) => {
+                    if (o?.key === "enabled") return true;
+                    return options.guardWritesSetting ?? true;
+                },
             },
             ...(options.sessionList ? { session: { list: options.sessionList } } : {}),
             codeSafety: {
+                ...(options.resolveBin ? { resolveBin: options.resolveBin } : {}),
                 status: options.status ?? (async (o?: { workspace?: string }) => ({
                     ...sampleStatus(options.lastGate ?? null),
                     ...(o?.workspace ? { workspace: o.workspace } : {}),
@@ -372,15 +388,38 @@ describe("code-safety manifests", () => {
 });
 
 describe("$route_GET", () => {
-    test("renders dashboard cleanly when lastGate is empty", async () => {
-        const ctx = makeCtx({ lastGate: null });
+    test("auto-starts gate when Wingbox is available and no cached result exists (never renders 'No gate run yet')", async () => {
+        const startCalls: Array<Record<string, unknown>> = [];
+        const ctx = makeCtx({
+            lastGate: null,
+            startGate: async (opts) => {
+                startCalls.push(opts);
+                return {
+                    started: true,
+                    running: {
+                        workspace: String(opts.workspace ?? "/tmp/demo-<ws>"),
+                        mode: "diff",
+                        base: "HEAD",
+                        startedAt: Date.now() - 2_000,
+                        stage: "Indexing code graph...",
+                        logs: ["[code-graph] Loaded 42 files"],
+                    },
+                };
+            },
+        });
         const req = new Request("http://127.0.0.1:3010/codeSafety");
         const page = await routeGet(ctx, null, { req });
 
+        expect(startCalls).toEqual([{ workspace: "/tmp/demo-<ws>" }]);
         expect(page.title).toBe("Code Safety");
         expect(page.main).toContain("v0.26.1");
         expect(page.main).toContain("/tmp/demo-&lt;ws&gt;");
         expect(page.main).not.toContain("/tmp/demo-<ws>");
+        expect(page.main).toContain('class="cs-action-group"');
+        expect(page.main).toContain('class="cs-path"');
+        expect(page.main).toContain("<dt>Config</dt><dd>Present (.wingbox/config.yaml)</dd>");
+        expect(page.main).toContain("<dt>Graph</dt><dd>Present (.wingbox/index.sexp)</dd>");
+        expect(page.main).toContain('aria-label="Depth"');
         expect(page.main).toContain('hx-post="/codeSafety/run"');
         expect(page.main).toContain('hx-indicator="#code-safety-running"');
         expect(page.main).toContain('hx-disabled-elt="this"');
@@ -394,16 +433,106 @@ describe("$route_GET", () => {
         expect(page.main).toContain('role="switch"');
         expect(page.main).not.toContain('data-role="guard-writes-badge"');
         expect(page.main).toContain('href="https://wingbox.dev"');
+        expect(page.main).toContain('href="https://aileron-tech.com"');
+        expect(page.main).toContain("Aileron Technologies");
         expect(page.main).toContain('hx-post="/codeSafety/toggle"');
         expect(page.main).toContain('hx-trigger="change"');
         expect(page.main).toContain('type="checkbox"');
         expect(page.main).toContain("checked");
         expect(page.main).toContain('hx-post="/codeSafety/impact"');
-        expect(page.main).toContain('<div id="code-safety-findings">');
-        expect(page.main).toContain("No gate run yet");
-        // Container divs must never carry inherited hx-target or hx-swap
-        expect(page.main).not.toMatch(/<div id="code-safety-findings"[^>]*hx-/);
+        expect(page.main).toContain("SCANNING");
+        expect(page.main).toContain('hx-trigger="every 1s"');
+        expect(page.main).toContain('hx-post="/codeSafety/cancel"');
+        expect(page.main).not.toContain("No gate run yet");
         expect(page.main).not.toMatch(/<div id="code-safety-impact"[^>]*hx-/);
+    });
+
+    test("renders clear setup or disabled card without auto-starting when Wingbox is unavailable or disabled", async () => {
+        const startCalls: Array<Record<string, unknown>> = [];
+        const unavailableCtx = makeCtx({
+            status: async () => ({
+                ...sampleStatus(null),
+                available: false,
+                bin: [],
+                binDisplay: null,
+                binSource: "none",
+                version: null,
+                error: "Wingbox binary not found.",
+            }),
+            startGate: async (opts) => {
+                startCalls.push(opts);
+                throw new Error("must not startGate when unavailable");
+            },
+        });
+        const unavailPage = await routeGet(unavailableCtx, null, { req: new Request("http://127.0.0.1:3010/codeSafety") });
+        expect(startCalls).toHaveLength(0);
+        expect(unavailPage.main).toContain("SETUP REQUIRED");
+        expect(unavailPage.main).toContain("Wingbox CLI not detected");
+        expect(unavailPage.main).not.toContain("No gate run yet");
+        expect(unavailPage.main).not.toMatch(/<div id="code-safety-findings"[^>]*hx-/);
+
+        const disabledCtx = makeCtx({
+            status: async () => ({ ...sampleStatus(null), enabled: false }),
+            startGate: async (opts) => {
+                startCalls.push(opts);
+                throw new Error("must not startGate when disabled");
+            },
+        });
+        const disabledPage = await routeGet(disabledCtx, null, { req: new Request("http://127.0.0.1:3010/codeSafety") });
+        expect(startCalls).toHaveLength(0);
+        expect(disabledPage.main).toContain("DISABLED");
+        expect(disabledPage.main).toContain("Code Safety is disabled");
+        expect(disabledPage.main).not.toContain("No gate run yet");
+    });
+
+    test("renders calm neutral CANCELLED state without red UNAVAILABLE or auto-restarting after cancel", async () => {
+        const ws = "/tmp/demo-ws";
+        const startCalls: Array<Record<string, unknown>> = [];
+        const ctxCancelledFlag = makeCtx({
+            status: async () => ({ ...sampleStatus(null), workspace: ws }),
+            cancelledByWorkspace: { [ws]: true },
+            startGate: async (opts) => {
+                startCalls.push(opts);
+                throw new Error("must not auto-start after explicit cancel");
+            },
+        });
+        const page = await routeGet(ctxCancelledFlag, null, { req: new Request("http://127.0.0.1:3010/codeSafety") });
+        expect(startCalls).toHaveLength(0);
+        expect(page.main).toContain('data-tone="neutral">CANCELLED</span>');
+        expect(page.main).toContain("Scan cancelled");
+        expect(page.main).not.toContain("Gate execution issue");
+        expect(page.main).not.toContain("UNAVAILABLE");
+        expect(page.main).not.toContain('<section class="w-card" data-tone="danger">');
+
+        // Also gracefully neutralizes a cancelled GateResult object (including legacy error string).
+        const ctxCancelledResult = makeCtx({
+            status: async () => ({
+                ...sampleStatus(sampleGate({
+                    workspace: ws,
+                    status: "cancelled",
+                    ok: false,
+                    counts: { total: 0, error: 0, warning: 0, info: 0 },
+                    findings: [],
+                    error: "Wingbox scan cancelled.",
+                })),
+                workspace: ws,
+            }),
+        });
+        const page2 = await routeGet(ctxCancelledResult, null, { req: new Request("http://127.0.0.1:3010/codeSafety") });
+        expect(page2.main).toContain('data-tone="neutral">CANCELLED</span>');
+        expect(page2.main).toContain("Scan cancelled");
+        expect(page2.main).not.toContain("Gate execution issue");
+        expect(page2.main).not.toContain("UNAVAILABLE");
+    });
+
+    test("ships scoped container-query stylesheet for responsive Code Safety layout", () => {
+        const css = readFileSync(join(import.meta.dir, "$style_code-safety.css"), "utf8");
+        expect(css).toContain('container: code-safety / inline-size');
+        expect(css).toContain('@container code-safety (inline-size >= 760px)');
+        expect(css).toContain('@container code-safety (inline-size >= 380px)');
+        expect(css).toContain('.cs-path');
+        expect(css).toContain('text-overflow: ellipsis');
+        expect(css).toContain('flex: 0 0 4.5rem');
     });
 
     test("renders escaped findings table when lastGate is populated", async () => {
@@ -806,7 +935,9 @@ describe("$route_cancel_POST", () => {
         expect(res.status).toBe(200);
         const html = await res.text();
         expect(cancelCalls).toEqual([{ workspace: ws }]);
+        expect(html).toContain('data-tone="neutral">CANCELLED</span>');
         expect(html).toContain("Scan cancelled");
+        expect(html).not.toContain("Gate execution issue");
         expect(html).not.toContain("hx-trigger=");
         expect(html).toContain('id="code-safety-overview" hx-swap-oob="true"');
     });
@@ -1079,6 +1210,96 @@ describe("$chatbadge_safety", () => {
             tone: "primary",
         });
     });
+
+    test("auto-starts non-blocking gate when Write guard is ON and Wingbox is available, deduplicating repeats and skipping cancelled", () => {
+        const ws = "/tmp/wingbox-ws";
+        const renderCtx = {
+            agent: { id: "a3", workspaceDir: ws },
+            parent: null,
+            inheritedCount: 0,
+        } as unknown as types.chat.RenderContext;
+
+        const startCalls: Array<Record<string, unknown>> = [];
+        const ctx = makeCtx({
+            lastGate: null,
+            lastBin: { available: true, version: "0.26.1", binSource: "path" },
+            guardWritesState: true,
+            startGate: async (opts) => {
+                startCalls.push(opts);
+                const st = ctx.state.codeSafety as types.codeSafety.State;
+                const run = {
+                    workspace: ws,
+                    mode: "diff" as const,
+                    base: "HEAD",
+                    startedAt: Date.now(),
+                    stage: "Indexing code graph...",
+                    logs: [],
+                };
+                st.runningByWorkspace = { ...(st.runningByWorkspace ?? {}), [ws]: run };
+                return { started: true, running: run };
+            },
+        });
+
+        const first = chatBadge.render(ctx, null, renderCtx);
+        const second = chatBadge.render(ctx, null, renderCtx);
+        expect(first).toMatchObject({ icon: "ph-spinner", label: "Scanning…", tone: "primary" });
+        expect(second).toMatchObject({ icon: "ph-spinner", label: "Scanning…", tone: "primary" });
+        expect(startCalls).toEqual([{ workspace: ws }]);
+
+        // Does NOT auto-start when Write guard is OFF or workspace was explicitly cancelled.
+        const guardOffCalls: Array<Record<string, unknown>> = [];
+        const guardOffCtx = makeCtx({
+            lastBin: { available: true, version: "0.26.1", binSource: "path" },
+            guardWritesState: false,
+            startGate: async (opts) => {
+                guardOffCalls.push(opts);
+                throw new Error("should not start when guardWrites is false");
+            },
+        });
+        expect(chatBadge.render(guardOffCtx, null, renderCtx)).toBeNull();
+        expect(guardOffCalls).toHaveLength(0);
+
+        const cancelledCtx = makeCtx({
+            lastBin: { available: true, version: "0.26.1", binSource: "path" },
+            guardWritesState: true,
+            cancelledByWorkspace: { [ws]: true },
+            startGate: async () => {
+                throw new Error("should not start when cancelled");
+            },
+        });
+        expect(chatBadge.render(cancelledCtx, null, renderCtx)).toBeNull();
+    });
+
+    test("hydrates persisted gate result from disk cache after in-memory state reset", () => {
+        const dir = mkdtempSync(join(tmpdir(), "cs-badge-cache-"));
+        try {
+            const cacheFile = join(dir, "code-safety-cache.json");
+            const ws = "/tmp/persisted-repo";
+            const persisted = sampleGate({
+                workspace: ws,
+                status: "pass",
+                ok: true,
+                checkedFiles: 7,
+                counts: { total: 0, error: 0, warning: 0, info: 0 },
+                findings: [],
+            });
+            writeFileSync(cacheFile, JSON.stringify({
+                version: 1,
+                lastGate: persisted,
+                byWorkspace: { [ws]: persisted },
+            }), "utf8");
+
+            const ctx = makeCtx({ env: { CODE_SAFETY_CACHE_FILE: cacheFile } });
+            const item = chatBadge.render(ctx, null, {
+                agent: { id: "a4", workspaceDir: ws },
+                parent: null,
+                inheritedCount: 0,
+            } as unknown as types.chat.RenderContext);
+            expect(item).toMatchObject({ icon: "ph-shield-check", label: "Pass", tone: "default" });
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
 });
 
 describe("$chatcard_controls", () => {
@@ -1145,9 +1366,63 @@ describe("$chatcard_controls", () => {
 
         const idleOtherCtx = makeCtx({
             lastGate: sampleGate({ workspace: "/tmp/demo-repo" }),
+            guardWritesSetting: false,
         });
         const idleCard = await chatCard.render(idleOtherCtx, null, wingboxCtx);
         expect(idleCard.rows[1]?.hint).toBe("not run");
+    });
+
+    test("auto-starts non-blocking gate when Write guard is ON and Wingbox is available so chat card never shows 'not run'", async () => {
+        const wsWingbox = "/tmp/wingbox-auto";
+        const wingboxCtx = {
+            agent: { id: "b2", workspaceDir: wsWingbox },
+            parent: null,
+            inheritedCount: 0,
+        } as unknown as types.chat.RenderContext;
+
+        const startCalls: Array<Record<string, unknown>> = [];
+        const autoCtx = makeCtx({
+            guardWritesSetting: true,
+            resolveBin: async () => ({
+                available: true,
+                cmd: ["wingbox"],
+                display: "wingbox",
+                source: "path",
+                version: "0.26.1",
+            }),
+            startGate: async (opts) => {
+                startCalls.push(opts);
+                const run = {
+                    workspace: wsWingbox,
+                    mode: "diff" as const,
+                    base: "HEAD",
+                    startedAt: Date.now(),
+                    stage: "Indexing code graph...",
+                    logs: [],
+                };
+                const st = autoCtx.state.codeSafety as types.codeSafety.State;
+                st.runningByWorkspace = { ...(st.runningByWorkspace ?? {}), [wsWingbox]: run };
+                return { started: true, running: run };
+            },
+        });
+
+        const card1 = await chatCard.render(autoCtx, null, wingboxCtx);
+        const card2 = await chatCard.render(autoCtx, null, wingboxCtx);
+        expect(card1.rows[1]?.hint).toBe("scanning…");
+        expect(card2.rows[1]?.hint).toBe("scanning…");
+        expect(startCalls).toEqual([{ workspace: wsWingbox }]);
+
+        // Explicit cancel stays calm and does not auto-restart.
+        const cancelledCtx = makeCtx({
+            guardWritesSetting: true,
+            lastBin: { available: true, version: "0.26.1", binSource: "path" },
+            cancelledByWorkspace: { [wsWingbox]: true },
+            startGate: async () => {
+                throw new Error("must not restart cancelled scan");
+            },
+        });
+        const cancelledCard = await chatCard.render(cancelledCtx, null, wingboxCtx);
+        expect(cancelledCard.rows[1]?.hint).toBe("cancelled");
     });
 });
 

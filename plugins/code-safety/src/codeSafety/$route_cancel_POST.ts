@@ -31,8 +31,9 @@ export default async function (
 
     const state = (ctx.state as { codeSafety?: types.codeSafety.State }).codeSafety;
     const fallback = state?.lastGate ?? null;
-    const gate = state?.byWorkspace?.[workspace]
+    const rawGate = state?.byWorkspace?.[workspace]
         ?? (fallback && (!fallback.workspace || resolve(fallback.workspace) === workspace) ? fallback : null);
+    const gate = isCancelledGate(rawGate) ? null : rawGate;
 
     const html = renderCancelledFragment(ctx, gate);
     const oob = renderIdleOverviewOob(ctx, workspace, gate);
@@ -58,6 +59,12 @@ function resolveWorkspace(ctx: Context, explicit?: string): string {
     return resolve(process.cwd());
 }
 
+function isCancelledGate(gate: types.codeSafety.GateResult | null | undefined): boolean {
+    if (!gate) return false;
+    return gate.status === "cancelled"
+        || (gate.status === "unavailable" && /cancelled/i.test(gate.error ?? ""));
+}
+
 function renderCancelledFragment(
     ctx: Context,
     gate: types.codeSafety.GateResult | null,
@@ -67,7 +74,7 @@ function renderCancelledFragment(
         return `<div id="code-safety-findings">${w.card({
             title: "Latest Gate Findings",
             icon: "shield-check",
-            actions: w.badge({ text: "CANCELLED", tone: "warning" }),
+            actions: w.badge({ text: "CANCELLED", tone: "neutral" }),
             body: w.empty({
                 title: "Scan cancelled",
                 icon: "x-circle",
@@ -143,14 +150,13 @@ function renderIdleOverviewOob(
             value: gate.status.toUpperCase(),
             sub: `${gate.counts.error} err / ${gate.counts.warning} warn / ${gate.checkedFiles} files`,
             tone: statusTone(gate.status),
-            role: "gate-summary",
+            role: "gate-status",
         }
         : {
             label: "Latest Gate",
             value: "Cancelled",
             sub: "Run Gate when ready",
-            tone: "neutral" as const,
-            role: "gate-summary",
+            role: "gate-status",
         };
 
     const statsHtml = w.stats({

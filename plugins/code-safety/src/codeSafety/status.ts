@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 async function readSetting(ctx: Context, key: string): Promise<unknown> {
@@ -26,6 +26,68 @@ function resolveWorkspace(ctx: Context, explicit?: string): string {
     }
     if (typeof ctx.state?.root === "string" && ctx.state.root.trim()) return resolve(ctx.state.root);
     return resolve(process.cwd());
+}
+
+function resolveCachePath(ctx: Context): string | null {
+    const explicit = ctx.env?.CODE_SAFETY_CACHE_FILE?.trim();
+    if (explicit) return resolve(explicit);
+    const runtimeDirFn = (ctx.fns as {
+        procs?: { project?: { runtimeDir?: (o: Record<string, never>) => string } };
+    })?.procs?.project?.runtimeDir;
+    if (typeof runtimeDirFn === "function") {
+        try {
+            const dir = runtimeDirFn({});
+            if (typeof dir === "string" && dir.trim()) {
+                return join(resolve(dir.trim()), "code-safety-cache.json");
+            }
+        } catch {
+            // Best-effort runtime dir lookup; skip disk hydration when unavailable.
+            return null;
+        }
+    }
+    return null;
+}
+
+function isCancelledLike(entry: types.codeSafety.GateResult | null | undefined): boolean {
+    if (!entry) return false;
+    return entry.status === "cancelled"
+        || (entry.status === "unavailable" && /cancelled/i.test(entry.error ?? ""));
+}
+
+function hydrateCache(ctx: Context, state: types.codeSafety.State): void {
+    if (state.hydratedFromDisk) return;
+    state.hydratedFromDisk = true;
+    const cachePath = resolveCachePath(ctx);
+    if (!cachePath || !existsSync(cachePath)) return;
+    try {
+        const parsed = JSON.parse(readFileSync(cachePath, "utf8")) as {
+            lastGate?: types.codeSafety.GateResult | null;
+            byWorkspace?: Record<string, types.codeSafety.GateResult>;
+        };
+        if (!parsed || typeof parsed !== "object") return;
+        const merged: Record<string, types.codeSafety.GateResult> = {};
+        if (parsed.byWorkspace && typeof parsed.byWorkspace === "object") {
+            for (const [ws, entry] of Object.entries(parsed.byWorkspace)) {
+                if (entry && typeof entry === "object" && !isCancelledLike(entry)) {
+                    merged[resolve(ws)] = entry;
+                }
+            }
+        }
+        if (state.byWorkspace) {
+            for (const [ws, entry] of Object.entries(state.byWorkspace)) {
+                merged[resolve(ws)] = entry;
+            }
+        }
+        if (Object.keys(merged).length > 0) {
+            state.byWorkspace = merged;
+        }
+        if (!state.lastGate && parsed.lastGate && !isCancelledLike(parsed.lastGate)) {
+            state.lastGate = parsed.lastGate;
+        }
+        // Best-effort disk cache hydration; corrupt or unreadable files are ignored.
+    } catch {
+        // ignore
+    }
 }
 
 function resolveCachedGate(
@@ -83,6 +145,7 @@ export default async function (
     const hasConfig = existsSync(join(workspace, ".wingbox", "config.yaml"));
     const hasGraph = existsSync(join(workspace, ".wingbox", "index.sexp"));
     const state = ((ctx.state.codeSafety ??= {}) as types.codeSafety.State);
+    hydrateCache(ctx, state);
     state.guardWrites = guardWrites;
     state.lastBin = {
         available: bin.available,

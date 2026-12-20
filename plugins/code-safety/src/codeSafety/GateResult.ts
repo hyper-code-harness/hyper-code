@@ -16,7 +16,7 @@ export type GateResult = {
     /** True when the gate passed without blocking findings or execution errors. */
     ok: boolean;
     /** Overall outcome of the gate run. */
-    status: "pass" | "warn" | "fail" | "unavailable" | "disabled";
+    status: "pass" | "warn" | "fail" | "unavailable" | "disabled" | "cancelled";
     /** Absolute workspace directory checked. */
     workspace: string;
     /** ISO-8601 timestamp when the run completed. */

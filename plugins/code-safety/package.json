@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "description": "Offline Wingbox quality gates, blast-radius impact analysis, and pre-write edit validation for Hyper.",
+  "homepage": "https://wingbox.dev",
+  "author": {
+    "name": "Aileron Technologies",
+    "url": "https://aileron-tech.com"
+  },
   "procs": {
     "src": "src",
     "label": "Code Safety",

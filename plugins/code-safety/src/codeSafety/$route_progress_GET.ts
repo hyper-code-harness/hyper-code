@@ -37,11 +37,13 @@ export default async function (
     }
 
     const fallback = state?.lastGate ?? null;
-    const gate = state?.byWorkspace?.[workspace]
+    const rawGate = state?.byWorkspace?.[workspace]
         ?? (fallback && (!fallback.workspace || resolve(fallback.workspace) === workspace) ? fallback : null);
+    const wasCancelled = Boolean(state?.cancelledByWorkspace?.[workspace] || isCancelledGate(rawGate));
+    const gate = isCancelledGate(rawGate) ? null : rawGate;
 
-    const html = renderFindingsFragment(ctx, gate);
-    const oob = await renderFinalOverviewOob(ctx, workspace, gate);
+    const html = renderFindingsFragment(ctx, gate, wasCancelled);
+    const oob = await renderFinalOverviewOob(ctx, workspace, gate, wasCancelled);
 
     return new Response(html + oob, {
         status: 200,
@@ -92,7 +94,7 @@ function renderProgressCard(
 
     const stageLine = w.box({
         mix: { text: "small", ink: "muted" },
-        body: esc(`${running.stage} · ${running.workspace}`),
+        body: `<div class="cs-stage-row"><span>${esc(running.stage)}</span><code class="cs-path" title="${esc(running.workspace)}">${esc(running.workspace)}</code></div>`,
     });
 
     const logLines = running.logs.length > 0
@@ -178,10 +180,17 @@ function renderScanningOverviewOob(
     return `<div id="code-safety-overview" hx-swap-oob="true">${statsHtml}</div>`;
 }
 
+function isCancelledGate(gate: types.codeSafety.GateResult | null | undefined): boolean {
+    if (!gate) return false;
+    return gate.status === "cancelled"
+        || (gate.status === "unavailable" && /cancelled/i.test(gate.error ?? ""));
+}
+
 async function renderFinalOverviewOob(
     ctx: Context,
     workspace: string,
     gate: types.codeSafety.GateResult | null,
+    wasCancelled: boolean,
 ): Promise<string> {
     const w = ctx.fns.w;
     let status: types.codeSafety.Status | null = null;
@@ -228,12 +237,19 @@ async function renderFinalOverviewOob(
                     : "danger") as "success" | "warning" | "danger",
             role: "gate-status",
         }
-        : {
-            label: "Latest Gate",
-            value: "Not run",
-            sub: "Click Run Gate",
-            role: "gate-status",
-        };
+        : wasCancelled
+            ? {
+                label: "Latest Gate",
+                value: "Cancelled",
+                sub: "Run Gate when ready",
+                role: "gate-status",
+            }
+            : {
+                label: "Latest Gate",
+                value: "Ready",
+                sub: "Click Run Gate",
+                role: "gate-status",
+            };
 
     const statsHtml = w.stats({
         items: [
@@ -283,15 +299,28 @@ function statusTone(status: types.codeSafety.GateResult["status"]): types.w.Tone
 function renderFindingsFragment(
     ctx: Context,
     gate: types.codeSafety.GateResult | null,
+    wasCancelled: boolean,
 ): string {
     const w = ctx.fns.w;
     const esc = (value: unknown): string => w.escape({ text: value });
+    if (isCancelledGate(gate) || (!gate && wasCancelled)) {
+        return `<div id="code-safety-findings">${w.card({
+            title: "Latest Gate Findings",
+            icon: "shield-check",
+            actions: w.badge({ text: "CANCELLED", tone: "neutral" }),
+            body: w.empty({
+                title: "Scan cancelled",
+                icon: "x-circle",
+                hint: "Run Gate (fast diff) or Full Scan when ready.",
+            }),
+        })}</div>`;
+    }
     if (!gate) {
         return `<div id="code-safety-findings">${w.card({
             title: "Latest Gate Findings",
             icon: "shield-check",
             body: w.empty({
-                title: "No gate run yet",
+                title: "Ready to scan",
                 icon: "shield-check",
                 hint: "Click Run Gate to evaluate this workspace with Wingbox.",
             }),

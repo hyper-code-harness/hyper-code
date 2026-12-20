@@ -51,6 +51,9 @@ export default async function (
     const workspace = resolveWorkspace(ctx, opts?.workspace);
     const st = ((ctx.state.codeSafety ??= {}) as types.codeSafety.State);
     st.runningByWorkspace ??= {};
+    if (st.cancelledByWorkspace?.[workspace]) {
+        delete st.cancelledByWorkspace[workspace];
+    }
 
     const existing = st.runningByWorkspace[workspace];
     if (existing) {
@@ -90,14 +93,21 @@ export default async function (
             }))
             .then((result) => {
                 const cur = (ctx.state.codeSafety as types.codeSafety.State | undefined);
-                if (cur && result && typeof result === "object" && !cur.byWorkspace?.[workspace]) {
+                if (
+                    cur
+                    && result
+                    && typeof result === "object"
+                    && result.status !== "cancelled"
+                    && !cur.cancelledByWorkspace?.[workspace]
+                    && !cur.byWorkspace?.[workspace]
+                ) {
                     cur.byWorkspace = { ...(cur.byWorkspace ?? {}), [workspace]: result };
                     cur.lastGate = result;
                 }
             })
             .catch((err: unknown) => {
                 const cur = (ctx.state.codeSafety as types.codeSafety.State | undefined);
-                if (cur) {
+                if (cur && !cur.cancelledByWorkspace?.[workspace]) {
                     const msg = err instanceof Error ? err.message : String(err);
                     const fallback: types.codeSafety.GateResult = {
                         ok: false,

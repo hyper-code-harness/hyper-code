@@ -119,6 +119,24 @@ export default async function (
         });
     }
 
+    if (isCancelledGate(gate)) {
+        const cancelledHtml = `<div id="code-safety-findings">${w.card({
+            title: "Latest Gate Findings",
+            icon: "shield-check",
+            actions: w.badge({ text: "CANCELLED", tone: "neutral" }),
+            body: w.empty({
+                title: "Scan cancelled",
+                icon: "x-circle",
+                hint: "Run Gate (fast diff) or Full Scan when ready.",
+            }),
+        })}</div>`;
+        const oobCancelled = await renderOverviewOob(ctx, workspace, gate);
+        return new Response(cancelledHtml + oobCancelled, {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+        });
+    }
+
     const headerBadges = [
         w.badge({ text: gate.status.toUpperCase(), tone: statusTone(gate.status) }),
         w.badge({ text: `${gate.counts.error} errors`, tone: gate.counts.error > 0 ? "danger" : "neutral" }),
@@ -321,7 +339,7 @@ function renderProgressCard(
 
     const stageLine = w.box({
         mix: { text: "small", ink: "muted" },
-        body: esc(`${running.stage} · ${running.workspace}`),
+        body: `<div class="cs-stage-row"><span>${esc(running.stage)}</span><code class="cs-path" title="${esc(running.workspace)}">${esc(running.workspace)}</code></div>`,
     });
 
     const logLines = running.logs.length > 0
@@ -446,25 +464,32 @@ async function renderOverviewOob(
                 : status.binSource)
         : undefined;
 
-    const gateItem = gate
+    const gateItem = gate && isCancelledGate(gate)
         ? {
             label: "Latest Gate",
-            value: gate.status.toUpperCase(),
-            sub: `${gate.counts.error} err / ${gate.counts.warning} warn (${gate.checkedFiles} files)`,
-            tone: (gate.status === "pass"
-                ? "success"
-                : gate.status === "warn" || gate.status === "disabled"
-                    ? "warning"
-                    : "danger") as "success" | "warning" | "danger",
+            value: "Cancelled",
+            sub: "Run Gate when ready",
             role: "gate-status",
         }
-        : {
-            label: "Latest Gate",
-            value: "ERROR",
-            sub: errorText ? errorText.slice(0, 60) : "Gate run failed",
-            tone: "danger" as const,
-            role: "gate-status",
-        };
+        : gate
+            ? {
+                label: "Latest Gate",
+                value: gate.status.toUpperCase(),
+                sub: `${gate.counts.error} err / ${gate.counts.warning} warn (${gate.checkedFiles} files)`,
+                tone: (gate.status === "pass"
+                    ? "success"
+                    : gate.status === "warn" || gate.status === "disabled"
+                        ? "warning"
+                        : "danger") as "success" | "warning" | "danger",
+                role: "gate-status",
+            }
+            : {
+                label: "Latest Gate",
+                value: "ERROR",
+                sub: errorText ? errorText.slice(0, 60) : "Gate run failed",
+                tone: "danger" as const,
+                role: "gate-status",
+            };
 
     const statsHtml = w.stats({
         items: [
@@ -496,6 +521,12 @@ async function renderOverviewOob(
     });
 
     return `<div id="code-safety-overview" hx-swap-oob="true">${statsHtml}</div>`;
+}
+
+function isCancelledGate(gate: types.codeSafety.GateResult | null | undefined): boolean {
+    if (!gate) return false;
+    return gate.status === "cancelled"
+        || (gate.status === "unavailable" && /cancelled/i.test(gate.error ?? ""));
 }
 
 function severityTone(severity: "error" | "warning" | "info"): types.w.Tone {

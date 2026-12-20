@@ -1,0 +1,233 @@
+/* Scoped responsive layout for the Code Safety dashboard (/codeSafety).
+   Uses CSS container queries on the page root so layout adapts to the actual
+   main-pane width (including narrow split-pane widths beside the sidebar). */
+
+.w-page[data-page="code-safety"] {
+  container: code-safety / inline-size;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+}
+
+/* Top header & action bar: wrap cleanly without horizontal overflow or button clipping. */
+.w-page[data-page="code-safety"] .w-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  justify-content: space-between;
+  gap: var(--w-s3);
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-page-titles {
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-page-title {
+  text-wrap: balance;
+}
+
+.w-page[data-page="code-safety"] .w-page-lead {
+  text-wrap: pretty;
+}
+
+.w-page[data-page="code-safety"] .w-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  align-items: safe center;
+  justify-content: flex-end;
+  gap: var(--w-s2);
+}
+
+.w-page[data-page="code-safety"] .cs-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  flex-wrap: balance;
+  align-items: safe center;
+  gap: var(--w-s2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] #code-safety-guard-toggle {
+  flex: 0 0 auto;
+}
+
+.w-page[data-page="code-safety"] #code-safety-guard-toggle .w-switch {
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] #code-safety-running:not(.htmx-request) {
+  display: none;
+}
+
+@container code-safety (inline-size < 760px) {
+  .w-page[data-page="code-safety"] .w-page-actions {
+    justify-content: flex-start;
+    inline-size: 100%;
+  }
+}
+
+/* KPI summary cards: 1 col (< 380px), 2 cols (380-759px), 4 cols (>= 760px). */
+.w-page[data-page="code-safety"] #code-safety-overview .w-stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--w-s3);
+}
+
+@container code-safety (inline-size >= 380px) {
+  .w-page[data-page="code-safety"] #code-safety-overview .w-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container code-safety (inline-size >= 760px) {
+  .w-page[data-page="code-safety"] #code-safety-overview .w-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.w-page[data-page="code-safety"] .w-stat {
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-stat-value,
+.w-page[data-page="code-safety"] .w-stat-sub {
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+/* Cards & section headers: keep title unwrapped, wrap status pills neatly. */
+.w-page[data-page="code-safety"] .w-card {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] .w-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: var(--w-s2);
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-card-head > span:not(.w-card-actions) {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.w-page[data-page="code-safety"] .w-card-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: var(--w-s1);
+  margin-inline-start: auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] .w-card-actions .w-badge {
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] .w-card-body {
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-code {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+/* Workspace & Runtime key-value grid: 1 col (< 760px), 2 cols (>= 760px). */
+.w-page[data-page="code-safety"] .w-kv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--w-s2) var(--w-s6);
+  min-inline-size: 0;
+}
+
+@container code-safety (inline-size >= 760px) {
+  .w-page[data-page="code-safety"] .w-kv[data-cols="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.w-page[data-page="code-safety"] .w-kv > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--w-s3);
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-kv dt {
+  flex: 0 0 auto;
+  inline-size: 5.5rem;
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] .w-kv dd {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+/* Single-line path truncation: preserves full DOM text for copy/search/AT, never breaks mid-word. */
+.w-page[data-page="code-safety"] .cs-path {
+  display: block;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--w-mono);
+}
+
+.w-page[data-page="code-safety"] .cs-stage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--w-s1);
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .cs-stage-row .cs-path {
+  flex: 1 1 12rem;
+}
+
+/* Impact & Callers Lookup form: wide target input, compact depth input, non-wrapping button. */
+.w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: var(--w-s2);
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] .w-input[name="target"] {
+  flex: 1 1 14rem;
+  inline-size: auto;
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] .w-input[name="depth"] {
+  flex: 0 0 4.5rem;
+  inline-size: auto;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] .w-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Tighter page gutter on very narrow viewports so content stays comfortable. */
+@media (max-width: 520px) {
+  :where(#main, .main) > .w-page[data-page="code-safety"] {
+    padding: var(--w-s4);
+  }
+}

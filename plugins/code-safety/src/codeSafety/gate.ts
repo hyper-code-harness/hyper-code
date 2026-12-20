@@ -1,10 +1,11 @@
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const FULL_REPO_TIMEOUT_MS = 180_000;
 const MAX_PROGRESS_LOGS = 6;
 const MAX_LOG_LINE_LEN = 240;
+const MAX_PERSISTED_FINDINGS = 500;
 
 type RawFinding = {
     rule_id?: unknown;
@@ -280,18 +281,113 @@ function normalizeChecks(raw: string[] | string | undefined): string[] {
     return [];
 }
 
+function resolveCachePath(ctx: Context): string | null {
+    const explicit = ctx.env?.CODE_SAFETY_CACHE_FILE?.trim();
+    if (explicit) return resolve(explicit);
+    const runtimeDirFn = (ctx.fns as {
+        procs?: { project?: { runtimeDir?: (o: Record<string, never>) => string } };
+    })?.procs?.project?.runtimeDir;
+    if (typeof runtimeDirFn === "function") {
+        try {
+            const dir = runtimeDirFn({});
+            if (typeof dir === "string" && dir.trim()) {
+                return join(resolve(dir.trim()), "code-safety-cache.json");
+            }
+        } catch {
+            // Best-effort runtime dir lookup; skip disk cache when unavailable.
+            return null;
+        }
+    }
+    return null;
+}
+
+function isCancelledLike(entry: types.codeSafety.GateResult | null | undefined): boolean {
+    if (!entry) return false;
+    return entry.status === "cancelled"
+        || (entry.status === "unavailable" && /cancelled/i.test(entry.error ?? ""));
+}
+
+function hydrateCache(ctx: Context, state: types.codeSafety.State): void {
+    if (state.hydratedFromDisk) return;
+    state.hydratedFromDisk = true;
+    const cachePath = resolveCachePath(ctx);
+    if (!cachePath || !existsSync(cachePath)) return;
+    try {
+        const parsed = JSON.parse(readFileSync(cachePath, "utf8")) as {
+            lastGate?: types.codeSafety.GateResult | null;
+            byWorkspace?: Record<string, types.codeSafety.GateResult>;
+        };
+        if (!parsed || typeof parsed !== "object") return;
+        const merged: Record<string, types.codeSafety.GateResult> = {};
+        if (parsed.byWorkspace && typeof parsed.byWorkspace === "object") {
+            for (const [ws, entry] of Object.entries(parsed.byWorkspace)) {
+                if (entry && typeof entry === "object" && !isCancelledLike(entry)) {
+                    merged[resolve(ws)] = entry;
+                }
+            }
+        }
+        if (state.byWorkspace) {
+            for (const [ws, entry] of Object.entries(state.byWorkspace)) {
+                merged[resolve(ws)] = entry;
+            }
+        }
+        if (Object.keys(merged).length > 0) {
+            state.byWorkspace = merged;
+        }
+        if (!state.lastGate && parsed.lastGate && !isCancelledLike(parsed.lastGate)) {
+            state.lastGate = parsed.lastGate;
+        }
+        // Best-effort disk cache hydration; corrupt or unreadable files are ignored.
+    } catch {
+        // ignore
+    }
+}
+
+function persistCache(ctx: Context, state: types.codeSafety.State): void {
+    const cachePath = resolveCachePath(ctx);
+    if (!cachePath) return;
+    try {
+        const compact = (entry: types.codeSafety.GateResult): types.codeSafety.GateResult => (
+            entry.findings.length > MAX_PERSISTED_FINDINGS
+                ? { ...entry, findings: entry.findings.slice(0, MAX_PERSISTED_FINDINGS) }
+                : entry
+        );
+        const byWorkspace: Record<string, types.codeSafety.GateResult> = {};
+        for (const [ws, entry] of Object.entries(state.byWorkspace ?? {})) {
+            if (entry && !isCancelledLike(entry)) {
+                byWorkspace[ws] = compact(entry);
+            }
+        }
+        const lastGate = state.lastGate && !isCancelledLike(state.lastGate)
+            ? compact(state.lastGate)
+            : null;
+        mkdirSync(dirname(cachePath), { recursive: true });
+        const tmpPath = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
+        writeFileSync(tmpPath, JSON.stringify({ version: 1, lastGate, byWorkspace }), "utf8");
+        renameSync(tmpPath, cachePath);
+        // Best-effort cache persistence; disk write errors never fail a gate run.
+    } catch {
+        // ignore
+    }
+}
+
 function cacheResult(
     ctx: Context,
     result: types.codeSafety.GateResult,
     shouldCache: boolean,
 ): types.codeSafety.GateResult {
-    if (shouldCache) {
+    if (shouldCache && !isCancelledLike(result)) {
         const st = ((ctx.state.codeSafety ??= {}) as types.codeSafety.State);
+        hydrateCache(ctx, st);
+        if (st.cancelledByWorkspace?.[result.workspace]) {
+            delete st.cancelledByWorkspace[result.workspace];
+        }
         st.lastGate = result;
         st.byWorkspace = {
             ...(st.byWorkspace ?? {}),
             [result.workspace]: result,
         };
+        persistCache(ctx, st);
     }
     return result;
 }
@@ -466,6 +562,27 @@ export default async function (
             cancelController.signal,
         );
 
+        if (run.cancelled) {
+            return {
+                ok: false,
+                status: "cancelled",
+                workspace,
+                ranAt: new Date().toISOString(),
+                elapsedMs: Date.now() - startedAt,
+                failOn,
+                base,
+                checksRun: [],
+                checkedFiles: 0,
+                counts: { total: 0, error: 0, warning: 0, info: 0 },
+                findingsByFamily: {},
+                findings: [],
+                quality: null,
+                deadCount: null,
+                exitCode: run.exitCode,
+                error: run.error ?? "Wingbox scan cancelled.",
+            };
+        }
+
         if (run.error) {
             return cacheResult(ctx, {
                 ok: false,
@@ -484,7 +601,7 @@ export default async function (
                 deadCount: null,
                 exitCode: run.exitCode,
                 error: run.error,
-            }, shouldCache && !run.cancelled);
+            }, shouldCache);
         }
 
         const parsed = extractJsonObject(run.stdout) as RawGatePayload | null;

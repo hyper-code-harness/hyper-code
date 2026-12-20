@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -135,6 +135,10 @@ describe("settings declarations", () => {
         expect(settingFailOn.options).toEqual(["error", "warning"]);
         expect(settingDispatchRoots.type).toBe("string");
         expect(settingDispatchRoots.default).toBe("ctx.fns");
+        // Hyper renders setting descriptions as plain text, never raw markdown backticks.
+        for (const decl of [settingEnabled, settingGuardWrites, settingWingboxBin, settingFailOn, settingDispatchRoots]) {
+            expect(decl.description).not.toContain("`");
+        }
     });
 });
 
@@ -551,10 +555,89 @@ sleep 5`,
         const gateRes = await gatePromise;
 
         expect(cancelRes.cancelled).toBe(true);
+        expect(gateRes.status).toBe("cancelled");
         expect(gateRes.error).toContain("cancelled");
         expect(Date.now() - startedCancel).toBeLessThan(2_000);
         expect(stBefore.runningByWorkspace?.[ws]).toBeUndefined();
         expect(stBefore.byWorkspace?.[ws]?.ranAt).toBe(priorGate.ranAt);
+    });
+
+    test("cancelling a fresh startGate scan never caches UNAVAILABLE in byWorkspace", async () => {
+        const dir = makeTempDir("cs-cancel-fresh-");
+        const ws = join(dir, "repo");
+        mkdirSync(ws, { recursive: true });
+        const fakeBin = makeFakeWingboxScript(dir, "wingbox", "sleep 5");
+        const ctx = makeCtx({
+            root: ws,
+            resolveBinResult: {
+                available: true,
+                cmd: [fakeBin],
+                display: fakeBin,
+                source: "setting",
+                version: "0.26.1",
+            },
+        });
+
+        await startGate(ctx, null, { workspace: ws, fullRepo: true, timeoutMs: 5_000 });
+        await Bun.sleep(60);
+        const cancelRes = await cancelGate(ctx, null, { workspace: ws });
+        await Bun.sleep(100);
+
+        const st = ctx.state.codeSafety as types.codeSafety.State;
+        expect(cancelRes.cancelled).toBe(true);
+        expect(st.cancelledByWorkspace?.[ws]).toBe(true);
+        expect(st.runningByWorkspace?.[ws]).toBeUndefined();
+        expect(st.byWorkspace?.[ws]).toBeUndefined();
+        expect(st.lastGate).toBeUndefined();
+    });
+
+    test("persists gate results in runtimeDir (never workspace) and hydrates across in-memory state resets", async () => {
+        const dir = makeTempDir("cs-persist-");
+        const runtimeDir = join(dir, "runtime");
+        const wsA = join(dir, "hyper-code2");
+        const wsB = join(dir, "wingbox-repo");
+        mkdirSync(wsA, { recursive: true });
+        mkdirSync(wsB, { recursive: true });
+
+        const fakeBin = makeFakeWingboxScript(
+            dir,
+            "wingbox",
+            `echo '{"status":"pass","checked_files":["src/a.ts"],"checks_run":["arch"],"metrics":{"findings_by_family":{"arch":0},"elapsed_ms":12},"findings":[]}'
+exit 0`,
+        );
+
+        const ctx = makeCtx({
+            root: wsA,
+            resolveBinResult: {
+                available: true,
+                cmd: [fakeBin],
+                display: fakeBin,
+                source: "setting",
+                version: "0.26.1",
+            },
+        });
+        (ctx.fns as unknown as { procs: { project: { runtimeDir: () => string } } }).procs = {
+            project: { runtimeDir: () => runtimeDir },
+        };
+
+        const resA = await gate(ctx, null, { workspace: wsA });
+        const resB = await gate(ctx, null, { workspace: wsB });
+        expect(resA.status).toBe("pass");
+        expect(resB.status).toBe("pass");
+
+        // Cache file lives strictly inside runtimeDir, never polluting tracked workspaces.
+        expect(existsSync(join(runtimeDir, "code-safety-cache.json"))).toBe(true);
+        expect(existsSync(join(wsA, "code-safety-cache.json"))).toBe(false);
+        expect(existsSync(join(wsB, "code-safety-cache.json"))).toBe(false);
+
+        // Simulate a Hyper restart by wiping in-memory ctx.state.codeSafety completely.
+        ctx.state.codeSafety = {};
+        const hydratedA = await status(ctx, null, { workspace: wsA });
+        const hydratedB = await status(ctx, null, { workspace: wsB });
+        expect(hydratedA.lastGate?.status).toBe("pass");
+        expect(hydratedA.lastGate?.workspace).toBe(wsA);
+        expect(hydratedB.lastGate?.status).toBe("pass");
+        expect(hydratedB.lastGate?.workspace).toBe(wsB);
     });
 
     test("streams progress logs into runningByWorkspace, isolates per-workspace state, and deduplicates startGate", async () => {

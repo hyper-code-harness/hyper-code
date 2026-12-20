@@ -44,7 +44,7 @@ async function openTab(url: string) {
 const state = `(() => ({ url: location.pathname, main: (document.getElementById('main')?.innerHTML ?? '') }))()`;
 
 test.skipIf(!hasTestChrome())("menu → two pages → Back → Back → Forward → Forward: the address and #main agree at every step", async () => {
-    const [start, first, second] = ids;
+    const [start, first, second] = ids as [string, string, string];
     const tab = await openTab(`http://127.0.0.1:${server!.port}/agent/${start}`);
     const until = async (want: string) => {
         for (let i = 0; i < 100; i++) {

@@ -104,7 +104,7 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
   };
   const go = href => {
     if (!partial(href)) { location.href = href; return; }
-    window.__navClose?.();
+    if (window.__navIsOpen?.()) window.__navClose?.();
     // push through htmx, not a bare pushState: htmx restores Back/Forward only for entries it marked
     // ({ htmx: true }); a bare pushState entry changed the address on Back but left the old page in #main.
     Promise.resolve(window.htmx.ajax('GET', href, { target: '#main', swap: 'innerHTML', push: 'true' }))
@@ -137,11 +137,17 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     if (id) showTab(id);
   });
   document.addEventListener('click', event => {
-    const link = event.target.closest?.('#nav-results a[data-nav-row][href]');
+    // Persistent shell navigation: global menu rows, the Dock side panel (#dock-panel) and the Dock strip (#dock)
+    // all swap #main in place instead of triggering a full document reload that tears down the shell and flashes.
+    const link = event.target.closest?.('#nav-results a[data-nav-row][href], #dock-panel a[href], #dock a[href]');
+    const hxTrigger = link?.getAttribute('hx-trigger') || '';
+    const clickHxGet = !!link?.hasAttribute('hx-get') && (!hxTrigger || /\\bclick\\b/.test(hxTrigger));
     if (link && !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
-        && link.getAttribute('target') !== '_blank' && !link.hasAttribute('data-nav-new-tab') && !link.hasAttribute('hx-post')
+        && link.getAttribute('target') !== '_blank' && !link.hasAttribute('data-nav-new-tab') && !link.hasAttribute('download')
+        && !link.hasAttribute('hx-post') && !clickHxGet
         && !event.target.closest('button') && partial(link.getAttribute('href'))) {
       event.preventDefault();
+      link.closest('[popover]')?.hidePopover?.();
       go(link.getAttribute('href'));
       return;
     }

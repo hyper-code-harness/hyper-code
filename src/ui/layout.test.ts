@@ -144,4 +144,11 @@ describe("ui.layout", () => {
         expect(html).toContain("dialog.close()");
     });
 
+    test("dock side panel morphs in place so switching chats keeps DOM nodes and scroll position", async () => {
+        const ctx: any = await mkTestCtx();
+        const html = await ctx.fns.ui.layout({ main: "", title: "t" });
+        const panel = /<aside id="dock-panel"[^>]*>/.exec(html)?.[0] ?? "";
+        expect(panel).toContain('hx-swap="innerMorph"');
+    });
+
 });

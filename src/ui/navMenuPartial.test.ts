@@ -17,4 +17,10 @@ test("the menu opens own pages by swapping #main, and only other sites, sign-in 
     // changed the address on Back and left the old page in #main.
     expect(script).toContain("htmx.ajax('GET', href, { target: '#main', swap: 'innerHTML', push: 'true' })");
     expect(script).not.toContain("history.pushState");
+    // The left sidebar (#dock-panel and #dock) uses the same partial #main swap so switching agents never
+    // reloads the whole document.
+    expect(script).toContain("#dock-panel a[href]");
+    expect(script).toContain("#dock a[href]");
+    expect(script).toContain("link.closest('[popover]')?.hidePopover?.()");
+    expect(script).toContain("if (window.__navIsOpen?.()) window.__navClose?.()");
 });

@@ -2,6 +2,7 @@
 // Compiles production CSS (app.css, w.css, plugins.css) and checks rendered geometry, borders,
 // visual button hierarchy, aligned boolean switches, and zero horizontal overflow.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { testChrome } from "../../test/chrome/headless";
 import buildStyle from "../procs/styles/build";
@@ -18,6 +19,7 @@ import detailRoute from "./$route_$name_GET";
 const CDP = (await testChrome()) ?? "";
 let server: ReturnType<typeof Bun.serve>;
 let origin: string;
+const builtStyleFiles: string[] = [];
 
 const sampleConfig = {
     name: "code-safety",
@@ -31,7 +33,7 @@ const sampleConfig = {
             descriptor: {
                 type: "boolean",
                 title: "Enable Code Safety",
-                description: "Turn deterministic Wingbox analysis and agent write guards on or off.",
+                description: "Turn deterministic code analysis and agent write guards on or off.",
                 env: "HYPER_CODE_SAFETY_ENABLED",
             },
             currentValue: true,
@@ -64,7 +66,7 @@ const sampleConfig = {
                 description: "Workspace path inspected by Code Safety checks.",
                 env: "HYPER_CODE_SAFETY_PROJECT_ROOT",
             },
-            currentValue: "/Users/example/workspace/project",
+            currentValue: "/workspace/project",
             source: "default" as const,
             secret: false,
             configured: true,
@@ -92,7 +94,7 @@ const sampleConfig = {
             descriptor: {
                 type: "number",
                 title: "Timeout (ms)",
-                description: "Maximum time allowed for a single Wingbox check.",
+                description: "Maximum time allowed for a single static analysis check.",
                 min: 1000,
                 max: 120000,
             },
@@ -124,10 +126,9 @@ beforeAll(async () => {
         ["w", "../w/$style_w.css"],
         ["plugins", "./$style_plugins.css"],
     ]) {
-        sheets.set(
-            `/css/${name}.css`,
-            await buildStyle(styleCtx, null, { abs: join(import.meta.dir, source!), key: `${key}-${name}`, force: true }),
-        );
+        const cssPath = await buildStyle(styleCtx, null, { abs: join(import.meta.dir, source!), key: `${key}-${name}`, force: true });
+        sheets.set(`/css/${name}.css`, cssPath);
+        builtStyleFiles.push(cssPath, cssPath.replace(/\.css$/, ".in.css"));
     }
 
     const pluginModule = {
@@ -158,8 +159,8 @@ beforeAll(async () => {
                 configuration: async () => sampleConfig,
                 configurationPage: async (opts: { name: string }) => configurationPage(routeCtx, null, opts),
                 readMetadata: async () => ({
-                    homepage: "https://wingbox.dev",
-                    author: { name: "Aileron Technologies", url: "https://aileron-tech.com" },
+                    homepage: "https://docs.example.com",
+                    author: { name: "Example Org", url: "https://example.com" },
                 }),
                 clonePanel: async () => "",
             },
@@ -195,7 +196,10 @@ beforeAll(async () => {
     origin = `http://127.0.0.1:${server.port}`;
 }, 90_000);
 
-afterAll(() => server?.stop(true));
+afterAll(async () => {
+    server?.stop(true);
+    await Promise.all(builtStyleFiles.map((file) => rm(file, { force: true })));
+});
 
 async function withTab<T>(url: string, width: number, fn: (evaluate: (expr: string) => Promise<any>) => Promise<T>): Promise<T> {
     const target = await (await fetch(`${CDP}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
@@ -362,7 +366,7 @@ test.skipIf(!CDP)("overview tab renders clickable Homepage and Author links with
     })()`));
     expect(res.scrollWidth).toBeLessThanOrEqual(res.clientWidth);
     expect(res.links).toEqual([
-        { href: "https://wingbox.dev", rel: "noopener noreferrer", text: "https://wingbox.dev" },
-        { href: "https://aileron-tech.com", rel: "noopener noreferrer", text: "Aileron Technologies" },
+        { href: "https://docs.example.com", rel: "noopener noreferrer", text: "https://docs.example.com" },
+        { href: "https://example.com", rel: "noopener noreferrer", text: "Example Org" },
     ]);
 }, 30_000);

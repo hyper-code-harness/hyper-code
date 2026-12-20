@@ -92,16 +92,16 @@ test("unmounted plugin returns 404 without executing settings", async () => {
 test("overview renders clickable Homepage and Author links from package.json under Location and Source", async () => {
     const f = fixture();
     (f.ctx.fns.plugins as any).readMetadata = async () => ({
-        homepage: "https://wingbox.dev",
-        author: { name: "Aileron Technologies", url: "https://aileron-tech.com" },
+        homepage: "https://docs.example.com",
+        author: { name: "Example Org", url: "https://example.com" },
     });
     const result = await page(f, "?tab=overview");
     if (result instanceof Response) throw new Error("Unexpected response");
     expect(result.main).toContain("<dt class=\"text-xs text-faint\">Homepage</dt>");
-    expect(result.main).toContain('href="https://wingbox.dev" target="_blank" rel="noopener noreferrer"');
+    expect(result.main).toContain('href="https://docs.example.com" target="_blank" rel="noopener noreferrer"');
     expect(result.main).toContain("<dt class=\"text-xs text-faint\">Author</dt>");
-    expect(result.main).toContain('href="https://aileron-tech.com" target="_blank" rel="noopener noreferrer"');
-    expect(result.main).toContain("Aileron Technologies");
+    expect(result.main).toContain('href="https://example.com" target="_blank" rel="noopener noreferrer"');
+    expect(result.main).toContain("Example Org");
     // Order: Source -> Homepage -> Author -> Functions
     const sourceIdx = result.main.indexOf(">Source</dt>");
     const homepageIdx = result.main.indexOf(">Homepage</dt>");
@@ -117,14 +117,14 @@ test("overview supports string author formats and blocks non-http(s) URLs", asyn
     const f = fixture();
     (f.ctx.fns.plugins as any).readMetadata = async () => ({
         homepage: "javascript:alert(1)",
-        author: "Aileron Technologies (https://aileron-tech.com)",
+        author: "Example Org (https://example.com)",
     });
     const result = await page(f, "?tab=overview");
     if (result instanceof Response) throw new Error("Unexpected response");
     expect(result.main).not.toContain(">Homepage</dt>");
     expect(result.main).not.toContain("javascript:");
-    expect(result.main).toContain('href="https://aileron-tech.com" target="_blank" rel="noopener noreferrer"');
-    expect(result.main).toContain("Aileron Technologies");
+    expect(result.main).toContain('href="https://example.com" target="_blank" rel="noopener noreferrer"');
+    expect(result.main).toContain("Example Org");
 
     // Plain author name without URL renders escaped text, unsafe author.url falls back to text
     (f.ctx.fns.plugins as any).readMetadata = async () => ({

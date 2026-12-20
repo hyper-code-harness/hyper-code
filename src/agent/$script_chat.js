@@ -5,7 +5,81 @@
     window.__hyperChatControllerInstalled = true;
 
     const STICKY_BOTTOM_PX = 48;
+    const copyTimers = new WeakMap();
+    let lastCopyMessage = '';
     let current = null;
+
+    function navigateToAgent(url) {
+        if (!url) return;
+        if (typeof window.__navGo === 'function') { window.__navGo(url); return; }
+        if (window.htmx?.ajax && document.getElementById('main')) {
+            Promise.resolve(window.htmx.ajax('GET', url, { target: '#main', swap: 'innerHTML', push: 'true' }))
+                .catch(() => { location.href = url; });
+            return;
+        }
+        location.href = url;
+    }
+
+    function extractMessageText(msg) {
+        const foot = msg?.querySelector?.(':scope > .w-msg-foot[data-msg-source]');
+        if (foot && foot.dataset.msgSource) return foot.dataset.msgSource;
+        const copyNode = (msg?.querySelector?.('[data-copy-text]') ?? msg)?.cloneNode(true);
+        if (!copyNode) return '';
+        copyNode.querySelectorAll('[data-no-copy], .w-menu, button').forEach(node => node.remove());
+        return (copyNode.innerText ?? copyNode.textContent ?? '').trim();
+    }
+
+    function legacyCopy(text) {
+        const previousFocus = document.activeElement;
+        const field = Object.assign(document.createElement('textarea'), { value: text });
+        field.setAttribute('readonly', '');
+        field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+        document.body.append(field);
+        field.select();
+        try {
+            return document.execCommand('copy');
+        } catch {
+            return false;
+        } finally {
+            field.remove();
+            previousFocus?.focus?.({ preventScroll: true });
+        }
+    }
+
+    function reportCopy(button, ok) {
+        const tip = button.nextElementSibling;
+        clearTimeout(copyTimers.get(button));
+        button.removeAttribute('data-copied');
+        button.removeAttribute('data-failed');
+        let message = ok ? 'Copied' : 'Copy failed';
+        if (message === lastCopyMessage) message += '\u00A0';
+        lastCopyMessage = message;
+        if (tip) tip.textContent = '';
+        void button.offsetWidth;
+        button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+        requestAnimationFrame(() => { if (tip && button.isConnected) tip.textContent = message; });
+        copyTimers.set(button, setTimeout(() => {
+            button.removeAttribute('data-copied');
+            button.removeAttribute('data-failed');
+            if (tip) tip.textContent = '';
+        }, 2000));
+    }
+
+    async function copyMessage(button, msg) {
+        const text = extractMessageText(msg);
+        if (!text) return;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else if (!legacyCopy(text)) {
+                throw new Error('Copy failed');
+            }
+            reportCopy(button, true);
+        } catch {
+            if (legacyCopy(text)) reportCopy(button, true);
+            else reportCopy(button, false);
+        }
+    }
 
     class ChatController {
         constructor(panel) {
@@ -63,6 +137,7 @@
             // around it: message buttons (Delete message, Delete from here…),
             // their screen-reader labels, icons and tool chips stay out.
             this.messages.addEventListener('copy', event => this.copyClean(event), { signal });
+            this.messages.addEventListener('click', event => this.onMessageClick(event), { signal });
             this.attachButton?.addEventListener('click', () => this.fileInput?.click(), { signal });
             this.fileInput?.addEventListener('change', () => this.renderAttachments(), { signal });
             this.input.addEventListener('paste', event => {
@@ -442,7 +517,193 @@
             event.clipboardData.setData('text/html', html);
         }
 
+        onMessageClick(event) {
+            const copyBtn = event.target.closest?.('button[data-msg-copy]');
+            if (copyBtn && this.messages.contains(copyBtn)) {
+                const msg = copyBtn.closest('.w-msg');
+                if (msg) void copyMessage(copyBtn, msg);
+                return;
+            }
+            const editBtn = event.target.closest?.('button[data-msg-edit]');
+            if (editBtn && this.messages.contains(editBtn)) {
+                const msg = editBtn.closest('.w-msg');
+                if (msg) this.openMessageEditor(msg, editBtn);
+                return;
+            }
+            const branchLink = event.target.closest?.('a[data-msg-branch-nav][href]');
+            if (branchLink && this.messages.contains(branchLink)) {
+                if (branchLink.getAttribute('aria-disabled') === 'true') { event.preventDefault(); return; }
+                if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                navigateToAgent(branchLink.getAttribute('href'));
+            }
+        }
+
+        closeMessageEditor(restoreFocus = false) {
+            if (!this.activeEditor) return;
+            const { msg, form, editBtn, body, foot } = this.activeEditor;
+            this.activeEditor = null;
+            form.remove();
+            if (body) body.hidden = false;
+            if (foot) foot.hidden = false;
+            delete msg.dataset.editing;
+            if (restoreFocus && editBtn?.isConnected) editBtn.focus();
+        }
+
+        openMessageEditor(msg, editBtn) {
+            const forkUrl = editBtn.dataset.forkUrl || '';
+            if (!forkUrl) return;
+            this.closeMessageEditor(false);
+
+            const body = msg.querySelector(':scope > .w-msg-body');
+            const foot = msg.querySelector(':scope > .w-msg-foot');
+            const originalText = extractMessageText(msg);
+            const editId = (msg.id || 'msg') + '-edit-input';
+            const errorId = (msg.id || 'msg') + '-edit-error';
+
+            const form = document.createElement('form');
+            form.className = 'w-msg-editor';
+            form.dataset.msgEditor = '';
+            form.noValidate = true;
+
+            const label = document.createElement('label');
+            label.className = 'sr-only';
+            label.setAttribute('for', editId);
+            label.textContent = 'Edit message';
+
+            const textarea = document.createElement('textarea');
+            textarea.id = editId;
+            textarea.name = 'text';
+            textarea.rows = 2;
+            textarea.required = true;
+            textarea.className = 'w-textarea w-msg-editor-input';
+            textarea.value = originalText;
+
+            const errorEl = document.createElement('p');
+            errorEl.id = errorId;
+            errorEl.className = 'w-msg-editor-error';
+            errorEl.setAttribute('role', 'alert');
+            errorEl.hidden = true;
+
+            const actions = document.createElement('div');
+            actions.className = 'w-msg-editor-actions';
+
+            const hint = document.createElement('span');
+            hint.className = 'w-msg-editor-hint';
+            hint.textContent = '⌘/Ctrl+Enter to save · Esc to cancel';
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'w-btn';
+            cancelBtn.dataset.tone = 'neutral';
+            cancelBtn.dataset.size = 'sm';
+            cancelBtn.dataset.msgEditCancel = '';
+            cancelBtn.textContent = 'Cancel';
+
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'submit';
+            saveBtn.className = 'w-btn';
+            saveBtn.dataset.tone = 'primary';
+            saveBtn.dataset.size = 'sm';
+            saveBtn.dataset.msgEditSave = '';
+            saveBtn.textContent = 'Save & fork';
+
+            actions.append(hint, cancelBtn, saveBtn);
+            form.append(label, textarea, errorEl, actions);
+
+            const fitEditor = () => {
+                if (CSS.supports?.('field-sizing', 'content')) return;
+                textarea.style.height = 'auto';
+                textarea.style.height = textarea.scrollHeight + 'px';
+            };
+            const showError = (message) => {
+                errorEl.textContent = message;
+                errorEl.hidden = false;
+                textarea.setAttribute('aria-invalid', 'true');
+                textarea.setAttribute('aria-describedby', errorId);
+                textarea.focus();
+            };
+            const clearError = () => {
+                if (errorEl.hidden) return;
+                errorEl.textContent = '';
+                errorEl.hidden = true;
+                textarea.removeAttribute('aria-invalid');
+                textarea.removeAttribute('aria-describedby');
+            };
+
+            let submitting = false;
+            textarea.addEventListener('input', () => { clearError(); fitEditor(); });
+            textarea.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    this.closeMessageEditor(true);
+                    return;
+                }
+                if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                    if (event.isComposing || event.keyCode === 229) return;
+                    event.preventDefault();
+                    form.requestSubmit();
+                }
+            });
+            cancelBtn.addEventListener('click', () => this.closeMessageEditor(true));
+            form.addEventListener('submit', async (event) => {
+                event.preventDefault();
+                if (submitting) return;
+                const trimmed = textarea.value.trim();
+                if (!trimmed) { showError('Message cannot be empty'); return; }
+                clearError();
+                submitting = true;
+                saveBtn.disabled = true;
+                cancelBtn.disabled = true;
+                const payload = new FormData();
+                payload.set('text', trimmed);
+                let res = null;
+                try {
+                    res = await fetch(forkUrl, {
+                        method: 'POST',
+                        headers: { ...(window.hyperRpcCsrfHeaders?.() || {}), Accept: 'application/json' },
+                        body: payload,
+                    });
+                } catch {
+                    res = null;
+                }
+                if (!this.alive() || this.activeEditor?.form !== form) return;
+                if (!res?.ok) {
+                    submitting = false;
+                    saveBtn.disabled = false;
+                    cancelBtn.disabled = false;
+                    let message = 'Could not fork message';
+                    try { message = (await res.json()).error || message; } catch {}
+                    showError(message);
+                    return;
+                }
+                let data = null;
+                try { data = await res.json(); } catch {}
+                const targetUrl = data?.url;
+                if (targetUrl) {
+                    this.closeMessageEditor(false);
+                    navigateToAgent(targetUrl);
+                } else {
+                    submitting = false;
+                    saveBtn.disabled = false;
+                    cancelBtn.disabled = false;
+                    showError('Missing forked session URL');
+                }
+            });
+
+            if (body) body.hidden = true;
+            if (foot) foot.hidden = true;
+            msg.dataset.editing = '1';
+            msg.append(form);
+            this.activeEditor = { msg, form, editBtn, body, foot };
+            fitEditor();
+            textarea.focus();
+            textarea.setSelectionRange?.(textarea.value.length, textarea.value.length);
+        }
+
         destroy() {
+            this.closeMessageEditor(false);
             this.mentionBox?.remove();
             this.abort.abort();
         }

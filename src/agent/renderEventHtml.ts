@@ -22,7 +22,9 @@ event: any;
         /** Agent id used by the operation. */
 agentId?: string;
         /** The agent's render session (agent.renderSession), resolved once per page by the caller. */
-renderSession?: Session }): Promise<string> {
+renderSession?: Session;
+        /** Preloaded message branch metadata keyed by messageIdx. */
+branches?: Record<number, types.session.MessageBranch> }): Promise<string> {
 
 // @mentions of known people become chips; a renderer without the mentions module keeps the plain text.
 async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'): Promise<string> {
@@ -48,7 +50,7 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
 
     if (ev.excludedFromLlm) {
         // Collapsed out of the LLM's view after a successful correction — the audit stays visible, dimmed.
-        const inner: string = await (ctx as any).fns.agent.renderEventHtml({ event: { ...ev, excludedFromLlm: false }, agentId, renderSession: opts.renderSession });
+        const inner: string = await (ctx as any).fns.agent.renderEventHtml({ event: { ...ev, excludedFromLlm: false }, agentId, renderSession: opts.renderSession, branches: opts.branches });
         return ctx.fns.w.dim({ body: inner, label: 'outside context' });
     }
 
@@ -99,8 +101,22 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         // Messenger-style author (only when several people share the chat): name inside the bubble, face beside it.
         const author = (ctx as any).fns.auth?.author ? await (ctx as any).fns.auth.author({ userId: ev.actor ?? null }).catch(() => null) : null;
         const avatar = author ? '<span data-author="' + esc(author.id) + '">' + await ctx.fns.w.avatar({ name: author.name, src: author.picture || undefined, size: 24 }) + '</span>' : undefined;
+        const rawIdx = ev.messageIdx ?? ev.idx;
+        const validIdx = rawIdx != null && Number.isInteger(Number(rawIdx)) && Number(rawIdx) >= 0 ? Number(rawIdx) : null;
+        const editUrl = agentId && validIdx != null && !ev.compactContext
+            ? `/agent/${encodeURIComponent(agentId)}/message/${validIdx}/fork`
+            : undefined;
+        const branchInfo = validIdx != null ? opts.branches?.[validIdx] : undefined;
+        const branch = branchInfo && branchInfo.total >= 2
+            ? {
+                current: branchInfo.current,
+                total: branchInfo.total,
+                prevHref: branchInfo.prevAgentId ? `/agent/${encodeURIComponent(branchInfo.prevAgentId)}` : null,
+                nextHref: branchInfo.nextAgentId ? `/agent/${encodeURIComponent(branchInfo.nextAgentId)}` : null,
+            }
+            : undefined;
         // What the message is about (agent.submitMessage caption), e.g. the design element a canvas form was opened on.
-        return ctx.fns.w.message({ role: 'user', id, author: author?.name, avatar, html: ev.text ? await mentionChips(ctx, esc(ev.text), 'dark') : '', ts, trail, attachments, actions, caption: ev.caption || undefined, captionTitle: ev.captionTitle || undefined });
+        return ctx.fns.w.message({ role: 'user', id, author: author?.name, avatar, html: ev.text ? await mentionChips(ctx, esc(ev.text), 'dark') : '', ts, trail, attachments, actions, caption: ev.caption || undefined, captionTitle: ev.captionTitle || undefined, copyText: String(ev.text ?? ''), editUrl, branch });
     }
 
     if (ev.type === "assistant") {
@@ -111,7 +127,7 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         // The one path web and mobile share: Markdown rendered now with the agent's session, snapshot blocks shown
         // from what the answer stored, a respondHtml answer as its own HTML — all sanitized.
         const safe = await ctx.fns.agent.answerHtml({ event: ev, agentId, renderSession: opts.renderSession, interactive: !!agentId });
-        return ctx.fns.w.message({ role: 'agent', id: 'm-' + idx, html: await mentionChips(ctx, safe, 'light'), ts, trail, actions: messageActions(idx, agentId) });
+        return ctx.fns.w.message({ role: 'agent', id: 'm-' + idx, html: await mentionChips(ctx, safe, 'light'), ts, trail, actions: messageActions(idx, agentId), copyText: String(ev.text ?? '') });
     }
     if (ev.type === "thinking") {
         return ctx.fns.w.thinking({ text: String(ev.text ?? ''), seconds: Number(ev.seconds ?? ev.durationSec) || undefined });

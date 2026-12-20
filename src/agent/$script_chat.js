@@ -64,7 +64,7 @@
                 this.hideSelectionPill();
             }, { passive: true, signal });
             this.messages.addEventListener('mousedown', event => {
-                if (event.button === 0 && event.target instanceof Element && event.target.closest('.w-msg') && !event.target.closest('button, a, [data-no-copy]')) {
+                if (event.button === 0 && event.target instanceof Element && !event.target.closest('button, a, input, select, textarea, summary, [role="button"], [data-no-copy]')) {
                     this.selectingInMessages = true;
                     this.hideSelectionPill();
                 }
@@ -74,11 +74,15 @@
                     this.hideSelectionPill();
                 }
             }, { signal });
-            document.addEventListener('mouseup', () => {
+            const finishMessageSelection = () => {
                 if (!this.selectingInMessages) return;
                 this.selectingInMessages = false;
                 this.scheduleSelectionSync();
-            }, { signal });
+            };
+            document.addEventListener('mouseup', finishMessageSelection, { signal });
+            document.addEventListener('dragstart', finishMessageSelection, { signal });
+            document.addEventListener('dragend', finishMessageSelection, { signal });
+            window.addEventListener('blur', finishMessageSelection, { signal });
             document.addEventListener('keyup', event => {
                 if (event.shiftKey || event.key?.startsWith('Arrow')) this.scheduleSelectionSync();
             }, { signal });
@@ -676,7 +680,13 @@
                 window.toast?.({ level: 'error', message });
                 return false;
             }
-            window.hyperCanvas?.refresh?.();
+            let data = null;
+            try { data = await res.json(); } catch {}
+            if (data?.canvasAgentId && data.canvasAgentId !== this.agentId) {
+                try { window.parent?.hyperCanvas?.refresh?.(); } catch {}
+            } else {
+                window.hyperCanvas?.refresh?.();
+            }
             return true;
         }
 
@@ -700,6 +710,7 @@
 
         destroy() {
             cancelAnimationFrame(this.selectionRaf);
+            this.selectingInMessages = false;
             this.hideSelectionPill();
             this.selectionPill?.remove();
             this.selectionPill = null;

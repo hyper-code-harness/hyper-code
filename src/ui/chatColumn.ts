@@ -35,7 +35,10 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const view = await ctx.fns.chat.buildRenderContext({ agentId: id });
     const headerHtml = view ? await ctx.fns.chat.header({ context: view }) : '';
 
-    const sidePrefill = events.some((e: any) => e?.type === "user") ? "" : String(agent.scratchpad?.side?.prefill ?? "");
+    const side = agent.meta?.kind === "side" ? agent.scratchpad?.side : null;
+    const sidePrefill = maxIdx < 0 && events.length === 0 && side?.quote
+        ? ctx.fns.agent.formatQuote({ text: String(side.quote), messageId: side.messageId ? String(side.messageId) : undefined })
+        : "";
 
     // header names THIS agent and holds its controls, nothing more.
     return `

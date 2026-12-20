@@ -21,7 +21,10 @@ export default async function (
     const sideId = body.sideId.trim();
     if (sideId) {
         const existing = (ctx.state as any).agent?.[sideId] ?? await ctx.fns.session.load({ id: sideId });
-        if (!existing || existing.parentId !== parent.id) return Response.json({ error: "side chat not found" }, { status: 404 });
+        const ownerId = existing?.meta?.kind === "side" && typeof (existing.scratchpad as any)?.side?.parentId === "string" && (existing.scratchpad as any).side.parentId.trim()
+            ? String((existing.scratchpad as any).side.parentId).trim()
+            : existing?.parentId;
+        if (!existing || ownerId !== parent.id) return Response.json({ error: "side chat not found" }, { status: 404 });
         const tab = await ctx.fns.canvas.show({
             agentId: parent.id,
             kind: "agent.side",
@@ -29,7 +32,7 @@ export default async function (
             title: existing.title || `Side: ${existing.id}`,
         });
         if (opts.req.headers.get("hx-request") === "true") return new Response(null, { status: 204 });
-        return Response.json({ ok: true, sideAgentId: existing.id, title: existing.title, tabId: tab.id, canvasOpen: true });
+        return Response.json({ ok: true, sideAgentId: existing.id, canvasAgentId: parent.id, title: existing.title, tabId: tab.id, canvasOpen: true });
     }
 
     const out = await ctx.fns.agent.startSide({
@@ -39,8 +42,9 @@ export default async function (
         ...(body.question ? { question: body.question } : {}),
         ...(body.title ? { title: body.title } : {}),
     });
+    const canvasAgentId = String((out.agent.scratchpad as any)?.side?.parentId ?? parent.id);
     if (opts.req.headers.get("hx-request") === "true") return new Response(null, { status: 204 });
-    return Response.json({ ok: true, sideAgentId: out.agent.id, title: out.agent.title, tabId: out.tab.id, canvasOpen: true });
+    return Response.json({ ok: true, sideAgentId: out.agent.id, canvasAgentId, title: out.agent.title, tabId: out.tab.id, canvasOpen: true });
 }
 
 async function readBody(req: Request): Promise<{ quote: string; messageId: string; question: string; title: string; sideId: string }> {

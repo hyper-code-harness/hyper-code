@@ -271,6 +271,57 @@ test.skipIf(!CDP)("selection popover quotes into composer (click + Mod+L) and op
         expect(canvas2.parentMsgCount).toBe(2);
         expect(canvas2.overflow).toBe(false);
 
+        // 7. Regression: selectingInMessages must recover after dragstart and window blur without mouseup,
+        //    and padding mousedown inside #messages suppresses mid-drag selectionchange until finished.
+        await selectPhrase(`#m-${m1.idx} .w-msg-text`, "deterministic sliding window");
+        expect((await pillState()).open).toBe(true);
+
+        // Simulate mousedown on selected text followed by native HTML5 dragstart (no mouseup).
+        await tab.evaluate(`(() => {
+            const target = document.querySelector('#m-${m1.idx} .w-msg-text');
+            target.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+            target.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+        })()`);
+        await Bun.sleep(80);
+        await selectPhrase(`#m-${m1.idx} .w-msg-text`, "Eviction runs before each write.");
+        expect((await pillState()).open).toBe(true);
+
+        // Simulate mousedown on #messages padding (outside .w-msg): suppresses mid-drag selectionchange,
+        // then recovers on window blur (e.g. pointer released over adjacent iframe).
+        await tab.evaluate(`(() => {
+            const messages = document.getElementById('messages');
+            messages.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+        })()`);
+        await selectPhrase(`#m-${m1.idx} .w-msg-text`, "deterministic sliding window");
+        expect((await pillState()).open).toBe(false);
+        await tab.evaluate("window.dispatchEvent(new Event('blur'))");
+        await Bun.sleep(80);
+        expect((await pillState()).open).toBe(true);
+
+        // 8. Regression: header [data-chat-panel] popover auto-closes after clicking a $chatcard_sides row.
+        const panelOpened = await tab.evaluate(`(() => {
+            const panel = document.querySelector('[data-chat-panel]');
+            if (!panel) return false;
+            panel.showPopover();
+            return panel.matches(':popover-open');
+        })()`);
+        expect(panelOpened).toBe(true);
+        let sideRowReady = false;
+        for (let i = 0; i < 60; i++) {
+            sideRowReady = await tab.evaluate(`!!document.querySelector('[data-chat-panel] [data-chat-id="agent.sides"] button[hx-post]')`);
+            if (sideRowReady) break;
+            await Bun.sleep(50);
+        }
+        expect(sideRowReady).toBe(true);
+        await tab.evaluate(`document.querySelector('[data-chat-panel] [data-chat-id="agent.sides"] button[hx-post]').click()`);
+        let panelClosed = false;
+        for (let i = 0; i < 60; i++) {
+            panelClosed = await tab.evaluate(`!document.querySelector('[data-chat-panel]')?.matches(':popover-open')`);
+            if (panelClosed) break;
+            await Bun.sleep(50);
+        }
+        expect(panelClosed).toBe(true);
+
         // Parent DB transcript remains untouched (2 messages), and zero browser console errors occurred.
         expect(await ctx.fns.session.getMessages({ id: agent.id })).toHaveLength(2);
         expect(tab.errors).toEqual([]);

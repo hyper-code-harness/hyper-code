@@ -30,13 +30,17 @@ describe("side chats (POST /agent/:id/side, /side, /btw, $chatcard_sides)", () =
         const parentEvents = await ctx.fns.session.getEvents({ id: parent.id });
         expect(parentEvents).toHaveLength(2);
 
-        // Side child inherits parent context, is hidden from default nav rail and team list, and stores prefill.
+        // Side child inherits parent context, is hidden from default nav rail and team list, and stores quote/messageId without duplicating prefill.
         const side = await ctx.fns.session.load({ id: body.sideAgentId });
         expect(side).not.toBeNull();
         expect(side.parentId).toBe(parent.id);
         expect(side.visibility).toBe("hidden");
         expect(side.meta?.kind).toBe("side");
-        expect(side.scratchpad?.side?.prefill).toBe(`> caching\n> — [#m-${m1.idx}](#m-${m1.idx})\n\n`);
+        expect(side.scratchpad?.side?.quote).toBe("caching");
+        expect(side.scratchpad?.side?.messageId).toBe(`m-${m1.idx}`);
+        expect(side.scratchpad?.side?.prefill).toBeUndefined();
+        const sideColumnHtml = await ctx.fns.ui.chatColumn({ agentId: side.id });
+        expect(sideColumnHtml).toContain(`data-side-prefill="&gt; caching\n&gt; — [#m-${m1.idx}](#m-${m1.idx})\n\n"`);
         const sideFull = await ctx.fns.session.getFullMessages({ id: side.id });
         expect(sideFull.map((m: any) => m.content)).toEqual(["Original question", "Detailed answer about caching."]);
 
@@ -137,5 +141,112 @@ describe("side chats (POST /agent/:id/side, /side, /btw, $chatcard_sides)", () =
         expect(afterPanel).toContain('data-chat-id="agent.sides"');
         expect(afterPanel).toContain("Side chats");
         expect(afterPanel).toContain(side.id);
+    });
+
+    test("caps quote at 16KB without JSONB prefill duplication and never re-injects sidePrefill once maxIdx >= 0", async () => {
+        const ctx: any = await mkTestCtx();
+        const parent = await ctx.fns.agent.start({ model: "mock:test", title: "Prefill parent" });
+        const hugeQuote = "q".repeat(20_000);
+        const { agent: side } = await ctx.fns.agent.startSide({ id: parent.id, quote: hugeQuote, messageId: "m-3" });
+
+        const saved = await ctx.fns.session.load({ id: side.id });
+        expect(saved.scratchpad?.side?.quote).toHaveLength(16_384);
+        expect(saved.scratchpad?.side?.prefill).toBeUndefined();
+
+        // With zero own events (maxIdx < 0), chatColumn derives sidePrefill on demand.
+        const emptyHtml = await ctx.fns.ui.chatColumn({ agentId: side.id });
+        expect(emptyHtml).toContain("data-side-prefill=");
+        expect(emptyHtml).toContain("[#m-3](#m-3)");
+
+        // Even when the tail window (limit 100) has zero `user` events (e.g. a long turn of tool/assistant events),
+        // maxIdx >= 0 prevents stale sidePrefill re-injection.
+        const u0 = await ctx.fns.session.appendMessage({ id: side.id, message: { role: "user", content: "First question" } });
+        await ctx.fns.session.appendEvent({ id: side.id, event: { type: "user", text: "First question", messageIdx: u0.idx } });
+        for (let i = 0; i < 105; i++) {
+            await ctx.fns.session.appendEvent({ id: side.id, event: { type: "assistant", text: `step ${i}` } });
+        }
+        const tailHtml = await ctx.fns.ui.chatColumn({ agentId: side.id });
+        expect(tailHtml).not.toContain("data-side-prefill=");
+
+        // A side chat with only a non-user event (maxIdx === 0, zero user events) also suppresses sidePrefill.
+        const { agent: sideNonUser } = await ctx.fns.agent.startSide({ id: parent.id, quote: "only assistant", messageId: "m-4" });
+        await ctx.fns.session.appendEvent({ id: sideNonUser.id, event: { type: "assistant", text: "note" } });
+        const nonUserHtml = await ctx.fns.ui.chatColumn({ agentId: sideNonUser.id });
+        expect(nonUserHtml).not.toContain("data-side-prefill=");
+    });
+
+    test("side-of-side attaches to root parent canvas and sides list without nesting canvas inside side chat", async () => {
+        const ctx: any = await mkTestCtx();
+        await ctx.fns.procs.http.loadRoutes({});
+
+        const root = await ctx.fns.agent.start({ model: "mock:test", title: "Root chat" });
+        const r0 = await ctx.fns.session.appendMessage({ id: root.id, message: { role: "user", content: "Root turn" } });
+        await ctx.fns.session.appendEvent({ id: root.id, event: { type: "user", text: "Root turn", messageIdx: r0.idx } });
+
+        const { agent: side1 } = await ctx.fns.agent.startSide({ id: root.id, question: "First side question" });
+        const { agent: side2 } = await ctx.fns.agent.startSide({ id: side1.id, quote: "First side", messageId: "m-0" });
+
+        // side2 inherits root + side1 transcript, records root as its host parent, and attaches to root's canvas.
+        const loadedSide2 = await ctx.fns.session.load({ id: side2.id });
+        expect(loadedSide2.scratchpad?.side?.parentId).toBe(root.id);
+        const fullMsgs = await ctx.fns.session.getFullMessages({ id: side2.id });
+        expect(fullMsgs.map((m: any) => m.content)).toEqual(["Root turn", "First side question"]);
+
+        const rootTabs = await ctx.fns.canvas.list({ agentId: root.id });
+        expect(rootTabs.map((t: any) => t.args.sideAgentId)).toContain(side1.id);
+        expect(rootTabs.map((t: any) => t.args.sideAgentId)).toContain(side2.id);
+
+        // side1 itself never opens a nested canvas.
+        const side1Canvas = await ctx.fns.canvas.get({ agentId: side1.id });
+        expect(side1Canvas.open).toBe(false);
+        expect(await ctx.fns.canvas.list({ agentId: side1.id })).toHaveLength(0);
+
+        // root's sides list includes both side1 and side2; side1's sides list is empty.
+        const rootSides = await ctx.fns.agent.sides({ agentId: root.id });
+        expect(rootSides.map((s: any) => s.id)).toContain(side1.id);
+        expect(rootSides.map((s: any) => s.id)).toContain(side2.id);
+        expect(await ctx.fns.agent.sides({ agentId: side1.id })).toHaveLength(0);
+
+        // Reopening side2 from root's $chatcard_sides route succeeds.
+        const reopen = await ctx.fns.procs.http.dispatch({
+            method: "POST",
+            url: `/agent/${root.id}/side`,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ sideId: side2.id }),
+        });
+        expect(reopen.status).toBe(200);
+        expect((await reopen.json()).sideAgentId).toBe(side2.id);
+    });
+
+    test("POST /agent/:id accepts /side and /btw commands over HTTP without modifying parent transcript", async () => {
+        const ctx: any = await mkTestCtx();
+        await ctx.fns.procs.http.loadRoutes({});
+
+        const parent = await ctx.fns.agent.start({ model: "mock:test", title: "HTTP parent" });
+        await ctx.fns.session.appendMessage({ id: parent.id, message: { role: "user", content: "Base context" } });
+
+        const sideRes = await ctx.fns.procs.http.dispatch({
+            method: "POST",
+            url: `/agent/${parent.id}`,
+            headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+            body: new URLSearchParams({ text: "/side HTTP side check" }).toString(),
+        });
+        expect(sideRes.status).toBe(200);
+        const sideJson = await sideRes.json();
+        expect(sideJson.ok).toBe(true);
+        expect(sideJson.messageIdx).toBe(-1);
+        expect(sideJson.sendAt).toBeNull();
+
+        const btwRes = await ctx.fns.procs.http.dispatch({
+            method: "POST",
+            url: `/agent/${parent.id}`,
+            headers: { "content-type": "application/x-www-form-urlencoded", "hx-request": "true" },
+            body: new URLSearchParams({ text: "/btw HTTP btw check" }).toString(),
+        });
+        expect(btwRes.status).toBe(204);
+
+        expect(await ctx.fns.session.getMessages({ id: parent.id })).toHaveLength(1);
+        const sides = await ctx.fns.agent.sides({ agentId: parent.id });
+        expect(sides).toHaveLength(2);
     });
 });

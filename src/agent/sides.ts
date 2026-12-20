@@ -19,7 +19,13 @@ export default async function (
     const rows = (await ctx.fns.procs.db.select({
         sql: `SELECT id, title, model, run_state, scratchpad, created_at, updated_at
               FROM agents
-              WHERE parent_id = ? AND visibility = 'hidden' AND archived_at IS NULL AND meta->>'kind' = 'side'
+              WHERE visibility = 'hidden'
+                AND archived_at IS NULL
+                AND meta->>'kind' = 'side'
+                AND COALESCE(
+                    NULLIF(CASE WHEN visibility = 'hidden' AND meta->>'kind' = 'side' THEN scratchpad::jsonb->'side'->>'parentId' END, ''),
+                    parent_id
+                ) = ?
               ORDER BY created_at DESC`,
         params: [parentId],
     })) as any[];

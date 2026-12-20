@@ -1,12 +1,15 @@
+const MAX_QUOTE_CHARS = 16_384;
+
 /**
  * Creates a hidden side-fork of an agent, opens it in the parent's canvas, and optionally submits a question.
  *
  * The side chat inherits the parent's transcript and model configuration without modifying the parent's
  * messages, events, or run schedule. Because it is stored with `visibility: "hidden"` and `meta.kind = "side"`,
  * it stays out of the main sidebar rail and delegated team list while remaining discoverable through the
- * parent's canvas tabs and `$chatcard_sides` card.
+ * parent's canvas tabs and `$chatcard_sides` card. Triggering a side chat from inside an existing side chat
+ * attaches the new tab to the root parent's canvas so nested side-chat iframes never open recursively.
  * @param opts.id Parent agent identifier.
- * @param opts.quote Optional selected message excerpt to quote in the side chat.
+ * @param opts.quote Optional selected message excerpt to quote in the side chat (capped at 16,384 chars).
  * @param opts.messageId Optional source message id (e.g. `m-12`) for the quote citation.
  * @param opts.question Optional immediate question to submit to the side chat (used by `/side` and `/btw`).
  * @param opts.title Optional explicit title for the side chat and its canvas tab.
@@ -34,7 +37,8 @@ export default async function (
     const parent = (ctx.state as any).agent?.[parentId] ?? await ctx.fns.session.load({ id: parentId });
     if (!parent) throw Object.assign(new Error(`agent not found: ${parentId}`), { code: "not_found" });
 
-    const quote = String(opts.quote ?? "").trim();
+    const hostParent = await resolveHostParent(ctx, parent);
+    const quote = String(opts.quote ?? "").trim().slice(0, MAX_QUOTE_CHARS).trimEnd();
     const messageId = String(opts.messageId ?? "").trim();
     const question = String(opts.question ?? "").trim();
     const formattedQuote = quote ? ctx.fns.agent.formatQuote({ text: quote, messageId: messageId || undefined }) : "";
@@ -45,10 +49,9 @@ export default async function (
     child.scratchpad = {
         ...(child.scratchpad ?? {}),
         side: {
-            parentId: parent.id,
+            parentId: hostParent.id,
             ...(quote ? { quote } : {}),
             ...(messageId ? { messageId } : {}),
-            ...(!question && formattedQuote ? { prefill: formattedQuote } : {}),
             createdAt: Date.now(),
         },
     };
@@ -64,13 +67,21 @@ export default async function (
     }
 
     const tab = await ctx.fns.canvas.show({
-        agentId: parent.id,
+        agentId: hostParent.id,
         kind: "agent.side",
         args: { sideAgentId: child.id },
         title,
     });
 
     return { agent: child, tab };
+}
+
+async function resolveHostParent(ctx: Context, parent: types.agent.Agent): Promise<types.agent.Agent> {
+    if (parent.meta?.kind !== "side") return parent;
+    const rootId = String((parent.scratchpad as any)?.side?.parentId ?? "").trim();
+    if (!rootId || rootId === parent.id) return parent;
+    const root = (ctx.state as any).agent?.[rootId] ?? await ctx.fns.session.load({ id: rootId });
+    return root ?? parent;
 }
 
 function buildSideTitle(explicit: string | undefined, question: string, quote: string, fallback: string): string {

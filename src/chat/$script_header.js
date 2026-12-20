@@ -19,10 +19,16 @@
         const row = event.target.closest?.('[data-chat-panel] [hx-popup]');
         if (row) row.closest('[data-chat-panel]')?.hidePopover?.();
     }, true);
-    // Saved prompt inject: the answer replaced its opener; close the panel the form sits in.
+    // Saved prompt inject and panel POST buttons (e.g. $chatcard_sides): close the panel once the request succeeds.
     document.addEventListener('htmx:after:request', (event) => {
-        const form = event.target;
-        if (!(form instanceof HTMLFormElement) || form.dataset.form !== 'status-line') return;
-        if ((event.detail?.ctx?.response?.status ?? 0) < 400) form.closest('[popover]')?.hidePopover?.();
+        const status = event.detail?.ctx?.response?.status ?? 0;
+        if (!(status >= 200 && status < 400)) return;
+        const source = event.detail?.ctx?.sourceElement ?? event.target;
+        if (source instanceof HTMLFormElement && source.dataset.form === 'status-line') {
+            source.closest('[popover]')?.hidePopover?.();
+            return;
+        }
+        const postButton = source instanceof Element ? source.closest('[data-chat-panel] button[hx-post]') : null;
+        if (postButton) postButton.closest('[data-chat-panel]')?.hidePopover?.();
     });
 })();

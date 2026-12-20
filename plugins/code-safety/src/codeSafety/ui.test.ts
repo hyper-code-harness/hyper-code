@@ -2008,6 +2008,9 @@ describe("3D Surfaces & Layers Map routes and UI", () => {
         expect(html).toContain('title="Wingbox 3D Surfaces and Layers Map"');
         expect(html).toContain('loading="lazy"');
         expect(html).toContain(`/codeSafety/map?workspace=${encodeURIComponent(ws)}`);
+        expect(html).toMatch(/<iframe class="cs-map-frame" src="\/codeSafety\/map\?workspace=[^"]*&amp;theme=auto&amp;embed=1&amp;v=\d+" data-cs-map-frame /);
+        expect(html).toMatch(/data-action="open-map-fullscreen" href="\/codeSafety\/map\?workspace=[^"&]*"/);
+        expect(html).toContain('<script src="/codeSafety/map.js" defer></script>');
         expect(html).toContain("Rebuild Map");
         expect(html).toContain("Open fullscreen");
         expect(html).toContain('target="_blank"');
@@ -2092,7 +2095,11 @@ describe("3D Surfaces & Layers Map routes and UI", () => {
         expect(pageWithMap.main).not.toMatch(/data-view="overview"[^>]*aria-current="page"/);
         expect(pageWithMap.main).not.toContain('role="tablist"');
         expect(pageWithMap.main).toContain('<iframe class="cs-map-frame"');
-        expect(pageWithMap.main).toContain(`src="/codeSafety/map?workspace=${encodeURIComponent(ws)}"`);
+        expect(pageWithMap.main).toContain(`src="/codeSafety/map?workspace=${encodeURIComponent(ws)}&amp;theme=auto&amp;embed=1"`);
+        expect(pageWithMap.main).toContain("data-cs-map-frame");
+        expect(pageWithMap.main).toMatch(/data-action="open-map-fullscreen" href="\/codeSafety\/map\?workspace=[^"&]*"/);
+        expect(pageWithMap.main).not.toMatch(/data-action="open-map-fullscreen"[^>]*embed=1/);
+        expect(pageWithMap.main).toContain('<script src="/codeSafety/map.js" defer></script>');
         expect(pageWithMap.main).toContain('title="Wingbox 3D Surfaces and Layers Map"');
         expect(pageWithMap.main).toContain('loading="lazy"');
         expect(pageWithMap.main).toContain("Open fullscreen");
@@ -2179,6 +2186,24 @@ describe("Impact target autocomplete and disambiguation", () => {
         expect(scriptSrc).toContain("maxBlockSize");
         const built = await Bun.build({
             entrypoints: [join(import.meta.dir, "$script_targets.js")],
+            target: "browser",
+            format: "iife",
+        });
+        expect(built.success).toBe(true);
+    });
+
+    test("$script_map.js posts wingbox:theme to iframe[data-cs-map-frame] on load and live Hyper theme changes without reloading", async () => {
+        const scriptSrc = readFileSync(join(import.meta.dir, "$script_map.js"), "utf8");
+        expect(scriptSrc).toContain("iframe[data-cs-map-frame]");
+        expect(scriptSrc).toContain("wingbox:theme");
+        expect(scriptSrc).toContain("postMessage({ type: MESSAGE_TYPE, theme }, window.location.origin)");
+        expect(scriptSrc).toContain("MutationObserver");
+        expect(scriptSrc).toContain('attributeFilter: ["data-theme", "class"]');
+        expect(scriptSrc).toContain("prefers-color-scheme: dark");
+        expect(scriptSrc).toContain('"storage"');
+        expect(scriptSrc).toContain("htmx:afterSwap");
+        const built = await Bun.build({
+            entrypoints: [join(import.meta.dir, "$script_map.js")],
             target: "browser",
             format: "iife",
         });

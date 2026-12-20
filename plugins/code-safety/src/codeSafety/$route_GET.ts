@@ -481,6 +481,8 @@ function renderMapViewer(
     const mapUrl = workspace
         ? `/codeSafety/map?workspace=${encodeURIComponent(workspace)}`
         : "/codeSafety/map";
+    // Embedded frame: compact Wingbox UI (embed=1) with Hyper's theme (auto until the theme script syncs it).
+    const mapFrameUrl = `${mapUrl}${workspace ? "&" : "?"}theme=auto&embed=1`;
     const busyIndicator = `<span id="code-safety-map-busy" class="htmx-indicator" aria-live="polite">${w.spinner({ size: 16 })}</span>`;
 
     if (hasMap) {
@@ -506,7 +508,7 @@ function renderMapViewer(
             title: "3D Surfaces & Layers Map",
             icon: "cube",
             actions: `<div class="cs-map-toolbar">${busyIndicator}${rebuildBtn}${fullscreenLink}</div>`,
-            body: `<div class="cs-map-frame-wrap"><iframe class="cs-map-frame" src="${esc(mapUrl)}" title="Wingbox 3D Surfaces and Layers Map" loading="lazy"></iframe></div>`,
+            body: `<div class="cs-map-frame-wrap"><iframe class="cs-map-frame" src="${esc(mapFrameUrl)}" data-cs-map-frame title="Wingbox 3D Surfaces and Layers Map" loading="lazy"></iframe></div><script src="/codeSafety/map.js" defer></script>`,
         });
         return `<div id="code-safety-map-viewer">${card}</div>`;
     }

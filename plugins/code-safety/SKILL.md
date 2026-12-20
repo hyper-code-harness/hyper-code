@@ -22,6 +22,7 @@ Integrates the local [Wingbox](https://wingbox.dev) CLI with Hyper for determini
 5. **Track and investigate findings** with `codeSafety.createIssue(...)` (deduplicated Hyper Issues) and `codeSafety.investigate(...)` (launches a workspace-scoped Hyper agent with a concrete remediation prompt).
 6. **Toggle write guarding** with `codeSafety.toggleGuard({ enabled? })` (`codeSafety.guardWrites`, default `false`), controlling pre-write checks and `agent.promptAugment` guidance.
 7. **Inspect and build the 3D Surfaces & Layers Map** on `/codeSafety?view=map` (served offline from `<workspace>/.wingbox/map.html` via `GET /codeSafety/map?workspace=...` and built/refreshed on demand via `POST /codeSafety/map` or `codeSafety.buildMap({ workspace? })`).
+   The embedded frame loads `/codeSafety/map?workspace=...&theme=auto&embed=1` (compact Wingbox UI) and follows Hyper's light/dark theme live through `postMessage({ type: "wingbox:theme", theme })` without reloading; "Open fullscreen" omits `embed=1` for the full UI.
 
 ## Safety Boundaries
 

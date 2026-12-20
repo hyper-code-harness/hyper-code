@@ -67,7 +67,7 @@ export default async function (
     }
 
     const mapBaseUrl = `/codeSafety/map?workspace=${encodeURIComponent(workspace)}`;
-    const mapFrameSrc = `${mapBaseUrl}&v=${Date.now()}`;
+    const mapFrameSrc = `${mapBaseUrl}&theme=auto&embed=1&v=${Date.now()}`;
     const busyIndicator = `<span id="code-safety-map-busy" class="htmx-indicator" aria-live="polite">${w.spinner({ size: 16 })}</span>`;
 
     const buildButton = w.button({
@@ -107,7 +107,7 @@ export default async function (
         : "";
 
     const viewerContent = result.hasMap
-        ? `<div class="cs-map-frame-wrap"><iframe class="cs-map-frame" src="${esc(mapFrameSrc)}" title="Wingbox 3D Surfaces and Layers Map" loading="lazy"></iframe></div>`
+        ? `<div class="cs-map-frame-wrap"><iframe class="cs-map-frame" src="${esc(mapFrameSrc)}" data-cs-map-frame title="Wingbox 3D Surfaces and Layers Map" loading="lazy"></iframe></div><script src="/codeSafety/map.js" defer></script>`
         : !result.ok
             ? ""
             : w.empty({

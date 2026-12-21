@@ -123,9 +123,14 @@
         }
         if (item.dataset.action === 'copy-text') {
             const host = owner.get(menu);
-            const text = (host?.querySelector('[data-copy-text]') ?? host)?.cloneNode(true);
-            text?.querySelectorAll('[data-no-copy], .w-menu, button').forEach(n => n.remove());
-            navigator.clipboard?.writeText((text?.innerText ?? '').trim()).catch(() => {});
+            const raw = host?.querySelector(':scope > .w-msg-foot[data-msg-source]')?.dataset.msgSource;
+            if (raw) {
+                navigator.clipboard?.writeText(raw).catch(() => {});
+            } else {
+                const text = (host?.querySelector('[data-copy-text]') ?? host)?.cloneNode(true);
+                text?.querySelectorAll('[data-no-copy], .w-menu, button').forEach(n => n.remove());
+                navigator.clipboard?.writeText((text?.innerText ?? '').trim()).catch(() => {});
+            }
         }
         // A delete then shows its confirm dialog; the menu closes either way.
         setTimeout(() => menu.matches(':popover-open') && menu.hidePopover(), 0);

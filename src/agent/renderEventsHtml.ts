@@ -102,10 +102,15 @@ export default async function (
         : "";
     // One render session for the page: the agent's, so its answers' blocks read its workspace (one SELECT, not one per answer).
     const renderSession = events.some((e: any) => e?.type === "assistant" && !e.terminal) ? await ctx.fns.agent.renderSession({ agentId }) : undefined;
+    // One branch lookup for the page: maps messageIdx -> sibling branch switcher state.
+    const hasUserMessages = events.some((e: any) => e?.type === "user");
+    const branches = agentId && hasUserMessages && (ctx.fns as any).session?.messageBranches
+        ? await ctx.fns.session.messageBranches({ agentId }).catch(() => undefined)
+        : undefined;
     return closePrev + (await Promise.all(parts.map(async (part, i) => {
         if (part.kind === "event") {
             try {
-                return await ctx.fns.agent.renderEventHtml({ event: part.event, agentId, renderSession });
+                return await ctx.fns.agent.renderEventHtml({ event: part.event, agentId, renderSession, branches });
             } catch (error: any) {
                 return failed(part.event?.idx, error);
             }

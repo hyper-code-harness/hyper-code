@@ -128,7 +128,7 @@ bun script/repl.ts -f /tmp/play.js                     # from file; stdin works 
 
 ## Testing discipline
 
-- `bun run test` (fast tests) and `bunx tsc --noEmit` must both be clean; run `bun run test:all` before a push or deploy.
+- `bun run test` (fast tests) and `bunx tsgo --noEmit` must both be clean; run `bun run test:all` before a push or deploy.
 - **Test kinds — the kind is in the file name** (listed by `script/test.ts`, run from the Tests page `/code/tests` with a tab per kind; each kind keeps its own report `.runtime/test-report-<kind>.xml`):
 
   | file | kind | may touch | run |

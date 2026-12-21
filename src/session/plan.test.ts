@@ -25,7 +25,7 @@ describe("session plan", () => {
     test("rejects duplicate ids", async () => {
         const ctx: any = await mkTestCtx();
         const agent = await ctx.fns.agent.start({ model: "mock:test" });
-        expect(ctx.fns.session.plan({ agent, tasks: [
+        await expect(ctx.fns.session.plan({ agent, tasks: [
             { id: "x", title: "One" }, { id: "x", title: "Two" },
         ] })).rejects.toThrow("duplicate task id");
     });
@@ -36,7 +36,7 @@ describe("session plan", () => {
         await ctx.fns.session.plan({ agent, tasks: [
             { id: "a", title: "A" }, { id: "b", title: "B" },
         ] });
-        expect(ctx.fns.session.done({ agent, id: "b" })).rejects.toThrow('task "b" is not active');
+        await expect(ctx.fns.session.done({ agent, id: "b" })).rejects.toThrow('task "b" is not active');
         const loaded = await ctx.fns.session.load({ id: agent.id });
         expect(loaded.scratchpad.plan.tasks.map((task: any) => task.status)).toEqual(["active", "pending"]);
     });

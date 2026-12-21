@@ -24,9 +24,9 @@ test("write refuses a stale or missing baseVersion and accepts the current one",
     const ctx = await mk();
     const path = `${rel}/v.mindmap.ts`;
     const v1 = (await ctx.fns.mindmapper.write({ path, root: { text: "one", children: [] } })).version;
-    expect(ctx.fns.mindmapper.write({ path, root: { text: "x", children: [] } })).rejects.toThrow(/changed since/);
+    await expect(ctx.fns.mindmapper.write({ path, root: { text: "x", children: [] } })).rejects.toThrow(/changed since/);
     const v2 = (await ctx.fns.mindmapper.write({ path, root: { text: "two", children: [] }, baseVersion: v1 })).version;
-    expect(ctx.fns.mindmapper.write({ path, root: { text: "x", children: [] }, baseVersion: v1 })).rejects.toThrow(/changed since/);
+    await expect(ctx.fns.mindmapper.write({ path, root: { text: "x", children: [] }, baseVersion: v1 })).rejects.toThrow(/changed since/);
     expect((await ctx.fns.mindmapper.load({ path })).version).toBe(v2);
     await rm(proj, { recursive: true, force: true });
 });
@@ -34,16 +34,16 @@ test("write refuses a stale or missing baseVersion and accepts the current one",
 test("paths stay inside the project: no escapes, dotfiles, code roots, symlinks out or wrong extensions", async () => {
     const ctx = await mk();
     const f = ctx.fns.mindmapper.file;
-    expect(f({ path: "../x.mindmap.ts" })).rejects.toThrow(/outside/);
-    expect(f({ path: "docs/x.md" })).rejects.toThrow(/\.mindmap\.ts/);
-    expect(f({ path: "src/x.mindmap.ts" })).rejects.toThrow(/code root/);
-    expect(f({ path: "../.env", kind: "doc", base: `${proj}/docs/m.mindmap.ts` })).rejects.toThrow();
-    expect(f({ path: ".env.md", kind: "doc" })).rejects.toThrow(/hidden/);
-    expect(f({ path: "x.ts", kind: "doc" })).rejects.toThrow(/\.md or \.html/);
+    await expect(f({ path: "../x.mindmap.ts" })).rejects.toThrow(/outside/);
+    await expect(f({ path: "docs/x.md" })).rejects.toThrow(/\.mindmap\.ts/);
+    await expect(f({ path: "src/x.mindmap.ts" })).rejects.toThrow(/code root/);
+    await expect(f({ path: "../.env", kind: "doc", base: `${proj}/docs/m.mindmap.ts` })).rejects.toThrow();
+    await expect(f({ path: ".env.md", kind: "doc" })).rejects.toThrow(/hidden/);
+    await expect(f({ path: "x.ts", kind: "doc" })).rejects.toThrow(/\.md or \.html/);
     expect((await f({ path: "architecture.md#queue", kind: "doc", base: `${proj}/docs/m.mindmap.ts` })).rel).toBe("docs/architecture.md");
     await mkdir(`${proj}/${rel}`, { recursive: true });
     await symlink("/tmp", `${proj}/${rel}/out`);
-    expect(f({ path: `${rel}/out/x.mindmap.ts` })).rejects.toThrow(/outside/);
+    await expect(f({ path: `${rel}/out/x.mindmap.ts` })).rejects.toThrow(/outside/);
     await rm(proj, { recursive: true, force: true });
 });
 
@@ -72,7 +72,7 @@ test("article links open in the popup, relative images go through the asset rout
     expect(a.html).not.toContain("x.ts");
     expect(a.html).toContain(`src="/mindmapper/asset?path=${encodeURIComponent("maps/sub/img/p.png")}"`);
     expect(a.html).not.toContain("x.png");
-    expect(ctx.fns.mindmapper.file({ path: "maps/sub/a.md", kind: "image" })).rejects.toThrow(/image/);
+    await expect(ctx.fns.mindmapper.file({ path: "maps/sub/a.md", kind: "image" })).rejects.toThrow(/image/);
     await Bun.write(`${proj}/src/hidden.mindmap.ts`, "x");
     await Bun.write(`${proj}/.git/h.mindmap.ts`, "x");
     expect((await ctx.fns.mindmapper.list({})).map((r: any) => r.path)).toEqual(["maps/m.mindmap.ts"]);

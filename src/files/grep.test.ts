@@ -66,7 +66,7 @@ describe('files.grep', () => {
 
     test('a broken regex is reported, not swallowed', async () => {
         const ctx = await at();
-        expect(ctx.fns.files.grep({ pattern: '(unclosed', path: 'src' })).rejects.toThrow();
+        await expect(ctx.fns.files.grep({ pattern: '(unclosed', path: 'src' })).rejects.toThrow();
     });
 });
 

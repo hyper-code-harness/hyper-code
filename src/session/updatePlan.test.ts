@@ -38,15 +38,15 @@ describe("session.updatePlan", () => {
         const agent = await ctx.fns.agent.start({ model: "mock:test" });
         await ctx.fns.session.plan({ agent, tasks: [{ id: "a", title: "A" }, { id: "b", title: "B" }, { id: "c", title: "C" }] });
         await ctx.fns.session.done({ agent, id: "a" });
-        expect(ctx.fns.session.updatePlan({ agent, tasks: [{ id: "b", title: "B" }, { id: "c", title: "C" }] })).rejects.toThrow("cannot be removed");
-        expect(ctx.fns.session.updatePlan({ agent, tasks: [{ id: "b", title: "B" }, { id: "a", title: "A" }, { id: "c", title: "C" }] })).rejects.toThrow("cannot be reordered");
+        await expect(ctx.fns.session.updatePlan({ agent, tasks: [{ id: "b", title: "B" }, { id: "c", title: "C" }] })).rejects.toThrow("cannot be removed");
+        await expect(ctx.fns.session.updatePlan({ agent, tasks: [{ id: "b", title: "B" }, { id: "a", title: "A" }, { id: "c", title: "C" }] })).rejects.toThrow("cannot be reordered");
     });
 
     test("rejects duplicate IDs and new tasks before fixed history", async () => {
         const ctx: any = await mkTestCtx();
         const agent = await ctx.fns.agent.start({ model: "mock:test" });
         await ctx.fns.session.plan({ agent, tasks: [{ id: "a", title: "A" }] });
-        expect(ctx.fns.session.updatePlan({ agent, tasks: [{ id: "a", title: "A" }, { id: "a", title: "Again" }] })).rejects.toThrow("duplicate task id");
-        expect(ctx.fns.session.updatePlan({ agent, tasks: [{ id: "new", title: "New" }, { id: "a", title: "A" }] })).rejects.toThrow("pending tasks must follow");
+        await expect(ctx.fns.session.updatePlan({ agent, tasks: [{ id: "a", title: "A" }, { id: "a", title: "Again" }] })).rejects.toThrow("duplicate task id");
+        await expect(ctx.fns.session.updatePlan({ agent, tasks: [{ id: "new", title: "New" }, { id: "a", title: "A" }] })).rejects.toThrow("pending tasks must follow");
     });
 });

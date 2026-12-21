@@ -2,8 +2,6 @@ type Model = Parameters<Context["fns"]["agent"]["statusBarDraw"]>[0];
 type Opts = {
     /** Chat whose run status is drawn. */
     agentId: string;
-    /** Token usage of the last answer, when the caller already has it; not shown. */
-    initialUsage?: any;
     /** Which piece to draw: the status region or the composer's stop control. @default "status" */
     part?: "status" | "stop";
     /** Current time in ms since epoch — every duration is counted to it. @default Date.now() */
@@ -21,7 +19,6 @@ type Opts = {
  * of that model; with `onlyModel: true` it returns the model itself. A normal run says nothing here. Served by
  * GET /agent/:id/statusbar.
  * @param opts.agentId Chat whose run status is drawn.
- * @param opts.initialUsage Token usage of the last answer, when the caller already has it; not shown.
  * @param opts.part Which piece to draw: the status region or the composer's stop control. @default "status"
  * @param opts.now Current time in ms since epoch — every duration is counted to it. @default Date.now()
  * @param opts.onlyModel Return the model instead of drawing it. @default false
@@ -33,8 +30,7 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
     return opts.onlyModel ? model : ctx.fns.agent.statusBarDraw(model);
 
     async function read(): Promise<Model> {
-        const { agentId, initialUsage } = opts;
-        let usage = initialUsage;
+        const { agentId } = opts;
         const now = opts.now ?? Date.now();
         const row = ((await ctx.fns.procs.db.select({
             sql: 'SELECT run_state, run_started_at, next_run_at, last_processed_msg_idx, last_error, scratchpad FROM agents WHERE id = ?',
@@ -43,13 +39,6 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         let parked: any = null;
         try { parked = JSON.parse(String(row?.scratchpad ?? '{}'))?.parked ?? null; } catch { parked = null; }
 
-        if (!usage) {
-            const lastEvent = ((await ctx.fns.procs.db.select({
-                sql: 'SELECT payload FROM events WHERE agent_id = ? AND type = \'assistant\' ORDER BY idx DESC LIMIT 1',
-                params: [agentId],
-            })) as any[])[0];
-            usage = lastEvent ? JSON.parse(lastEvent.payload).usage : null;
-        }
         const running = row?.run_state === 'running';
         const busy = running || !!row?.next_run_at;
         if (opts.part === 'stop') return { agentId, part: 'stop', busy };
@@ -59,15 +48,19 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         let badge: { text: string; tone: types.w.Tone; tip: string } | undefined;
         if (running) {
             const elapsedMs = now - Number(row.run_started_at ?? now);
-            const lastEv = ((await ctx.fns.procs.db.select({
-                sql: 'SELECT MAX(ts) AS t FROM events WHERE agent_id = ?',
-                params: [agentId],
-            })) as any[])[0];
+            const [lastEvRows, toolRows] = await Promise.all([
+                ctx.fns.procs.db.select({
+                    sql: 'SELECT MAX(ts) AS t FROM events WHERE agent_id = ?',
+                    params: [agentId],
+                }) as Promise<any[]>,
+                ctx.fns.procs.db.select({
+                    sql: `SELECT count(*)::int AS n FROM events WHERE agent_id = ? AND type = 'tool_call' AND ts >= ?`,
+                    params: [agentId, Number(row.run_started_at ?? now)],
+                }) as Promise<any[]>,
+            ]);
+            const lastEv = lastEvRows[0];
             const quiet = lastEv?.t ? Math.round((now - Number(lastEv.t)) / 1000) : null;
-            const tools = Number(((await ctx.fns.procs.db.select({
-                sql: `SELECT count(*)::int AS n FROM events WHERE agent_id = ? AND type = 'tool_call' AND ts >= ?`,
-                params: [agentId, Number(row.run_started_at ?? now)],
-            })) as any[])[0]?.n ?? 0);
+            const tools = Number(toolRows[0]?.n ?? 0);
             // Over a minute without a single event is worth a look: the run may be stuck on a slow model or a tool.
             if (quiet != null && quiet > 60) badge = { text: `quiet ${shortDuration(quiet * 1000)}`, tone: 'warning', tip: `running ${shortDuration(elapsedMs)} · ${tools} tool call${tools === 1 ? '' : 's'}${quiet != null ? ` · last event ${quiet}s ago` : ''}` };
         } else if (row?.next_run_at) {

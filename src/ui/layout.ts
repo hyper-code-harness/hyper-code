@@ -199,6 +199,26 @@ html[data-dock-mode="dot"] #main:not(:has(> [data-page="agent"])) { padding-left
   margin-left: auto !important;
   margin-right: auto !important;
 }
+/* Skip layout and paint for off-screen transcript rows while preserving Cmd+F and accessibility.
+   Exempt the newest bottom rows in the initial fold (:nth-last-child(-n+6), including #msg-tail)
+   so above-the-fold messages render without visibility-boundary overhead, and exempt hovered or
+   focused rows so tooltips and overhanging hover action bars are never clipped by paint containment.
+   The auto keyword remembers each row's measured block size after scrolling so the scrollbar stays stable. */
+#messages > :is(.w-msg, .chat-tools, .w-note, .w-thinking):not(:nth-last-child(-n+6)):not(:hover):not(:focus-within) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 6rem;
+}
+#messages > .w-msg[data-role="user"]:not(:nth-last-child(-n+6)):not(:hover):not(:focus-within) {
+  contain-intrinsic-block-size: auto 3rem;
+}
+#messages > :is(.chat-tools, .w-note, .w-thinking):not(:nth-last-child(-n+6)):not(:hover):not(:focus-within) {
+  contain-intrinsic-block-size: auto 2rem;
+}
+@supports not (content-visibility: auto) {
+  #messages > :is(.w-msg, .chat-tools, .w-note, .w-thinking):not(:nth-last-child(-n+6)):not(:hover):not(:focus-within) {
+    contain: layout style paint;
+  }
+}
 
 
 
@@ -361,7 +381,7 @@ ${opts.headExtra ?? ""}
   <!-- This container owns no navigation attributes: live descendants must
        always target themselves, while navigation is handled by the global menu. -->
   <section id="page-view" class="flex min-w-0 flex-1 flex-col bg-base-100">
-    <main id="main" hx-history-elt class="min-h-0 min-w-0 flex flex-1 flex-col overflow-y-auto">${opts.main}</main>
+    <main id="main" hx-history-elt hx-sync="this:replace" class="min-h-0 min-w-0 flex flex-1 flex-col overflow-y-auto">${opts.main}</main>
   </section>
 </div>
 ${embedded ? "" : `<dialog id="app-popup" class="m-auto max-h-[85vh] w-[min(48rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-ui-border bg-base-100 p-0 text-base-content shadow-2xl backdrop:bg-black/40 backdrop:backdrop-blur-[1px]">

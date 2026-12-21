@@ -45,14 +45,24 @@ export default async function (
     // after its last row (the one holding turn.lastToolIdx).
     const hasRows = continueRun.length > 0 || parts.some(p => p.kind === "tools") || !!opts.live;
     const firstIdx = Number(continueRun[0]?.idx ?? events.find(e => e?.idx != null)?.idx ?? Number.MAX_SAFE_INTEGER);
-    const turnRows = hasRows ? ((await ctx.fns.procs.db.select({
-        sql: "SELECT idx, payload FROM events WHERE agent_id = ? AND type = 'turn' AND idx < ? ORDER BY idx DESC LIMIT 2",
-        params: [agentId, opts.live ? 2_147_483_647 : Math.min(firstIdx, 2_147_483_647)],
-    })) as any[]).map(r => ({ ...(typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload), idx: Number(r.idx) })) : [];
+    const liveStreaming = !!(ctx.state as any)?.agent?.[agentId]?.isStreaming;
+    const needsRenderSession = events.some((e: any) => e?.type === "assistant" && !e.terminal);
+    const [rawTurnRows, runningRows, renderSession] = await Promise.all([
+        hasRows
+            ? ctx.fns.procs.db.select({
+                sql: "SELECT idx, payload FROM events WHERE agent_id = ? AND type = 'turn' AND idx < ? ORDER BY idx DESC LIMIT 2",
+                params: [agentId, opts.live ? 2_147_483_647 : Math.min(firstIdx, 2_147_483_647)],
+            }) as Promise<any[]>
+            : Promise.resolve([] as any[]),
+        opts.live && !liveStreaming
+            ? ctx.fns.procs.db.select({ sql: "SELECT 1 FROM agents WHERE id = ? AND run_state = 'running'", params: [agentId] }) as Promise<any[]>
+            : Promise.resolve([] as any[]),
+        // One render session for the page: the agent's, so its answers' blocks read its workspace (one SELECT, not one per answer).
+        needsRenderSession ? ctx.fns.agent.renderSession({ agentId }) : Promise.resolve(undefined),
+    ]);
+    const turnRows = rawTurnRows.map(r => ({ ...(typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload), idx: Number(r.idx) }));
     const before = turnRows.find(t => t.idx < firstIdx);
-    const running = opts.live
-        && (!!(ctx.state as any).agent?.[agentId]?.isStreaming
-            || ((await ctx.fns.procs.db.select({ sql: "SELECT 1 FROM agents WHERE id = ? AND run_state = 'running'", params: [agentId] })) as any[]).length > 0);
+    const running = !!opts.live && (liveStreaming || runningRows.length > 0);
     const since = (turn: any) => running && turn && !turn.endedAt && turn.durationMs == null ? Number(turn.startedAt) || undefined : undefined;
     const doneMs = (turn: any, run: any[]) => turn?.endedAt && run.some(e => Number(e?.idx) === Number(turn.lastToolIdx))
         ? Math.max(0, Number(turn.endedAt) - Number(turn.startedAt))
@@ -100,8 +110,6 @@ export default async function (
             return run.length ? ctx.fns.agent.renderToolRun({ agentId, events: run, oob: true, elapsedMs: doneMs(closed, run) }) : "";
         })().catch(() => "")
         : "";
-    // One render session for the page: the agent's, so its answers' blocks read its workspace (one SELECT, not one per answer).
-    const renderSession = events.some((e: any) => e?.type === "assistant" && !e.terminal) ? await ctx.fns.agent.renderSession({ agentId }) : undefined;
     return closePrev + (await Promise.all(parts.map(async (part, i) => {
         if (part.kind === "event") {
             try {

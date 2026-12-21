@@ -4,6 +4,8 @@ type Opts = {
     agentId: string;
     /** Return the model instead of drawing it — a test reads the parts, not the HTML (docs/draw-functions.md). @default false */
     onlyModel?: boolean;
+    /** Pre-built chat render context (skips re-running chat.buildRenderContext when ui.chatColumn already built it). */
+    context?: types.chat.RenderContext | null;
 };
 
 /**
@@ -24,7 +26,7 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
     return opts.onlyModel ? model : model ? await ctx.fns.chat.composerDraw(model) : "";
 
     async function tools(): Promise<string[]> {
-        const context = await ctx.fns.chat.buildRenderContext({ agentId: String(opts.agentId ?? "") });
+        const context = opts.context !== undefined ? opts.context : await ctx.fns.chat.buildRenderContext({ agentId: String(opts.agentId ?? "") });
         return context ? await ctx.fns.chat.renderParts({ kind: "tool", context }) : [];
     }
 
@@ -34,20 +36,29 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         // No chips means no such agent: there is no box to draw.
         const chip = await ctx.fns.chat.modelChip(part);
         if (!chip) return null;
-        // The prompt inject is not a model yet: its trigger and popover come as markup (chat.promptInject).
-        const inject = await ctx.fns.chat.promptInject({ agentId });
+        const [inject, goal, plan, team, jobs, ring, stop, toolList] = await Promise.all([
+            // The prompt inject is not a model yet: its trigger and popover come as markup (chat.promptInject).
+            ctx.fns.chat.promptInject({ agentId }),
+            ctx.fns.agent.goalBadge(part),
+            ctx.fns.agent.planBadge(part),
+            ctx.fns.agent.teamBadge(part),
+            ctx.fns.jobs.badge(part),
+            ctx.fns.chat.contextRing(part),
+            ctx.fns.agent.renderStatusBar({ ...part, part: "stop" }),
+            // Plugin tools before send ($chattool_ files, e.g. dictation's microphone), each already drawn.
+            tools(),
+        ]);
         return {
             agentId, chip,
-            goal: await ctx.fns.agent.goalBadge(part),
-            plan: await ctx.fns.agent.planBadge(part),
-            team: await ctx.fns.agent.teamBadge(part),
-            jobs: await ctx.fns.jobs.badge(part),
-            ring: await ctx.fns.chat.contextRing(part),
-            stop: await ctx.fns.agent.renderStatusBar({ ...part, part: "stop" }),
+            goal,
+            plan,
+            team,
+            jobs,
+            ring,
+            stop,
             // A custom or switched-off inject takes a line above the text; the instance default is a quiet icon.
             inject: { above: inject.mode !== "global", trigger: inject.trigger, panel: inject.panel },
-            // Plugin tools before send ($chattool_ files, e.g. dictation's microphone), each already drawn.
-            tools: await tools(),
+            tools: toolList,
         };
     }
 }

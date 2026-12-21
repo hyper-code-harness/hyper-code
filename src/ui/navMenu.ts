@@ -102,15 +102,72 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     if (!/^\\/(?!\\/)/.test(href) || !window.htmx?.ajax || !document.getElementById('main')) return false;
     return !/^\\/(?:auth|files\\/raw|rpc|procs)(?:\\/|$|\\?)/.test(href);
   };
-  const go = href => {
+  let navSeq = 0;
+  let navAbort = null;
+  let pendingNav = null;
+  const clearPending = () => {
+    document.querySelectorAll('[data-nav-pending]').forEach(el => {
+      el.removeAttribute('data-nav-pending');
+      el.removeAttribute('aria-busy');
+    });
+  };
+  const markDockCurrent = (href, trigger) => {
+    const panel = document.getElementById('dock-panel');
+    if (!panel) return;
+    const target = trigger && panel.contains(trigger)
+      ? trigger
+      : Array.from(panel.querySelectorAll('a[data-nav-row][href]')).find(a => a.getAttribute('href') === href) || null;
+    panel.querySelectorAll('a[data-nav-row][aria-current]').forEach(el => {
+      if (el !== target) el.removeAttribute('aria-current');
+    });
+    if (target) target.setAttribute('aria-current', 'page');
+  };
+  const go = (href, trigger) => {
     if (!partial(href)) { location.href = href; return; }
-    window.__navClose?.();
+    if (window.__navIsOpen?.()) window.__navClose?.();
+    navAbort?.abort();
+    const ac = new AbortController();
+    navAbort = ac;
+    clearPending();
+    const seq = ++navSeq;
+    if (trigger) {
+      trigger.setAttribute('data-nav-pending', 'true');
+      trigger.setAttribute('aria-busy', 'true');
+    }
+    markDockCurrent(href, trigger);
+    pendingNav = { seq, ac };
     // push through htmx, not a bare pushState: htmx restores Back/Forward only for entries it marked
     // ({ htmx: true }); a bare pushState entry changed the address on Back but left the old page in #main.
     Promise.resolve(window.htmx.ajax('GET', href, { target: '#main', swap: 'innerHTML', push: 'true' }))
-      .catch(() => { location.href = href; });
+      .catch(() => { if (seq === navSeq) location.href = href; })
+      .finally(() => {
+        if (pendingNav?.seq === seq) pendingNav = null;
+        if (navAbort === ac) navAbort = null;
+        if (seq === navSeq) clearPending();
+      });
   };
   window.__navGo = go;
+  document.addEventListener('htmx:config:request', event => {
+    const ctx = event.detail?.ctx;
+    if (!pendingNav || ctx?.target?.id !== 'main') return;
+    const nav = pendingNav;
+    pendingNav = null;
+    ctx.navSeq = nav.seq;
+    const abortReq = () => { try { ctx.request?.abort?.(); } catch {} };
+    if (nav.ac.signal.aborted || nav.seq !== navSeq) {
+      abortReq();
+      event.preventDefault();
+      return;
+    }
+    nav.ac.signal.addEventListener('abort', abortReq, { once: true });
+  });
+  const guardStaleNav = event => {
+    const ctx = event.detail?.ctx;
+    if (ctx?.navSeq && ctx.navSeq !== navSeq) event.preventDefault();
+  };
+  document.addEventListener('htmx:before:response', guardStaleNav);
+  document.addEventListener('htmx:after:request', guardStaleNav);
+  document.addEventListener('htmx:before:swap', guardStaleNav);
   const openSelected = beside => {
     const row = rows()[sel];
     const project = row?.getAttribute('data-nav-project-pick');
@@ -137,12 +194,12 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     if (id) showTab(id);
   });
   document.addEventListener('click', event => {
-    const link = event.target.closest?.('#nav-results a[data-nav-row][href]');
+    const link = event.target.closest?.('#nav-results a[data-nav-row][href], #dock-panel a[data-nav-row][href], #dock a.w-rail-item[href]');
     if (link && !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
         && link.getAttribute('target') !== '_blank' && !link.hasAttribute('data-nav-new-tab') && !link.hasAttribute('hx-post')
         && !event.target.closest('button') && partial(link.getAttribute('href'))) {
       event.preventDefault();
-      go(link.getAttribute('href'));
+      go(link.getAttribute('href'), link);
       return;
     }
     const toggle = event.target.closest?.('#nav-results [data-nav-edit-toggle]');

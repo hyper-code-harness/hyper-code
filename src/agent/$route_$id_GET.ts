@@ -13,12 +13,15 @@ params: Record<string, string> }) {
     const agent: any = await ctx.fns.agent.getLive({ id });
     if (!agent) return new Response("Not Found", { status: 404 });
 
-    await ctx.fns.procs.db.run({
-        sql: `INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-        params: [`hot:${id}`, String(Date.now())],
-    });
-    const chat = await ctx.fns.ui.chatColumn({ agentId: id });
-    const [canvas, canvasPanel] = await Promise.all([ctx.fns.canvas.get({ agentId: id }), ctx.fns.canvas.panelHtml({ agentId: id })]);
+    const [, chat, canvas, canvasPanel] = await Promise.all([
+        ctx.fns.procs.db.run({
+            sql: `INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+            params: [`hot:${id}`, String(Date.now())],
+        }),
+        ctx.fns.ui.chatColumn({ agentId: id }),
+        ctx.fns.canvas.get({ agentId: id }),
+        ctx.fns.canvas.panelHtml({ agentId: id }),
+    ]);
     // No inspector column: the agent's inspector is a page (agent.inspector) the header's ⓘ button opens as a canvas tab.
     // id="chat-panel" is the chat client's mount point: /agent/chat.js loads
     // once for the whole app and (re)binds itself to this element after every

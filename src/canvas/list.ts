@@ -17,14 +17,16 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     limit?: number;
 }): Promise<types.canvas.Item[]> {
     const agentId = String(opts.agentId ?? (await ctx.fns.agent.current({})).id);
-    const view = await ctx.fns.canvas.get({ agentId });
     const cols = "id, kind, title, payload, state, created_at, updated_at, closed_at, pinned_at";
-    const rows = (opts.closed
-        ? await ctx.fns.procs.db.select({ sql: `SELECT ${cols} FROM canvas_items WHERE agent_id = ? AND closed_at IS NOT NULL ORDER BY closed_at DESC, id DESC LIMIT ?`, params: [agentId, Math.min(200, Math.max(1, Math.floor(Number(opts.limit) || 20)))] })
-        : await ctx.fns.procs.db.select({ sql: `SELECT ${cols} FROM canvas_items WHERE agent_id = ? AND closed_at IS NULL ORDER BY (pinned_at IS NULL), position, id`, params: [agentId] })) as any[];
+    const [view, rows] = await Promise.all([
+        opts.closed ? Promise.resolve(null) : ctx.fns.canvas.get({ agentId }),
+        (opts.closed
+            ? ctx.fns.procs.db.select({ sql: `SELECT ${cols} FROM canvas_items WHERE agent_id = ? AND closed_at IS NOT NULL ORDER BY closed_at DESC, id DESC LIMIT ?`, params: [agentId, Math.min(200, Math.max(1, Math.floor(Number(opts.limit) || 20)))] })
+            : ctx.fns.procs.db.select({ sql: `SELECT ${cols} FROM canvas_items WHERE agent_id = ? AND closed_at IS NULL ORDER BY (pinned_at IS NULL), position, id`, params: [agentId] })) as Promise<any[]>,
+    ]);
     return rows.map(r => ({
         id: Number(r.id), agentId, kind: String(r.kind), title: String(r.title ?? ""),
-        args: json(r.payload), state: json(r.state), active: !opts.closed && Number(r.id) === view.activeItemId,
+        args: json(r.payload), state: json(r.state), active: !opts.closed && Number(r.id) === view?.activeItemId,
         createdAt: Number(r.created_at), updatedAt: Number(r.updated_at), pinned: r.pinned_at != null, closedAt: r.closed_at == null ? null : Number(r.closed_at),
     }));
 }

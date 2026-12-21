@@ -22,8 +22,12 @@
             this.shouldStick = true;
             this.historyAnchor = null;
             this.historyAnchorTop = null;
+            this.historyScrollHeight = null;
+            this.historyScrollTop = null;
+            this.headObserver = null;
             this.loadingOlder = false;
             this.ownSwaps = new WeakSet();
+            this.handledSwaps = new WeakSet();
             this.submitting = false;
             this.lastAssistant = this.latestAssistant();
         }
@@ -109,17 +113,37 @@
                 this.fit();
                 requestAnimationFrame(() => { if (this.alive() && this.shouldStick) this.scrollBottom(); });
             }, { signal });
+            document.addEventListener('htmx:error', event => {
+                const target = event.detail?.ctx?.target;
+                if (target?.id === 'msg-head' && this.messages.contains(target)) {
+                    this.loadingOlder = false;
+                    this.historyAnchor = null;
+                    this.historyAnchorTop = null;
+                    this.historyScrollHeight = null;
+                    this.historyScrollTop = null;
+                }
+            }, { signal });
             this.hintKeys();
             this.addInheritedNote();
             document.body.dataset.agentId = this.agentId;
             requestAnimationFrame(() => {
                 if (!this.alive()) return;
-                if (this.jumpToHash()) return;
+                if (this.jumpToHash()) {
+                    if (!this.jumpTarget) this.observeHead();
+                    return;
+                }
                 this.scrollBottom();
                 this.shouldStick = this.isNearBottom();
+                this.observeHead();
                 // Entering a chat puts the caret in the message box — a folded chat too: its circle opens into the
                 // field at once (canvas.js), so the person types without a click or a key.
                 this.input.focus();
+                // Settle after content-visibility: auto resolves intrinsic sizes of rows revealed by scrollBottom.
+                requestAnimationFrame(() => {
+                    if (!this.alive() || !this.shouldStick) return;
+                    this.scrollBottom();
+                    this.shouldStick = this.isNearBottom();
+                });
             });
             return true;
         }
@@ -346,6 +370,9 @@
                 this.jumpTarget = null;
                 this.shouldStick = false;
                 el.scrollIntoView({ block: 'center' });
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    if (this.alive() && el.isConnected) el.scrollIntoView({ block: 'center' });
+                }));
                 el.classList.add('ring-2', 'ring-primary/60', 'rounded-2xl');
                 setTimeout(() => el.classList.remove('ring-2', 'ring-primary/60', 'rounded-2xl'), 2500);
                 history.replaceState(history.state, '', location.pathname + location.search);
@@ -364,16 +391,50 @@
             this.jumpTarget = m[1];
             this.shouldStick = false;
             this.loadingOlder = true;
+            if (!head.hasAttribute('data-htmx-powered')) window.htmx?.process?.(head);
             htmx.trigger(head, 'load-older');
             return true;
+        }
+
+        observeHead() {
+            this.headObserver?.disconnect();
+            this.headObserver = null;
+            const head = this.messages.querySelector('#msg-head');
+            if (!head || typeof IntersectionObserver === 'undefined') return;
+            this.headObserver = new IntersectionObserver(entries => {
+                if (!this.alive() || this.loadingOlder || this.jumpTarget) return;
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) continue;
+                    // Never auto-fetch while still parked at the live bottom on initial open.
+                    if (this.shouldStick && this.isNearBottom()) continue;
+                    this.loadOlder();
+                    break;
+                }
+            }, { root: this.messages, rootMargin: '400px 0px 0px 0px', threshold: 0 });
+            this.headObserver.observe(head);
+        }
+
+        findVisibleAnchor(skipEl) {
+            const top = this.messages.getBoundingClientRect().top;
+            for (const el of this.messages.children) {
+                if (el === skipEl || el.id === 'msg-head' || el.id === 'msg-tail') continue;
+                const rect = el.getBoundingClientRect();
+                if (rect.height > 0 && rect.bottom > top) return { el, top: rect.top };
+            }
+            const fallback = skipEl?.nextElementSibling ?? null;
+            return fallback ? { el: fallback, top: fallback.getBoundingClientRect().top } : { el: null, top: null };
         }
 
         loadOlder() {
             const head = this.messages.querySelector('#msg-head');
             if (!head || this.loadingOlder) return;
             this.loadingOlder = true;
-            this.historyAnchor = head.nextElementSibling;
-            this.historyAnchorTop = this.historyAnchor?.getBoundingClientRect().top ?? null;
+            const anchor = this.findVisibleAnchor(head);
+            this.historyAnchor = anchor.el;
+            this.historyAnchorTop = anchor.top;
+            this.historyScrollHeight = this.messages.scrollHeight;
+            this.historyScrollTop = this.messages.scrollTop;
+            if (!head.hasAttribute('data-htmx-powered')) window.htmx?.process?.(head);
             htmx.trigger(head, 'load-older');
         }
 
@@ -385,17 +446,26 @@
             if (!(target && (target === this.messages || this.panel.contains(target)))
                 && !(source && this.panel.contains(source))) return;
             if (target) this.ownSwaps.add(target);
+            // In htmx 4, an outerHTML swap detaches sourceElement before dispatching htmx:after:swap on it,
+            // so the event never bubbles to document; bind directly to sourceElement for head/tail swaps.
+            if (source && (target?.id === 'msg-head' || target?.id === 'msg-tail')) {
+                source.addEventListener('htmx:after:swap', ev => this.afterSwap(ev), { once: true, signal: this.abort.signal });
+            }
             // Do not infer consent to autoscroll from geometry here: a live
             // fragment can update while the reader happens to be near the end.
             if (target?.id === 'msg-head' && this.messages.contains(target)) {
-                this.historyAnchor = target.nextElementSibling;
-                this.historyAnchorTop = this.historyAnchor?.getBoundingClientRect().top ?? null;
+                const anchor = this.findVisibleAnchor(target);
+                this.historyAnchor = anchor.el;
+                this.historyAnchorTop = anchor.top;
+                this.historyScrollHeight = this.messages.scrollHeight;
+                this.historyScrollTop = this.messages.scrollTop;
                 this.loadingOlder = true;
             }
         }
 
         afterSwap(event) {
-            if (!this.alive()) return;
+            if (!this.alive() || this.handledSwaps.has(event)) return;
+            this.handledSwaps.add(event);
             const target = event.detail?.ctx?.target;
             const source = event.detail?.ctx?.sourceElement;
             const belongsHere = (target && (this.ownSwaps.has(target) || target === this.messages || this.panel.contains(target)))
@@ -412,14 +482,57 @@
                 if ((target === this.messages || target?.id === 'msg-tail') && this.shouldStick) this.scrollBottom();
             }
             if (target?.id === 'msg-head') {
-                if (this.historyAnchor?.isConnected && this.historyAnchorTop != null) {
-                    const drift = this.historyAnchor.getBoundingClientRect().top - this.historyAnchorTop;
-                    if (Math.abs(drift) > 0.5) this.messages.scrollTop += drift;
+                const anchor = this.historyAnchor;
+                const anchorTop = this.historyAnchorTop;
+                const prevHeight = this.historyScrollHeight;
+                const prevTop = this.historyScrollTop;
+                const pinAnchor = () => {
+                    if (anchor?.isConnected && anchorTop != null) {
+                        const drift = anchor.getBoundingClientRect().top - anchorTop;
+                        if (Math.abs(drift) > 0.5) {
+                            this.messages.scrollTop += drift;
+                            return 'moved';
+                        }
+                        return 'stable';
+                    }
+                    return 'missing';
+                };
+                if (pinAnchor() === 'missing' && prevHeight != null && prevTop != null) {
+                    const delta = this.messages.scrollHeight - prevHeight;
+                    if (delta > 0.5) this.messages.scrollTop = prevTop + delta;
                 }
                 this.historyAnchor = null;
                 this.historyAnchorTop = null;
+                this.historyScrollHeight = null;
+                this.historyScrollTop = null;
                 this.loadingOlder = false;
-                if (this.jumpTarget) this.jumpToHash();
+                if (this.jumpTarget) {
+                    this.jumpToHash();
+                    if (!this.jumpTarget) this.observeHead();
+                } else {
+                    if (anchor?.isConnected && anchorTop != null) {
+                        // content-visibility: auto resolves newly-relevant prepended rows during
+                        // subsequent rendering steps; re-pin until two consecutive frames are stable
+                        // (or immediately stop if the user starts scrolling manually).
+                        let cancelled = false;
+                        const cancel = () => { cancelled = true; };
+                        const opts = { once: true, passive: true, signal: this.abort.signal };
+                        this.messages.addEventListener('wheel', cancel, opts);
+                        this.messages.addEventListener('touchstart', cancel, opts);
+                        this.messages.addEventListener('pointerdown', cancel, opts);
+                        let stable = 0;
+                        let frames = 0;
+                        const repin = () => {
+                            if (cancelled || !this.alive() || ++frames > 8) return;
+                            const state = pinAnchor();
+                            if (state === 'missing') return;
+                            stable = state === 'moved' ? 0 : stable + 1;
+                            if (stable < 2) requestAnimationFrame(repin);
+                        };
+                        requestAnimationFrame(repin);
+                    }
+                    this.observeHead();
+                }
             }
         }
 
@@ -443,14 +556,20 @@
         }
 
         destroy() {
+            this.headObserver?.disconnect();
+            this.headObserver = null;
             this.mentionBox?.remove();
             this.abort.abort();
+            if (document.body.dataset.agentId === this.agentId) delete document.body.dataset.agentId;
         }
     }
 
     function mount() {
         const panel = document.getElementById('chat-panel');
-        if (!panel) return;
+        if (!panel) {
+            if (current) { current.destroy(); current = null; }
+            return;
+        }
         if (current?.panel === panel) return;
         current?.destroy();
         const next = new ChatController(panel);

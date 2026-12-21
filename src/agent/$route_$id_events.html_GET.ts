@@ -20,15 +20,17 @@ params: Record<string, string> }) {
     const before = beforeRaw == null ? null : Math.max(0, Number(beforeRaw) || 0);
     const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') ?? '100') || 100));
     const compact = url.searchParams.get('compact') === '1';
-    const agentRow = ((await ctx.fns.procs.db.select({ sql: 'SELECT id FROM agents WHERE id = ?', params: [id] })) as any[])[0];
-    if (!agentRow) return new Response('not found', { status: 404 });
 
     // `before` is the upward history pager. It returns a new head sentinel plus
     // the page, while the ordinary `offset` mode remains the live bottom tail.
     if (before != null) {
-        const events = await ctx.fns.session.getEvents({ id, beforeIdx: before, limit });
-        // The page ends where the screen's first row starts: a run of tool calls cut by the page edge is one row.
-        const after = await ctx.fns.session.getEvents({ id, fromIdx: before, limit: 300 });
+        const [agentRows, events, after] = await Promise.all([
+            ctx.fns.procs.db.select({ sql: 'SELECT id FROM agents WHERE id = ?', params: [id] }) as Promise<any[]>,
+            ctx.fns.session.getEvents({ id, beforeIdx: before, limit }),
+            // The page ends where the screen's first row starts: a run of tool calls cut by the page edge is one row.
+            ctx.fns.session.getEvents({ id, fromIdx: before, limit: 300 }),
+        ]);
+        if (!agentRows[0]) return new Response('not found', { status: 404 });
         const stop = after.findIndex((ev: any) => ev?.type !== 'tool_call' && ev?.type !== 'job');
         const joinRun = (stop < 0 ? after : after.slice(0, stop)).filter((ev: any) => ev?.type === 'tool_call');
         const eventsHtml = await ctx.fns.agent.renderEventsHtml({ events, agentId: id, joinRun });
@@ -39,15 +41,27 @@ params: Record<string, string> }) {
         return new Response(head + eventsHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
 
-    const maxIdx = await ctx.fns.session.getMaxEventIdx({ id });
-    const events = await ctx.fns.session.getEvents({ id, fromIdx: offset });
-    // New tool calls continue the row already on screen; the running call is the last cell of the last row.
-    const continueRun = await ctx.fns.agent.toolRunBefore({ agentId: id, beforeIdx: offset });
-    const eventsHtml = await ctx.fns.agent.renderEventsHtml({ events, agentId: id, continueRun, live: true });
-
+    const [agentRows, maxIdx, events, continueRun] = await Promise.all([
+        ctx.fns.procs.db.select({ sql: 'SELECT id, run_state FROM agents WHERE id = ?', params: [id] }) as Promise<any[]>,
+        ctx.fns.session.getMaxEventIdx({ id }),
+        ctx.fns.session.getEvents({ id, fromIdx: offset }),
+        // New tool calls continue the row already on screen; the running call is the last cell of the last row.
+        ctx.fns.agent.toolRunBefore({ agentId: id, beforeIdx: offset }),
+    ]);
+    const agentRow = agentRows[0];
+    if (!agentRow) return new Response('not found', { status: 404 });
     // This poll only runs while the chat is on screen, so it IS the reader:
     // move the event watermark past every user-facing completion signal.
-    await ctx.fns.auth.markSeen({ agentId: id }).catch(() => { /* a missed mark is a badge that lingers one poll */ });
+    const emptyIdle = events.length === 0
+        && continueRun.length === 0
+        && maxIdx < 0
+        && agentRow.run_state !== 'running'
+        && !(ctx.state as any).agent?.[id]?.isStreaming
+        && !ctx.fns.agent.runningToolCall({ agentId: id });
+    const [eventsHtml] = await Promise.all([
+        emptyIdle ? Promise.resolve('') : ctx.fns.agent.renderEventsHtml({ events, agentId: id, continueRun, live: true }),
+        ctx.fns.auth.markSeen({ agentId: id }).catch(() => { /* a missed mark is a badge that lingers one poll */ }),
+    ]);
 
     const lastAssistant = [...events].reverse().find((ev: any) => ev?.type === 'assistant');
     const usageOob = lastAssistant?.usage

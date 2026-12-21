@@ -9,8 +9,15 @@
 export default async function (ctx: Context, _session: Session | null, opts: {
     /** Agent whose canvas to fingerprint. */
     agentId: string;
+    /** Pre-fetched open tabs (skips re-querying canvas.list when the caller already has them). */
+    items?: types.canvas.Item[];
+    /** Pre-fetched recently closed tabs (skips re-querying canvas.list when the caller already has them). */
+    closed?: types.canvas.Item[];
 }): Promise<{ panel: string; body: string; activeItemId: number | null; tabs: number[] }> {
-    const [items, closed] = await Promise.all([ctx.fns.canvas.list({ agentId: opts.agentId }), ctx.fns.canvas.list({ agentId: opts.agentId, closed: true, limit: 50 })]);
+    const [items, closed] = await Promise.all([
+        opts.items ? Promise.resolve(opts.items) : ctx.fns.canvas.list({ agentId: opts.agentId }),
+        opts.closed ? Promise.resolve(opts.closed) : ctx.fns.canvas.list({ agentId: opts.agentId, closed: true, limit: 50 }),
+    ]);
     const active = items.find(i => i.active) ?? null;
     const hash = (value: unknown) => Bun.hash(JSON.stringify(value)).toString(36);
     // A live-state kind gets its state posted in, so a state change must not replace its body.

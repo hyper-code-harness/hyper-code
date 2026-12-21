@@ -14,6 +14,7 @@ afterAll(() => { for (const fn of cleanups) fn(); for (const path of made) rmSyn
 test.skipIf(!CDP)("a picture of the whole design and of one board; the tab it was drawn in is closed", async () => {
     const f = await designFixture({ boards: ["list", "phone", "broken"] });
     cleanups.push(f.cleanup);
+    f.ctx.env.CDP_BROWSER_URL = CDP; // the shared test Chrome; a test ctx gets none by itself
     // The suite's Chrome is shared: other test files open and close tabs of their own while this one runs, so the
     // number of tabs says nothing. The tabs the snapshots drew in are followed by their ids instead.
     const open = async () => ((await (await fetch(`${CDP}/json/list`)).json()) as any[]).map(t => String(t.id));
@@ -60,6 +61,7 @@ test.skipIf(!CDP)("a picture of an isolated design: the stylesheet is in the boa
     // `:host …` matches nothing in a document: the card is this tall only if the sheet reached the board's root.
     const f = await designFixture({ boards: ["list"], css: ':host [data-widget-id="list.card"] { display: block; min-height: 1500px; }' });
     cleanups.push(f.cleanup);
+    f.ctx.env.CDP_BROWSER_URL = CDP; // the shared test Chrome; a test ctx gets none by itself
     const plain = await f.as.fns.wireframer.snapshot({ file: f.file });
     made.push(plain.path);
     expect(plain.height).toBeLessThan(1000);

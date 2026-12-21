@@ -4,7 +4,7 @@
 // between real tiles across light and dark themes.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const CSS = readFileSync(new URL("./$style_w.css", import.meta.url), "utf8");
@@ -35,7 +35,7 @@ const buildPage = (theme: "light" | "dark", gridHtml: string) => `<!doctype html
 </html>`;
 
 async function inspectGrid(opts: { theme: "light" | "dark"; width: number; height: number; gridHtml: string; probes: Array<{ name: string; x: (g: Rect, tiles: Rect[]) => number; y: (g: Rect, tiles: Rect[]) => number }> }) {
-    const target = await (await fetch(`${CDP}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
+    const target = await newTab(CDP, "about:blank");
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
     let id = 0;
@@ -100,7 +100,7 @@ async function inspectGrid(opts: { theme: "light" | "dark"; width: number; heigh
         return { layout, pixels };
     } finally {
         ws.close();
-        await fetch(`${CDP}/json/close/${target.id}`);
+        await target.close();
     }
 }
 

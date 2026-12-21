@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, writeFile, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testCtx } from "../$test";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const root = await realpath(await mkdtemp(join(tmpdir(), "skills-browser-")));
@@ -42,7 +42,7 @@ beforeAll(async () => {
 afterAll(async () => { server?.stop(true); await rm(root, { recursive: true, force: true }); });
 
 async function open(path: string) {
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`http://127.0.0.1:${server.port}${path}`)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, `http://127.0.0.1:${server.port}${path}`);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let n = 0;
@@ -57,7 +57,7 @@ async function open(path: string) {
     // hx-confirm asks through the browser's own dialog: accept it, as a person pressing OK does.
     const prior = ws.onmessage;
     ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.method === "Page.javascriptDialogOpening") void send("Page.handleJavaScriptDialog", { accept: true }); else prior!.call(ws, e); };
-    return { send, evaluate, until, close: async () => { ws.close(); await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null); } };
+    return { send, evaluate, until, close: async () => { ws.close(); await tab.close(); } };
 }
 
 test.skipIf(!CDP)("typing / in the message box suggests skills; arrows choose, Enter puts /name into the box without sending", async () => {

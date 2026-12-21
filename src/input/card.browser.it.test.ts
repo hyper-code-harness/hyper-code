@@ -4,7 +4,7 @@
 // a required field is empty). Skipped without Chrome.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const ctx: any = await mkTestCtx({ env: { HYPER_OAUTH_ENCRYPTION_KEY: Buffer.alloc(32, 21).toString("base64") } });
@@ -29,7 +29,7 @@ async function withTab<T>(url: string, run: (helpers: {
     type: (text: string) => Promise<void>;
     enter: () => Promise<void>;
 }) => Promise<T>): Promise<T> {
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, url);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let n = 0;
@@ -70,7 +70,7 @@ async function withTab<T>(url: string, run: (helpers: {
         return await run({ evaluate, until, click, type, enter });
     } finally {
         ws.close();
-        await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null);
+        await tab.close();
     }
 }
 

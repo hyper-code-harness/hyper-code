@@ -4,10 +4,11 @@
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { endTest } from "./$test";
 import { closeTestDatabases } from "./_testDb.entry";
-import { testChrome, NO_CHROME_URL } from "../test/chrome/headless";
+import { NO_CHROME_URL } from "../test/chrome/headless";
 
-// Code that builds its own ctx or reads process.env must not reach the developer's Chrome either.
-process.env.CDP_BROWSER_URL = (await testChrome()) ?? NO_CHROME_URL;
+// Code that builds its own ctx or reads process.env must not reach the developer's Chrome either. No browser is
+// started here: a test that needs one asks testChrome() (test/chrome/headless.ts) and gets the shared one.
+process.env.CDP_BROWSER_URL = process.env.HYPER_TEST_CHROME_URL || NO_CHROME_URL;
 
 beforeEach(() => { (globalThis as any).__hyperInTest = true; });
 

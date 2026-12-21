@@ -8,8 +8,8 @@ test.skipIf(!hasTestChrome())("throwaway Chrome exits and removes its profile ev
     const dir = mkdtempSync(join(tmpdir(), "test-chrome-owner-"));
     const worker = Bun.spawn({
         cmd: [process.execPath, "-e", `
-            const { requireHeadlessChrome } = await import('./test/chrome/headless');
-            const browser = await requireHeadlessChrome();
+            const { startHeadlessChrome } = await import('./test/chrome/headless');
+            const browser = await startHeadlessChrome();
             console.log(browser.url);
             process.kill(process.pid, 'SIGKILL');
         `],

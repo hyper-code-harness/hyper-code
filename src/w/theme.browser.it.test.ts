@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 type Theme = "light" | "dark" | "contrast";
 type RGB = [number, number, number, number];
@@ -85,7 +85,7 @@ beforeAll(async () => {
 afterAll(() => server?.stop(true));
 
 async function openTab(theme: "light" | "dark", width: number) {
-    const target = await (await fetch(`${CDP}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
+    const target = await newTab(CDP, "about:blank");
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
     let id = 0;
@@ -114,7 +114,7 @@ async function openTab(theme: "light" | "dark", width: number) {
         for (const request of pending.values()) { clearTimeout(request.timer); request.reject(new Error("Tab closed")); }
         pending.clear();
         ws.close();
-        await fetch(`${CDP}/json/close/${target.id}`);
+        await target.close();
     };
     try {
         await send("Page.enable");

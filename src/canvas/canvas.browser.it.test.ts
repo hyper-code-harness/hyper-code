@@ -4,7 +4,7 @@
 // stayed closed. Runs in the suite's headless Chrome (test/chrome/headless.ts); skipped without Chrome.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const ctx: any = await mkTestCtx();
@@ -27,7 +27,7 @@ afterAll(async () => {
 });
 
 async function openTab(url: string) {
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, url);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let id = 0;
@@ -38,7 +38,7 @@ async function openTab(url: string) {
         ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
     });
     const send = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((ok) => { pending.set(++id, ok); ws.send(JSON.stringify({ id, method, params })); });
-    const close = async () => { ws.close(); await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null); };
+    const close = async () => { ws.close(); await tab.close(); };
     return { evaluate, send, close };
 }
 

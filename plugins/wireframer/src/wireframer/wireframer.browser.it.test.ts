@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome } from "../../../../test/chrome/headless";
+import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome, newTab } from "../../../../test/chrome/headless";
 import { BOARDS, designFixture } from "../../test/fixture";
 
 // A browser of its own, not the suite's shared one: the keys of this test go to a sandboxed frame, which is a
@@ -29,7 +29,7 @@ beforeAll(async () => {
 afterAll(async () => { server?.stop(true); f.cleanup(); await chrome?.stop(); });
 
 async function openTab(url: string) {
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, url);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let id = 0;
@@ -37,7 +37,7 @@ async function openTab(url: string) {
     ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); pending.get(m.id)?.(m); };
     const send = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((ok) => { const n = ++id; pending.set(n, ok); setTimeout(() => { if (pending.delete(n)) ok({}); }, 10_000); ws.send(JSON.stringify({ id: n, method, params })); });
     const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
-    const close = async () => { ws.close(); await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null); };
+    const close = async () => { ws.close(); await tab.close(); };
     return { evaluate, send, close };
 }
 const until = async <T>(read: () => Promise<T>, ok: (v: T) => boolean, tries = 120) => { let v = await read(); for (let i = 0; i < tries && !ok(v); i++) { await Bun.sleep(50); v = await read(); } return v; };

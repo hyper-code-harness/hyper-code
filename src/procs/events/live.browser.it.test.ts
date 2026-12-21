@@ -9,7 +9,7 @@
 // headless Chrome (test/chrome/headless.ts); skipped when no Chrome is installed.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../../_testCtx.entry";
-import { testChrome } from "../../../test/chrome/headless";
+import { testChrome, newTab } from "../../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const ctx: any = await mkTestCtx();
@@ -23,7 +23,7 @@ afterAll(() => server?.stop(true));
 
 /** Opens a page in a new tab; `protocol` is what the page believes carried it (before any script runs). */
 async function openPage(path: string, protocol?: string) {
-    const tab: any = await (await fetch(`${CDP}/json/new?about:blank`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, "about:blank");
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let id = 0;
@@ -39,7 +39,7 @@ async function openPage(path: string, protocol?: string) {
     await send("Page.navigate", { url: `http://127.0.0.1:${server.port}${path}` });
     for (let i = 0; i < 200 && !(await evaluate("!!(window.hyperLive && window.__hyperCanvasInstalled && document.querySelector('[data-canvas-agent]'))")); i++) await Bun.sleep(50);
     await Bun.sleep(300);   // the stream's first hello
-    const close = async () => { ws.close(); await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null); };
+    const close = async () => { ws.close(); await tab.close(); };
     return { evaluate, close };
 }
 

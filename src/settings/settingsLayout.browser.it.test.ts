@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { mkTestCtx } from "../_testCtx.entry";
-import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome } from "../../test/chrome/headless";
+import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome, newTab } from "../../test/chrome/headless";
 
 const repo = resolve(import.meta.dir, "../..");
 let chrome: HeadlessChrome | undefined;
@@ -72,7 +72,7 @@ afterAll(async () => {
 });
 
 async function openSettings(theme: "light" | "dark", width: number, height = 900) {
-    const target = await (await fetch(`${chrome!.url}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
+    const target = await newTab(chrome!.url, "about:blank");
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
     let id = 0;
@@ -101,7 +101,7 @@ async function openSettings(theme: "light" | "dark", width: number, height = 900
         for (const job of pending.values()) { clearTimeout(job.timer); job.reject(new Error("Tab closed")); }
         pending.clear();
         ws.close();
-        await fetch(`${chrome!.url}/json/close/${target.id}`);
+        await target.close();
     };
     try {
         await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });

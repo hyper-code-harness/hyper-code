@@ -4,7 +4,7 @@
 // PLAN_SHOTS=<dir> also writes screenshots of the states there.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const SHOTS = process.env.PLAN_SHOTS ?? "";
@@ -29,7 +29,7 @@ afterAll(async () => {
 
 test.skipIf(!CDP)("the plan count opens a to-do list: type tasks, drag them into order, tick, rename, remove — and it follows the agent", async () => {
     const agent = await ctx.fns.agent.start({ model: "mock:test" });
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`http://127.0.0.1:${server.port}/agent/${agent.id}`)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, `http://127.0.0.1:${server.port}/agent/${agent.id}`);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let n = 0;
@@ -215,7 +215,7 @@ test.skipIf(!CDP)("the plan count opens a to-do list: type tasks, drag them into
         await shot("8-phone");
     } finally {
         ws.close();
-        await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null);
+        await tab.close();
     }
 }, 90_000);
 
@@ -224,7 +224,7 @@ test.skipIf(!CDP)("tasks take images and files: paste into the field, the paperc
     const { tmpdir } = await import("node:os");
     const dir = await mkdtemp(`${tmpdir()}/hyper-plan-files-`);
     const agent = await ctx.fns.agent.start({ model: "mock:test" });
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`http://127.0.0.1:${server.port}/agent/${agent.id}`)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, `http://127.0.0.1:${server.port}/agent/${agent.id}`);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let n = 0;
@@ -328,14 +328,14 @@ test.skipIf(!CDP)("tasks take images and files: paste into the field, the paperc
         expect(await evaluate(`document.querySelector(${JSON.stringify(`${row("task-1")} .w-attach-img img`)}).draggable`)).toBe(false);
     } finally {
         ws.close();
-        await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null);
+        await tab.close();
         await rm(dir, { recursive: true, force: true });
     }
 }, 90_000);
 
 test.skipIf(!CDP)("⌘Enter in the chat's message box adds what is written to the plan instead of sending it — text, files and all", async () => {
     const agent = await ctx.fns.agent.start({ model: "mock:test" });
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`http://127.0.0.1:${server.port}/agent/${agent.id}`)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, `http://127.0.0.1:${server.port}/agent/${agent.id}`);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let n = 0;
@@ -404,6 +404,6 @@ test.skipIf(!CDP)("⌘Enter in the chat's message box adds what is written to th
         expect(await evaluate(`!!window.hyperCommands['chat.toTask'].when()`)).toBe(false);
     } finally {
         ws.close();
-        await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null);
+        await tab.close();
     }
 }, 90_000);

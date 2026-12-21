@@ -3,7 +3,7 @@
 // asks first — and the alarm follows by itself. Skipped without Chrome. WAKE_SHOTS=<dir> writes screenshots.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const SHOTS = process.env.WAKE_SHOTS ?? "";
@@ -26,7 +26,7 @@ afterAll(async () => {
 
 test.skipIf(!CDP)("the alarm appears with a wake-up, opens the list, adds one from the form, cancels after asking", async () => {
     const agent = await ctx.fns.agent.start({ model: "mock:test" });
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`http://127.0.0.1:${server.port}/agent/${agent.id}`)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, `http://127.0.0.1:${server.port}/agent/${agent.id}`);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let n = 0;
@@ -103,6 +103,6 @@ test.skipIf(!CDP)("the alarm appears with a wake-up, opens the list, adds one fr
         await shot("5-after-cancel");
     } finally {
         ws.close();
-        await fetch(`${CDP}/json/close/${tab.id}`).catch(() => undefined);
+        await tab.close();
     }
 }, 60_000);

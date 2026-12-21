@@ -3,7 +3,7 @@
 // page does with a widget — hover, click, Parent, a selection restored from the tab state — crosses the root.
 // The frame is opened as a page of its own: no Hyper shell is needed to look at what the page draws and marks.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome } from "../../../../test/chrome/headless";
+import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome, newTab } from "../../../../test/chrome/headless";
 import { designFixture } from "../../test/fixture";
 
 let chrome: HeadlessChrome | undefined;
@@ -29,7 +29,7 @@ const until = async <T>(read: () => Promise<T>, ok: (v: T) => boolean, tries = 1
 
 test.skipIf(!hasTestChrome())("an isolated board: its stylesheet stays inside its shadow root, and selection goes through the root", async () => {
     const opened = await f.as.fns.wireframer.open({ file: f.file });
-    const tab: any = await (await fetch(`${CDP}/json/new?about:blank`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, "about:blank");
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let n = 0;
@@ -105,5 +105,5 @@ test.skipIf(!hasTestChrome())("an isolated board: its stylesheet stays inside it
         await ctx.fns.canvas.setState({ agentId: f.agent.id, itemId: opened.id, state: { selectedWidget: { id: "list.card.bob", boardId: "list" } } });
         await load();
         expect(await until(state, s => s.picked === "list.card.bob")).toMatchObject({ picked: "list.card.bob", rowShown: true });
-    } finally { ws.close(); await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null); }
+    } finally { ws.close(); await tab.close(); }
 }, 60_000);

@@ -95,9 +95,11 @@ if (import.meta.main) {
     }
     // A suite owns its browser, not the first worker that happens to run.
     // Leave explicitly provisioned test ports alone. Fast tests need no browser.
-    const { requireHeadlessChrome, hasTestChrome, NO_CHROME_URL } = await import("../test/chrome/headless");
+    // Fast tests get no browser; the others borrow the machine-wide test Chrome (test/chrome/headless.ts
+    // sharedChrome) — started once, shared by every run, never stopped by a run.
+    const { sharedChrome, hasTestChrome, NO_CHROME_URL } = await import("../test/chrome/headless");
     const external = Boolean(process.env.TEST_CHROME_PORT);
-    const chrome = !external && kind !== "fast" && hasTestChrome() ? await requireHeadlessChrome() : null;
+    const chrome = !external && kind !== "fast" && hasTestChrome() ? { url: await sharedChrome() } : null;
     try {
         const p = Bun.spawn({
             cmd: ["bun", "test", "--parallel=16", "--no-isolate", ...timeoutFlag(flags), ...flags, ...files.map(f => "./" + f)],
@@ -106,6 +108,6 @@ if (import.meta.main) {
         });
         process.exitCode = await p.exited;
     } finally {
-        await chrome?.stop();
+        // The shared browser outlives this run; its owner stops it when no run has used it for a while.
     }
 }

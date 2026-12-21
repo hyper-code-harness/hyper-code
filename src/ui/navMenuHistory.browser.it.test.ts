@@ -4,7 +4,7 @@
 // old page on screen, because htmx restores only the entries it pushed itself.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome } from "../../test/chrome/headless";
+import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome, newTab } from "../../test/chrome/headless";
 
 let chrome: HeadlessChrome | undefined;
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -27,7 +27,7 @@ afterAll(async () => {
 });
 
 async function openTab(url: string) {
-    const tab: any = await (await fetch(`${chrome!.url}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(chrome!.url, url);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let id = 0;
@@ -37,7 +37,7 @@ async function openTab(url: string) {
         pending.set(++id, m => ok(m.result?.result?.value));
         ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
     });
-    const close = async () => { ws.close(); await fetch(`${chrome!.url}/json/close/${tab.id}`).catch(() => null); };
+    const close = async () => { ws.close(); await tab.close(); };
     return { evaluate, close };
 }
 

@@ -2,7 +2,7 @@
 // person's browser: testChrome is the suite's isolated headless browser/profile.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 let server: ReturnType<typeof Bun.serve>;
@@ -36,8 +36,8 @@ beforeAll(async () => {
 });
 afterAll(() => server?.stop(true));
 
-async function openTab(opts: { system?: "dark" | "light"; stored?: string | null; setup?: string } = {}) {
-    const target = await (await fetch(`${CDP}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
+async function openTab(opts: { system?: "dark" | "light"; stored?: string | null; setup?: string; with?: { target: Awaited<ReturnType<typeof newTab>> } } = {}) {
+    const target = await newTab(CDP, "about:blank", { sameContextAs: opts.with?.target });
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
     let id = 0;
@@ -67,7 +67,7 @@ async function openTab(opts: { system?: "dark" | "light"; stored?: string | null
         for (const request of pending.values()) { clearTimeout(request.timer); request.reject(new Error("Tab closed")); }
         pending.clear();
         ws.close();
-        await fetch(`${CDP}/json/close/${target.id}`);
+        await target.close();
     };
     try {
         await send("Page.enable");
@@ -77,7 +77,7 @@ async function openTab(opts: { system?: "dark" | "light"; stored?: string | null
         await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.themeErrors=[]; addEventListener('error', e => themeErrors.push(e.message)); ${seed} ${opts.setup ?? ""}` });
         await send("Page.navigate", { url: origin });
         await waitFor(() => evaluate("document.readyState === 'complete' && !!window.hyperTheme && !!window.hyperDock"));
-        return { evaluate, media, send, close };
+        return { evaluate, media, send, close, target };
     } catch (error) { await close(); throw error; }
 }
 
@@ -129,7 +129,7 @@ test.skipIf(!CDP)("system changes apply only in System mode; both explicit theme
 
 test.skipIf(!CDP)("real storage events sync tabs, including remove, clear, and invalid values", async () => {
     const first = await openTab({ stored: "light", system: "light" });
-    const second = await openTab({ system: "dark" });
+    const second = await openTab({ system: "dark", with: first });
     try {
         await first.evaluate("document.querySelector('#theme-toggle').click()");
         await waitFor(() => second.evaluate("document.documentElement.dataset.themePreference === 'dark'"));

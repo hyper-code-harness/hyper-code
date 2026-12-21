@@ -4,7 +4,7 @@
 // and survival across #dock-panel HTMX innerHTML refreshes.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 let server: ReturnType<typeof Bun.serve>;
@@ -53,7 +53,7 @@ async function waitFor(check: () => Promise<boolean>) {
 }
 
 async function openTab(opts: { width?: number; height?: number; storedWidth?: string | null; storedMode?: string | null; setup?: string } = {}) {
-    const target = await (await fetch(`${CDP}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
+    const target = await newTab(CDP, "about:blank");
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
     let id = 0;
@@ -107,7 +107,7 @@ async function openTab(opts: { width?: number; height?: number; storedWidth?: st
         for (const request of pending.values()) { clearTimeout(request.timer); request.reject(new Error("Tab closed")); }
         pending.clear();
         ws.close();
-        await fetch(`${CDP}/json/close/${target.id}`);
+        await target.close();
     };
     try {
         await send("Page.enable");

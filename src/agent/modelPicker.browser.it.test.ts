@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome } from "../../test/chrome/headless";
+import { hasTestChrome, requireHeadlessChrome, type HeadlessChrome, newTab } from "../../test/chrome/headless";
 
 let chrome: HeadlessChrome | undefined;
 let CDP: string;
@@ -27,7 +27,7 @@ test.skipIf(!hasTestChrome())("subscription → deduplicated model → shared ac
     const server = Bun.serve({port:0,hostname:"127.0.0.1",fetch:()=>new Response(`<!doctype html><body>${html}</body>`,{headers:{"content-type":"text/html"}})});
     let tab: any; let ws: WebSocket | undefined;
     try {
-        tab = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`http://127.0.0.1:${server.port}/`)}`,{method:"PUT"})).json();
+        tab = await newTab(CDP, `http://127.0.0.1:${server.port}/`);
         ws = new WebSocket(tab.webSocketDebuggerUrl);
         await new Promise((resolve,reject)=>{ws!.onopen=resolve;ws!.onerror=reject;});
         let id=0; const pending = new Map<number,(v:any)=>void>();
@@ -46,7 +46,7 @@ test.skipIf(!hasTestChrome())("subscription → deduplicated model → shared ac
         expect(result.providers).toBe(1); expect(result.models).toBe(2);
         expect(result.before).toBe("claude-code:sonnet");expect(result.route).toBe("claude-code:opus");expect(result.account).toBe("personal");expect(result.disabled).toBe("true");
         expect(result.text).toContain("Current shared Claude account: personal");expect(result.text).toContain("ALL chats + relay");expect(result.text).toContain("Quota exhausted");expect(result.text).toContain("90% left");expect(selections).toBe(0);
-    } finally { ws?.close(); if(tab) await fetch(`${CDP}/json/close/${tab.id}`); server.stop(true); }
+    } finally { ws?.close(); if(tab) await tab.close(); server.stop(true); }
 },20000);
 
 test.skipIf(!hasTestChrome())("switching providers and clicking models highlights strictly one model row at any time", async () => {
@@ -71,14 +71,14 @@ test.skipIf(!hasTestChrome())("switching providers and clicking models highlight
     let tab: any; let ws: WebSocket | undefined;
     try {
         const evalOn = async (path: string, script: string) => {
-            tab = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`http://127.0.0.1:${server.port}${path}`)}`, { method: "PUT" })).json();
+            tab = await newTab(CDP, `http://127.0.0.1:${server.port}${path}`);
             ws = new WebSocket(tab.webSocketDebuggerUrl);
             await new Promise((resolve, reject) => { ws!.onopen = resolve; ws!.onerror = reject; });
             let id = 0; const pending = new Map<number, (v: any) => void>();
             ws.onmessage = e => { const m = JSON.parse(String(e.data)); pending.get(m.id)?.(m.result?.result?.value); };
             const evaluate = (expression: string) => new Promise<any>(resolve => { pending.set(++id, resolve); ws!.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } })); });
             for (let i = 0; i < 100 && !await evaluate("!!document.querySelector('[data-model-picker]')"); i++) await Bun.sleep(30);
-            try { return await evaluate(script); } finally { ws.close(); ws = undefined; await fetch(`${CDP}/json/close/${tab.id}`); tab = undefined; }
+            try { return await evaluate(script); } finally { ws.close(); ws = undefined; await tab.close(); tab = undefined; }
         };
         const formResult = await evalOn("/", `(() => {
             const highlighted = (root, sel) => [...root.querySelectorAll(sel)].filter(el => el.hasAttribute('aria-current') || el.getAttribute('aria-selected') === 'true').map(el => el.getAttribute('title'));
@@ -114,5 +114,5 @@ test.skipIf(!hasTestChrome())("switching providers and clicking models highlight
         })()`);
         expect(agentResult.initial).toEqual(["claude-opus-5"]);
         expect(agentResult.afterClick).toEqual(["claude-fable-5"]);
-    } finally { ws?.close(); if (tab) await fetch(`${CDP}/json/close/${tab.id}`); server.stop(true); }
+    } finally { ws?.close(); if (tab) await tab.close(); server.stop(true); }
 }, 20000);

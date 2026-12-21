@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 let ctx: any;
@@ -43,7 +43,7 @@ afterAll(async () => {
 });
 
 test.skipIf(!CDP)("a neutral Dock ring opens readable reset details with pointer or keyboard and marks real exhaustion", async () => {
-    const tab: any = await (await fetch(`${CDP}/json/new?about:blank`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, "about:blank");
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let nextId = 0;
@@ -113,7 +113,7 @@ test.skipIf(!CDP)("a neutral Dock ring opens readable reset details with pointer
         expect(requests).toBeGreaterThanOrEqual(2);
     } finally {
         ws.close();
-        await fetch(`${CDP}/json/close/${tab.id}`);
+        await tab.close();
     }
 }, 30_000);
 

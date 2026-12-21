@@ -3,7 +3,7 @@
 // action closes the popup, and the icon follows without a reload. Skipped without Chrome.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const ctx: any = await mkTestCtx();
@@ -19,7 +19,7 @@ afterAll(() => server?.stop(true));
 
 test.skipIf(!CDP)("the target icon opens the goal form: Start needs a text, Save without starting keeps it grey, ⌘Enter starts it and the icon turns blue", async () => {
     const agent = await ctx.fns.agent.start({ model: "mock:test" });
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`http://127.0.0.1:${server.port}/agent/${agent.id}`)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, `http://127.0.0.1:${server.port}/agent/${agent.id}`);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let n = 0;
@@ -66,6 +66,6 @@ test.skipIf(!CDP)("the target icon opens the goal form: Start needs a text, Save
         expect(await until(`(${icon})?.tone === 'info' && ${icon}`)).toEqual({ label: "Goal active: ship the release today — click to edit", tone: "info", background: "rgba(0, 0, 0, 0)", pressed: null });
     } finally {
         ws.close();
-        await fetch(`${CDP}/json/close/${tab.id}`).catch(() => null);
+        await tab.close();
     }
 }, 60_000);

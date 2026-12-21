@@ -3,7 +3,7 @@
 // sibling badges stay on one horizontal row, and the long agent title truncates cleanly with ellipsis.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const LONG_TITLE = "Investigate COV001: scripts/code_graph_search.py:1311";
@@ -70,7 +70,7 @@ afterAll(async () => {
 });
 
 async function openTab() {
-    const target: any = await (await fetch(`${CDP}/json/new?about:blank`, { method: "PUT" })).json();
+    const target: any = await newTab(CDP, "about:blank");
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
     let id = 0;
@@ -99,7 +99,7 @@ async function openTab() {
         for (const req of pending.values()) { clearTimeout(req.timer); req.reject(new Error("Tab closed")); }
         pending.clear();
         ws.close();
-        await fetch(`${CDP}/json/close/${target.id}`).catch(() => undefined);
+        await target.close();
     };
     await send("Page.enable");
     return { send, evaluate, close };

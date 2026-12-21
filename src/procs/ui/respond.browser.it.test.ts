@@ -6,7 +6,7 @@
 // developer's browser; skipped when no Chrome is installed.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../../_testCtx.entry";
-import { testChrome } from "../../../test/chrome/headless";
+import { testChrome, newTab } from "../../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const available = !!CDP;
@@ -35,7 +35,7 @@ afterAll(() => server?.stop(true));
 
 /** Opens a background tab, clicks the button, returns the toast text and the action's HTTP status. */
 async function clickInChrome(): Promise<{ toast: string; status: number }> {
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`http://127.0.0.1:${server.port}/`)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, `http://127.0.0.1:${server.port}/`);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let id = 0;
@@ -60,7 +60,7 @@ async function clickInChrome(): Promise<{ toast: string; status: number }> {
         })`);
     } finally {
         ws.close();
-        await fetch(`${CDP}/json/close/${tab.id}`).catch(() => {});
+        await tab.close();
     }
 }
 

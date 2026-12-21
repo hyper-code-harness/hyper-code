@@ -2,7 +2,7 @@
 // + a toast; popup.js must close the dialog (htmx leaves ctx.target as the selector string) and the toast shows.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkTestCtx } from "../_testCtx.entry";
-import { testChrome } from "../../test/chrome/headless";
+import { testChrome, newTab } from "../../test/chrome/headless";
 
 const CDP = (await testChrome()) ?? "";
 const ctx = await mkTestCtx();
@@ -25,7 +25,7 @@ beforeAll(async () => {
 afterAll(() => server?.stop(true));
 
 test.skipIf(!CDP)("empty retargeted answer closes the popup and shows the toast", async () => {
-    const tab: any = await (await fetch(`${CDP}/json/new?${encodeURIComponent(`http://127.0.0.1:${server.port}/`)}`, { method: "PUT" })).json();
+    const tab: any = await newTab(CDP, `http://127.0.0.1:${server.port}/`);
     const ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
     let id = 0; const pending = new Map<number, (v: any) => void>();
@@ -39,5 +39,5 @@ test.skipIf(!CDP)("empty retargeted answer closes the popup and shows the toast"
               if ((!open && toast) || Date.now() - t0 > 3000) done({ open, toast }); else setTimeout(poll, 30); })(); })`);
         expect(seen.open).toBe(false);
         expect(seen.toast).toContain("Отправлено исполнителю");
-    } finally { ws.close(); await fetch(`${CDP}/json/close/${tab.id}`).catch(() => {}); }
+    } finally { ws.close(); await tab.close(); }
 }, 15000);

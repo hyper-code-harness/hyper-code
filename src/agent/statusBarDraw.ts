@@ -19,6 +19,8 @@ export default function (ctx: Context, _session: Session | null, opts: {
     part: "stop";
     /** A run is in progress or queued — stop instead of send. */
     busy: boolean;
+    /** Default follow-up action while running: "queue" (default) or "steer". */
+    followUpMode?: "queue" | "steer";
 } | {
     /** Chat whose statusbar route the region re-fetches. */
     agentId: string;
@@ -37,7 +39,36 @@ export default function (ctx: Context, _session: Session | null, opts: {
 }): string {
     const w = ctx.fns.w;
     const id = encodeURIComponent(opts.agentId);
-    if (opts.part === "stop") return w.sendButton({ running: opts.busy, stop: { post: `/agent/${id}/stop`, swap: "none" }, marks: { action: "stop", entity: "agent", id: opts.agentId } });
+    if (opts.part === "stop") {
+        if (!opts.busy) return w.sendButton({ running: false });
+        const defaultMode = opts.followUpMode === "steer" ? "steer" : "queue";
+        const oppositeMode = defaultMode === "queue" ? "steer" : "queue";
+        const modeLabel = defaultMode === "queue" ? "Queue" : "Steer";
+        const oppositeLabel = oppositeMode === "queue" ? "Queue" : "Steer";
+        const sendBtn = w.pressable({
+            html: `<span>${modeLabel}</span>`,
+            label: defaultMode === "queue" ? "Queue message for next turn" : "Steer active turn immediately",
+            title: defaultMode === "queue" ? "Queue (⌘↵ to steer)" : "Steer (⌘↵ to queue)",
+            submit: { name: "mode", value: defaultMode },
+            marks: { action: defaultMode === "queue" ? "queue-send" : "steer-send", entity: "agent", id: opts.agentId },
+            attrs: {
+                "data-submit-mode": defaultMode,
+                "data-default-mode": defaultMode,
+                "data-opposite-mode": oppositeMode,
+            },
+            class: "w-mode-send",
+        });
+        const toggleBtn = w.pressable({
+            html: w.icon({ name: "caret-up-down", size: 12 }),
+            label: `Default while running: ${modeLabel} — click to switch to ${oppositeLabel}`,
+            title: `Switch default mode to ${oppositeLabel}`,
+            action: { post: `/agent/${id}/follow-up-mode`, swap: "none" },
+            marks: { action: "toggle-follow-up-mode", entity: "agent", id: opts.agentId },
+            class: "w-mode-toggle",
+        });
+        const stopBtn = w.sendButton({ running: true, stop: { post: `/agent/${id}/stop`, swap: "none" }, marks: { action: "stop", entity: "agent", id: opts.agentId } });
+        return `<span class="w-mode-split" data-mode="${defaultMode}">${sendBtn}${toggleBtn}</span>${stopBtn}`;
+    }
     // A live region: the shared stream tells it when its agent moved, and the interval is only a watchdog.
     return ctx.fns.ui.live({
         id: "status-bar",

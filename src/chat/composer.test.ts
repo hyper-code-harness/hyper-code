@@ -17,7 +17,7 @@ test("the box's model is its parts' models — the same each part gives alone; a
         chip: await ctx.fns.chat.modelChip(part),
         goal: { agentId: id, status: "none", label: "No goal — click to set one" },
         plan: { agentId: id, status: "none", title: "No plan — click to add tasks" },
-        team: null, ring: null,
+        team: null, ring: null, queue: null,
         jobs: { agentId: id, wake: { icon: "alarm", idle: true, label: "No wake-ups — click to add one" } },
         stop: { agentId: id, part: "stop", busy: false },
         inject: { above: false, trigger: expect.any(String), panel: expect.any(String) },

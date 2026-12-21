@@ -33,11 +33,14 @@ describe("agent.submitMessage", () => {
 
         const first = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "are you there?", debounceMs: 0 });
         expect(await due()).toBe(first.sendAt);
-        // The debounce still moves forward with the latest message.
+        expect(first.queued).toBe(false);
+        // A second message arriving while the first is already scheduled queues instead of coalescing or delaying the first turn.
         const second = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "hello?", debounceMs: 60_000 });
-        expect(await due()).toBe(second.sendAt);
-        expect(await ctx.fns.agent.claimPendingTurn({ now: Date.now() })).toBeNull();
-        expect((await ctx.fns.agent.claimPendingTurn({ now: second.sendAt }))?.id).toBe(agent.id);
+        expect(second.queued).toBe(true);
+        expect(second.queueItemId).toBeTruthy();
+        expect(await due()).toBe(first.sendAt);
+        expect((await ctx.fns.agent.claimPendingTurn({ now: first.sendAt }))?.id).toBe(agent.id);
+        expect((await ctx.fns.agent.listQueuedMessages({ agentId: agent.id })).map((q: any) => q.text)).toEqual(["hello?"]);
     });
 
     test("a retry with the same request id stores nothing twice; empty input and an unknown agent are refused", async () => {
@@ -45,7 +48,7 @@ describe("agent.submitMessage", () => {
         const agent = await ctx.fns.agent.start({ model: "mock:test", title: "submit" });
         const first = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "once", requestId: "r-1" });
         const second = await ctx.fns.agent.submitMessage({ agentId: agent.id, text: "once", requestId: "r-1" });
-        expect(second).toEqual({ messageIdx: first.messageIdx, duplicate: true, sendAt: null, attachments: [] });
+        expect(second).toMatchObject({ messageIdx: first.messageIdx, duplicate: true, sendAt: null, attachments: [] });
         expect((await ctx.fns.session.getMessages({ id: agent.id })).filter((m: any) => m.role === "user")).toHaveLength(1);
         expect((await ctx.fns.session.getEvents({ id: agent.id })).filter((e: any) => e.type === "user")).toHaveLength(1);
         await expect(ctx.fns.agent.submitMessage({ agentId: agent.id, text: "   " })).rejects.toMatchObject({ message: "empty input", code: "bad_input" });

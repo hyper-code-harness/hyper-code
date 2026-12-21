@@ -328,7 +328,7 @@ html[data-layout="desktop"] body[data-presentation="sidebar"] [data-page="agent"
   #app-popup[data-popup-kind="anchored"] .app-popup-body { padding: 0.375rem !important; background: var(--w-surface-raised, transparent); }
 
 </style>
-${((ctx.state as any).procs?.styles ?? []).map((st: any) => `<link rel="stylesheet" href="${esc(st.href)}">`).join("\n")}
+${((ctx.state as any).procs?.styles ?? []).map((st: any) => `<link rel="stylesheet" data-css href="${esc(st.href)}">`).join("\n")}
 ${opts.headExtra ?? ""}
 <!-- client.js first: every later script subscribes through window.hyperLive (docs/live-updates.md). -->
 <script src="/procs/events/client.js" defer></script>

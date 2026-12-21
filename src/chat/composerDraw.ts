@@ -12,6 +12,7 @@
  * @param opts.jobs Background-jobs badge (jobs.badgeDraw); null while nothing runs.
  * @param opts.ring Context ring (chat.contextRingDraw); null before the first answer.
  * @param opts.stop Send or stop control (agent.statusBarDraw, its "stop" part).
+ * @param opts.queue Pending follow-up message queue tray (agent.queueTrayDraw); empty or omitted when none are queued.
  * @param opts.inject Prompt inject (chat.promptInject): its trigger and popover as markup, and where the trigger sits.
  * @param opts.tools Plugin tools right before send ($chattool_ files), each drawn by chat.renderParts.
  */
@@ -32,6 +33,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     ring: Parameters<Context["fns"]["chat"]["contextRingDraw"]>[0] | null;
     /** Send or stop control (agent.statusBarDraw, its "stop" part). */
     stop: Parameters<Context["fns"]["agent"]["statusBarDraw"]>[0];
+    /** Pending follow-up message queue tray (agent.queueTrayDraw). */
+    queue?: Parameters<Context["fns"]["agent"]["queueTrayDraw"]>[0] | null;
     /** Prompt inject (chat.promptInject): its trigger and popover as markup, and where the trigger sits. */
     inject: {
         /** The trigger takes a line above the text (a custom inject); otherwise it is a quiet icon among the meters. */ above: boolean;
@@ -46,6 +49,15 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     // watchdog. The region is drawn here even when its part is empty — that is where the part appears later.
     const region = (name: string, url: string, css: string, html: string, every = 30) =>
         ctx.fns.ui.live({ id: `chat-${name}`, url, topic: `agent:${opts.agentId}`, every, swap: "innerHTML", attrs: `class="${css}"`, html });
+    const queueTrayHtml = ctx.fns.ui.live({
+        id: "chat-queue-tray",
+        url: `/agent/${id}/queue`,
+        topic: `agent:${opts.agentId}`,
+        every: 30,
+        swap: "innerHTML",
+        attrs: 'class="w-queue-live" aria-live="polite" aria-relevant="additions removals"',
+        html: opts.queue ? ctx.fns.agent.queueTrayDraw(opts.queue) : "",
+    });
     const composer = await ctx.fns.ui.chatComposer({
         action: `/agent/${id}?debounceSeconds=0.1`,
         controlsHtml: region("stop-control", `/agent/${id}/statusbar?part=stop`, "w-composer-send", ctx.fns.agent.statusBarDraw(opts.stop)),
@@ -59,5 +71,5 @@ export default async function (ctx: Context, _session: Session | null, opts: {
             + region("context-ring", `/chat/${id}/ring`, "w-composer-meters", opts.ring ? ctx.fns.chat.contextRingDraw(opts.ring) : "", 60)
             + (opts.tools.length ? `<span class="w-composer-meters" data-chat-tools>${opts.tools.join("")}</span>` : ""),
     });
-    return `${composer}\n\n${opts.inject.panel}`;
+    return `${queueTrayHtml}\n${composer}\n\n${opts.inject.panel}`;
 }

@@ -70,13 +70,14 @@ async function recoverStaleRuns(ctx: Context, now: number): Promise<void> {
         params: [MAX_STALE_RETRIES, now, MAX_STALE_RETRIES, now, now - RUN_LEASE_MS],
     }) as any[];
 
-    // In this process the revoked run may still be awaiting a tool. Cooperative
-    // cancellation prevents it from continuing into another model/tool cycle.
+    // Best-effort cooperative cancellation prevents a revoked run from continuing into another cycle.
     for (const row of recovered) {
         const live = (ctx.state as any).agent?.[row.id];
         if (live) live.currentJobId = null;
+        // Best-effort abort.
         try { live?.abortController?.abort('stale_run_recovered'); } catch {}
     }
+    // Best-effort worker wake after recovery.
     if (recovered.length) { try { ctx.fns.agent.wakeWorker({}); } catch {} }
 }
 
@@ -121,6 +122,7 @@ async function runOne(ctx: Context, agentId: string, runToken: string): Promise<
                 params: [beat, agentId, runToken],
             });
             if (!touched.changes && agent.currentJobId === runToken) {
+                // Best-effort abort when lease is revoked.
                 try { agent.abortController?.abort('run_lease_revoked'); } catch {}
             }
         } finally { heartbeatBusy = false; }
@@ -148,6 +150,7 @@ async function runOne(ctx: Context, agentId: string, runToken: string): Promise<
             failure = (e?.failure as types.llm.FailureInfo | undefined) ?? null;
             errorText = failure?.message ?? e?.message ?? String(e);
             if (failure?.kind !== 'usage_limit') {
+                // Best-effort error event logging.
                 try { await ctx.fns.session.appendErrorEvent({ id: agentId, error: errorText ?? 'unknown error', ts: Date.now() }); } catch {}
             }
         }
@@ -192,7 +195,7 @@ async function runOne(ctx: Context, agentId: string, runToken: string): Promise<
                     run_token = NULL,
                     updated_at = ?
               WHERE id = ? AND run_token = ?
-              RETURNING next_run_at`,
+              RETURNING next_run_at, EXISTS (SELECT 1 FROM agent_message_queue q WHERE q.agent_id = agents.id) AS has_queue`,
             params: [advanceCursor ? 1 : 0, consumedIdx, advanceCursor ? 1 : 0, consumedIdx, ts + 100, errorText, advanceCursor ? 1 : 0, ts, agentId, runToken],
         });
 
@@ -206,6 +209,7 @@ async function runOne(ctx: Context, agentId: string, runToken: string): Promise<
             agent.abortController = null;
                 agent.isStreaming = false;
             }
+            // Best-effort state sync for fenced run.
             try { await ctx.fns.session.syncAgentState({ agent }); } catch {}
             return;
         }
@@ -228,6 +232,7 @@ async function runOne(ctx: Context, agentId: string, runToken: string): Promise<
                 await ctx.fns.agent.parkOnUsageLimit({ info: failure, originAgentId: agentId });
             } catch (error: any) {
                 console.error(`parking after usage limit failed for ${agentId}:`, error?.message ?? error);
+                // Best-effort error event fallback.
                 try { await ctx.fns.session.appendErrorEvent({ id: agentId, error: errorText ?? 'usage limit', ts: Date.now() }); } catch {}
             }
         } else {
@@ -245,6 +250,7 @@ async function runOne(ctx: Context, agentId: string, runToken: string): Promise<
                     sql: 'UPDATE agents SET next_run_at = COALESCE(next_run_at, ?) WHERE id = ?',
                     params: [ts + delayMs, agentId],
                 });
+                // Best-effort retry notice event.
                 try { await ctx.fns.session.appendErrorEvent({ id: agentId, error: `automatic retry ${done + 1}/${maxRetries} in ${Math.round(delayMs / 1000)}s`, ts: Date.now() }); } catch {}
             } else if (transient) {
                 delete retries[agentId];
@@ -255,13 +261,27 @@ async function runOne(ctx: Context, agentId: string, runToken: string): Promise<
             agent.currentJobId = null;
             agent.samplingAbortController = null;
             agent.abortController = null;
+            agent.steerRequested = false;
             agent.isStreaming = false;
         }
+        // Best-effort state sync after finalize.
         try { await ctx.fns.session.syncAgentState({ agent }); } catch {}
 
-        // If the agent left finalize with a schedule (pending work or a
-        // concurrent POST), kick the worker so the loop notices immediately.
-        const rescheduled = (finalized.rows[0] as any)?.next_run_at != null;
+        // If the run finished cleanly and no unread steered message is already waiting,
+        // pop the single oldest queued follow-up message and schedule it as one dedicated turn.
+        let rescheduled = (finalized.rows[0] as any)?.next_run_at != null;
+        const hasQueued = Boolean((finalized.rows[0] as any)?.has_queue);
+        if (advanceCursor && !rescheduled && hasQueued) {
+            try {
+                const next = await ctx.fns.agent.dispatchNextQueued?.({ agentId });
+                if (next?.dispatched) rescheduled = true;
+            } catch (error: any) {
+                ctx.fns.procs.log?.warn?.({ event: "agent.queue.dispatch-failed", agentId, msg: String(error?.message ?? error) });
+            }
+        }
+        // Best-effort live refresh on run end.
+        try { ctx.fns.procs.events?.refresh?.({ topic: `agent:${agentId}`, reason: "run-end" }); } catch {}
+        // Best-effort worker wake when rescheduled.
         if (rescheduled) { try { ctx.fns.agent.wakeWorker?.({}); } catch {} }
         // compactContext requires the finalized idle row. Run it in the
         // background so compaction cannot change the outcome of a successful turn.
@@ -298,6 +318,7 @@ async function holdWorkerLock(ctx: Context): Promise<boolean> {
         } catch (error: any) {
             // The lock lived on that connection; whoever asks next may get it.
             console.error('[workerLoop] lock connection lost:', error?.message ?? error);
+            // Best-effort release of dropped connection.
             try { st.workerLock.release(); } catch {}
             st.workerLock = null;
         }
@@ -316,6 +337,7 @@ async function holdWorkerLock(ctx: Context): Promise<boolean> {
     } catch (error: any) {
         console.error('[workerLoop] lock attempt failed:', error?.message ?? error);
     }
+    // Best-effort release when lock was not acquired.
     try { reserved.release(); } catch {}
     if (!st.workerStandbyLogged) {
         st.workerStandbyLogged = true;
@@ -329,6 +351,7 @@ async function releaseWorkerLock(ctx: Context): Promise<void> {
     const reserved = st.workerLock;
     st.workerLock = null;
     if (!reserved) return;
+    // Best-effort cleanup of advisory lock and reserved connection.
     try { await reserved.unsafe('SELECT pg_advisory_unlock(hashtext($1))', [WORKER_LOCK_KEY]); } catch {}
     try { reserved.release(); } catch {}
 }
@@ -372,15 +395,13 @@ async function workerPass(ctx: Context, inflight: Set<Promise<unknown>>): Promis
             const claim = await claimOne(ctx, Date.now());
             if (!claim) break;
             drained++;
-            // The side panel draws a running chat (spinning logo) and an unread one (dot) from the agents rows;
-            // claimOne just set run_state and runOne's finalize resets it, so both ends tell the agents topic.
+            // Best-effort rail and live composer refresh on run start.
             try { ctx.fns.events.emitAgentsChanged({ agentId: claim.id, reason: 'run-start' }); } catch {}
+            try { ctx.fns.procs.events?.refresh?.({ topic: `agent:${claim.id}`, reason: 'run-start' }); } catch {}
             const p = runOne(ctx, claim.id, claim.token).finally(() => {
                 inflight.delete(p);
+                // Best-effort rail refresh and worker wake on run end.
                 try { ctx.fns.events.emitAgentsChanged({ agentId: claim.id, reason: 'run-end' }); } catch {}
-                // A completion changes claimability (the agent becomes idle and
-                // may leave pending work). Wake the parked loop immediately;
-                // otherwise another agent can sit scheduled for MAX_IDLE_MS.
                 try { ctx.fns.agent.wakeWorker({}); } catch {}
             });
             inflight.add(p);

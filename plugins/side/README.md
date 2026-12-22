@@ -6,7 +6,8 @@ Ask a question about the current chat without disturbing it.
 - Select text in an agent reply → **Ask aside** — the selection is quoted, the question is "Explain this.".
 
 A hidden fork of the chat (same history and model, none of its working state: no plan, goal, parked state or
-delegation) answers in the background. The answer appears in the main chat as a **btw** block that the main
+delegation) answers in the background. It sees the main chat's compacted context and sends its exact system
+prompt, so the answer reads the prompt cache instead of writing a new one. The answer appears in the main chat as a **btw** block that the main
 agent never sees, and the fork is archived. The main agent keeps working while the question is answered.
 
 Under the block:

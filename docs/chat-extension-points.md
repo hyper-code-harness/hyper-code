@@ -27,6 +27,19 @@ Callers that used to strip state by hand (`agent.delegate`, `agent.delegateTask`
 `agent.updateGoalSidecar`, `knowledge.updateSidecar`, `sharedAgent.delegate`, `POST /agent/:id/fork`) rely on
 this rule and only add their own marker.
 
+**What a fork sees and sends.** The child must look to the model exactly like its parent at the fork point, so a
+side question costs a prompt-cache read, not a new 600K-token write:
+
+- **Context.** A fork without its own compaction uses its parent's *projection* — the parent's folds and
+  compaction checkpoint applied, recursively up the chain — cut at the fork point, then its own rows with its own
+  folds (`agent.contextProjection`). Without this a fork of a long self-compacted chat replays the parent's raw
+  history and overflows the window.
+- **System prompt.** Byte for byte the parent's: `session.fork` copies the parent's `meta` and project, the canvas
+  section is dropped only for team members and their forks, and self-compaction settings and folds are looked up
+  along `agent.promptLineage` (the chat itself, then its parents up to a team member).
+- **`/fork [title]`** (core command, `src/agent/$command_fork.ts`) branches the current chat into an ordinary
+  visible chat and opens it.
+
 ## `$command_<name>.ts` — `/name` in the message box
 
 ```ts
@@ -44,7 +57,8 @@ export default {
 ```
 
 - **Suggestions.** Typing `/` at the start of the message lists commands and the agent's skills together
-  (`GET /chat/commands?agent=<id>`); a command shows `name`, `hint` and `description`.
+  (`GET /chat/commands?agent=<id>`); a command shows `name`, `hint` and `description`. Each alias is listed too, as its
+  own row pointing at the command (`aliasOf`), so `/btw` is found by typing `/b`.
 - **Dispatch.** `agent.submitMessage` checks the text before it writes anything: `/name args` with a registered
   name or alias runs `run` instead of sending a message. Only a person's message from the composer (or the mobile
   API) is a command; an agent message, a job result or a plan nudge that starts with `/` is plain text.
@@ -99,6 +113,16 @@ export default {
   the server reads the message's text.
 - **Result.** Same as for selections.
 
+## Feed blocks outside the model context
+
+An agent's chat shows **events**; the model sees only **messages**. A plugin that wants something visible in the
+chat but not in the agent's context appends an event to that chat (`session.appendEvent`) and updates it in place
+(`session.replaceEventAt`); `agent.renderEventHtml` draws it. The `btw` block of `plugins/side` works this way:
+an event `{ type: "btw", question, quote?, quoteIdx?, sideId, status: "pending" | "done" | "error", answer? }`
+appended to the main chat, rendered as a card while the hidden fork answers (`ui.live` topic `btw:<sideId>`), then
+replaced with the answer. The main agent never sees it unless the person presses **Send to agent**. Blocks without
+a message index stay in the compact-context view of the chat (`agent.renderSleepContextHtml`).
+
 ## Shared rules
 
 - **Trust.** A `run` executes on the server with the caller's session, behind the sign-in gate.
@@ -127,3 +151,7 @@ export default {
 | `src/chat/selectionPanel.ts`, `$selection_quote.ts` | the toolbar and the built-in Quote |
 | `src/agent/renderEventHtml.ts` | message menu with plugin items |
 | `src/agent/$script_chat.js` | suggestions, placing the toolbar, applying `hyper-chat-action` |
+| `src/agent/contextProjection.ts` | a fork's model context: the parent's projection cut at the fork point |
+| `src/agent/promptLineage.ts` | the chain whose settings and folds a fork's prompt uses |
+| `src/agent/$command_fork.ts` | the core's own `/fork` |
+| `src/agent/renderEventHtml.ts` (`btw`), `renderSleepContextHtml.ts` | feed blocks outside the model context |

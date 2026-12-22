@@ -6,6 +6,9 @@ selected text and actions on a message — plus the fork rule they rely on. Each
 in a module's `src/<module>/` folder, loaded by a `$loader_<kind>.ts` in the core and registered under the id
 `<module>.<name>`, so two plugins never shadow each other.
 
+A complete example that uses all of them is `plugins/side` (side chats: `/side` and `/btw`, "Ask aside" on
+selected text, a side-chats card in the panel, the side chat open on the canvas as a hidden fork of the chat).
+
 ## Fork: a child starts clean
 
 `session.fork({ id, title?, offset?, visibility?, withPlan? })` gives the child the parent's transcript up to

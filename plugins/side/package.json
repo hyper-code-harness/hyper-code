@@ -1,0 +1,12 @@
+{
+  "name": "side",
+  "private": true,
+  "type": "module",
+  "procs": {
+    "src": "src",
+    "label": "Side chats",
+    "icon": "ph-chats-circle",
+    "optional": true,
+    "description": "Ask a side question in a hidden fork of the chat, opened on the canvas beside it, without disturbing the main conversation."
+  }
+}

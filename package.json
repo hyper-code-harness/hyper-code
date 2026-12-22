@@ -59,6 +59,7 @@
       "procs/log": {},
       "procs/telemetry": {},
       "procs/db": {},
+      "stall": {},
       "procs/migrate": {},
       "auth": {},
       "controlPlane": {},

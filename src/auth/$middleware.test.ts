@@ -88,3 +88,22 @@ test("frame sign-in never returns to another site or to an auth page", async () 
         expect(html).toContain(`href="/auth/login?next=%2F" target="_top"`);
     }
 });
+
+test("the supervisor's liveness probe answers before sign-in, guards and the database", async () => {
+    const ctx = context({ user: null, required: true });
+    let asked = 0;
+    ctx.fns.auth.currentUser = async () => { asked++; return { user: null, required: true }; };
+    ctx.fns.http.guardRequest = async () => { asked++; return new Response("guarded", { status: 403 }); };
+    const live = await middleware(ctx, null, { req: new Request("http://127.0.0.1:3010/health/live", { headers: { host: "127.0.0.1:3010" } }) });
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("ok");
+    expect(live?.headers.get("cache-control")).toBe("no-store");
+    const head = await middleware(ctx, null, { req: new Request("http://127.0.0.1:3010/health/live", { method: "HEAD" }) });
+    expect(head?.status).toBe(200);
+    expect(asked).toBe(0);
+    // Only the exact path and only reads: anything else goes through the gate as before.
+    const post = await middleware(ctx, null, { req: new Request("http://127.0.0.1:3010/health/live", { method: "POST" }) });
+    expect(post?.status).toBe(403);
+    const other = await middleware(ctx, null, { req: new Request("http://127.0.0.1:3010/health/live/x") });
+    expect(other?.status).toBe(403);
+});

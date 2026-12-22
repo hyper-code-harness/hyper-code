@@ -100,7 +100,7 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         const started = tasks.some(t => t.status === "done" || t.status === "skipped" || Number(t.elapsedMs ?? 0) > 0);
         const count = `${done} of ${tasks.length} done${skipped ? ` (${skipped} skipped)` : ""}`;
         // Who paused the plan and why (session.pausePlan); a pause by Stop carries no note.
-        const pausedWord = plan?.pauseReason === "agent" ? "Paused by the agent" : plan?.pauseReason === "limit" ? "Paused: reminders ignored" : "Paused";
+        const pausedWord = plan?.pauseReason === "agent" ? "Paused by the agent" : plan?.pauseReason === "limit" ? "Paused: reminders ignored" : plan?.pauseReason === "stall" ? "Paused: Hyper restarted after a hang" : "Paused";
         const summary = !tasks.length ? "" : [state === "done" ? "All done" : paused ? `${started ? pausedWord : "Not started"} · ${count}` : count, total >= 1000 ? short(total) : ""].filter(Boolean).join(" · ");
         return { title: String(plan?.title || "Plan"), todo: {
             items, state, summary, error,

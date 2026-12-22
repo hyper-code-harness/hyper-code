@@ -36,6 +36,7 @@ export default async function (
     await Promise.all(due.map(async (row) => {
         const id = String(row.id);
         checked.push(id);
+        const stallToken = ctx.fns.stall?.mark?.({ kind: "job", label: `job ${row.runner}`, agentId: row.agent_id ? String(row.agent_id) : undefined }) ?? -1;
         const spec = typeof row.spec === "string" ? JSON.parse(row.spec) : row.spec ?? {};
         const state = typeof row.state === "string" ? JSON.parse(row.state) : row.state ?? {};
         const age = now - Number(row.started_at ?? row.created_at);
@@ -93,6 +94,8 @@ export default async function (
             await ctx.fns.procs.log.warn({ event: "jobs.poll.failed", msg: String(error?.message ?? error), jobId: id });
             const schedule = row.runner === "at" || row.runner === "cron" || row.runner === "watch";
             await reschedule(now + 10_000, { lastError: String(error?.message ?? error).slice(0, 500), ...(schedule ? { occurrence: state.occurrence ?? Number(row.next_at) } : {}) }).catch(() => undefined);
+        } finally {
+            ctx.fns.stall?.done?.({ token: stallToken });
         }
     }));
     const ending = endings.map((e) => e.id);

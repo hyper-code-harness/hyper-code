@@ -51,6 +51,9 @@ export default async function (
     // is built even with no route, because middleware runs either way.
     const rctx = makeRequestCtx(ctx, { kind: wantsSocket ? 'ws' : 'http', req, params: m?.params ?? {}, url, route: m?.path });
     rctxRef = rctx;
+    // hyper-code2: the stall watchdog names the request if the process stops answering while it is handled —
+    // by its route template (/agent/:id/statusbar), never the raw URL with ids or query.
+    const stallToken = (ctx.fns as any).stall?.mark?.({ kind: "http", label: `${req.method} ${m?.path ?? "(unmatched)"}` }) ?? -1;
     try {
         // Middleware (by path prefix) run BEFORE matching, and so also for
         // a path this app does not route: that is what lets one answer for
@@ -89,6 +92,8 @@ export default async function (
         const dev = ctx.env.NODE_ENV !== 'production';
         const body = dev ? `${e?.message}\n\n${e?.stack ?? ''}` : 'Internal Server Error';
         return stamp(new Response(body, { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8' } }));
+    } finally {
+        (ctx.fns as any).stall?.done?.({ token: stallToken });
     }
 }
 

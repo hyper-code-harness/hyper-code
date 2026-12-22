@@ -26,10 +26,12 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     }
     let target: any = derived.fns; for (const segment of String(run.fn).split(".")) target = target?.[segment];
     const started = Date.now(); let status = "done", result: any = null, error: string | null = null;
+    const stallToken = ctx.fns.stall?.mark?.({ kind: "job", label: `cron ${run.task_name}` }) ?? -1;
     try { if (typeof target !== "function") throw new Error(`unknown runtime function: ${run.fn}`); result = await target(typeof run.args === "string" ? JSON.parse(run.args) : (run.args ?? {})); }
     catch (cause: any) { status = "error"; error = String(cause?.stack ?? cause?.message ?? cause).slice(0, 16000); }
     finally { services.delete(serviceSession); }
     let resultJson = "null"; try { const json=JSON.stringify(result ?? null); resultJson=json.length<=8192?json:JSON.stringify({truncated:true,bytes:json.length}); } catch { resultJson=JSON.stringify({unserializable:true}); }
+    ctx.fns.stall?.done?.({ token: stallToken });
     const finished = Date.now();
     await ctx.fns.procs.db.run({ sql: "UPDATE cron_runs SET status=?, result=?::jsonb, error=?, finished_at=? WHERE id=?", params: [status, resultJson, error, finished, run.id] });
     await ctx.fns.procs.db.run({

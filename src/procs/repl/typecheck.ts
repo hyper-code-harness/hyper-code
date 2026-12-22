@@ -107,6 +107,9 @@ async function inProcess(ctx: Context, opts: { code: string; bindings?: Record<s
     holder.source = `export {};\nasync function __repl(${[...standardParams, ...bindingParams].join(", ")}) {\n${opts.code}\n}`;
     holder.version++;
 
+    // hyper-code2: the TypeScript service runs synchronously on the main thread; the stall watchdog names it.
+    const stallToken = (ctx.fns as any).stall?.mark?.({ kind: "sync", label: "eval typecheck" }) ?? -1;
+    try {
     const syntactic = holder.service.getSyntacticDiagnostics(holder.evalFile)
         .filter((d: any) => d.category === holder.ts.DiagnosticCategory.Error);
     if (syntactic.length) {
@@ -117,6 +120,9 @@ async function inProcess(ctx: Context, opts: { code: string; bindings?: Record<s
         .filter((d: any) => d.category === holder.ts.DiagnosticCategory.Error)
         .map((d: any) => formatDiagnostic(holder!.ts, d, headerLines));
     return { ok: errors.length === 0, errors };
+    } finally {
+        (ctx.fns as any).stall?.done?.({ token: stallToken });
+    }
 }
 
 function formatDiagnostic(ts: any, diagnostic: any, headerLines: number): string {

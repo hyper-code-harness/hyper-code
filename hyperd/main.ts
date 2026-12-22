@@ -38,6 +38,7 @@ type Sup = {
     carry: string;
     probing?: boolean;
     error?: string;
+    health?: { run: number; nextAt: number; fails: number; probing: boolean; bad: boolean; restartedAt?: number };
     env?: Record<string, string>; // one-shot env from the API (secrets): memory only, never on disk
 };
 const units = new Map<string, Sup>();
@@ -325,6 +326,7 @@ async function tick() {
                 Promise.race([probe(s, ""), Bun.sleep(limit).then(() => false)])
                     .then((ok) => { if (ok && s.state === "starting" && s.run === run) markReady(s); }).finally(() => { s.probing = false; });
             }
+            healthTick(s, now);
             if (s.state === "starting" && s.unit.ready && now - (s.startedAt ?? now) > (s.unit.ready.timeoutMs ?? 60_000) && !s.error) {
                 s.error = "ready timeout";
                 emit(name, "unhealthy", { reason: "ready timeout" });
@@ -333,6 +335,68 @@ async function tick() {
             if (s.error !== String(error?.message ?? error)) { s.error = String(error?.message ?? error); emit(name, "error", { error: s.error }); }
         }
     }
+}
+
+// ---- health: a ready service that stops answering ------------------------------------------------------
+// ready only says a run started; health keeps asking it afterwards. A run that fails `failures` probes in a row
+// gets one "unhealthy" event and a native stack sample of its processes (macOS `sample`), and with
+// action: restart its process group is killed so the restart policy starts it again (at most once per
+// restartEveryMs). Probes never overlap, start graceMs after ready, and pause while skipIf exists (an update).
+function healthTick(s: Sup, now: number) {
+    const h = s.unit.health;
+    if (!h || !["running", "ready"].includes(s.state) || !s.want) return;
+    if (!s.health || s.health.run !== s.run) s.health = { run: s.run, nextAt: 0, fails: 0, probing: false, bad: false, restartedAt: s.health?.restartedAt };
+    const hs = s.health;
+    if (hs.probing || now < hs.nextAt) return;
+    if (now - (s.readyAt ?? s.startedAt ?? now) < (h.graceMs ?? 120_000)) return;
+    if (h.skipIf && existsSync(expand(h.skipIf))) { hs.nextAt = now + (h.intervalMs ?? 10_000); return; }
+    hs.probing = true;
+    hs.nextAt = now + (h.intervalMs ?? 10_000);
+    const run = s.run;
+    const timeoutMs = h.timeoutMs ?? 5000;
+    const started = Date.now();
+    fetch(h.http, { signal: AbortSignal.timeout(timeoutMs) }).then((res) => res.ok, () => false).then(async (ok) => {
+        if (s.run !== run || !["running", "ready"].includes(s.state)) return;
+        if (ok) {
+            if (hs.bad) emit(s.unit.name, "healthy", { afterFailures: hs.fails });
+            hs.fails = 0; hs.bad = false;
+            return;
+        }
+        hs.fails += 1;
+        if (hs.fails < (h.failures ?? 6) || hs.bad) return;
+        hs.bad = true;
+        emit(s.unit.name, "unhealthy", { reason: "health", url: h.http, failures: hs.fails, probeMs: Date.now() - started });
+        const samples = await sampleRun(s).catch(() => []);
+        if (samples.length) emit(s.unit.name, "health_sample", { files: samples });
+        const every = h.restartEveryMs ?? 600_000;
+        if ((h.action ?? "report") === "restart" && s.run === run && (hs.restartedAt == null || Date.now() - hs.restartedAt >= every)) {
+            hs.restartedAt = Date.now();
+            emit(s.unit.name, "health_restart", { failures: hs.fails });
+            signalRun(s, "SIGKILL");
+        }
+    }).finally(() => { hs.probing = false; });
+}
+
+// A few seconds of native stacks of the run's process and its direct children (the stuck one is usually a child:
+// run-service → src/$main.ts). macOS only; one at a time per run, 10 s each at most, no shell.
+async function sampleRun(s: Sup): Promise<string[]> {
+    if (process.platform !== "darwin") return [];
+    const child = (() => { try { return pidOf(s.unit.name, s.run, "child.pid"); } catch { return null; } })();
+    if (!child) return [];
+    const kids = await (async () => {
+        const p = Bun.spawn(["pgrep", "-P", String(child)], { stdout: "pipe", stderr: "ignore" });
+        const out = await new Response(p.stdout).text();
+        await p.exited;
+        return out.split("\n").map(Number).filter(Boolean);
+    })().catch(() => [] as number[]);
+    const files: string[] = [];
+    for (const pid of [child, ...kids].slice(0, 4)) {
+        const file = join(runDir(s.unit.name, s.run), `sample-${pid}-${Date.now()}.txt`);
+        const p = Bun.spawn(["/usr/bin/sample", String(pid), "3", "-file", file], { stdout: "ignore", stderr: "ignore" });
+        const t = setTimeout(() => p.kill("SIGKILL"), 10_000);
+        try { if ((await p.exited) === 0 && existsSync(file)) files.push(file); } finally { clearTimeout(t); }
+    }
+    return files;
 }
 
 // ---- recovery and unit files ------------------------------------------------------------------------

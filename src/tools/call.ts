@@ -98,12 +98,18 @@ export default async function (
     callCtx.toolRun = run;
     // Stop reaches the code, not only the wait: ctx.fns refuses calls through this ctx once aborted.
     callCtx.signal = run.controller.signal;
+    // The stall watchdog names this call if the process stops answering while it runs (no code, only its hash).
+    const stallToken = ctx.fns.stall?.mark?.({
+        kind: "tool", label: tool.wireName, agentId: opts.agent?.id, runId: run.id,
+        codeHash: typeof args?.code === "string" ? Bun.hash(args.code).toString(16).slice(0, 8) : undefined,
+    }) ?? -1;
 
     // Declaration and implementation are separate files, so the fn is resolved
     // through ctx.fns by its dotted name — which also means a hot-reloaded
     // implementation is picked up without touching the declaration.
     const fn = String(tool.fn).split(".").reduce((node: any, seg: string) => node?.[seg], callCtx.fns);
     if (typeof fn !== "function") {
+        ctx.fns.stall?.done?.({ token: stallToken });
         ctx.fns.tools.endRun({ id: run.id });
         return { output: `Error: tool "${tool.wireName}" declares fn "${tool.fn}", but nothing is registered under that name`, isError: true };
     }
@@ -164,6 +170,7 @@ export default async function (
     } finally {
         // Unconditional: an indicator that outlives its work is the same lie
         // as no indicator at all, just more convincing.
+        ctx.fns.stall?.done?.({ token: stallToken });
         ctx.fns.tools.endRun({ id: run.id });
     }
     attrs["tool.aborted"] = run.aborted;

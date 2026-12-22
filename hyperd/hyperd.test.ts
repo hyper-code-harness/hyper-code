@@ -65,6 +65,13 @@ describe("Unit", () => {
         expect(() => checkUnit({ name: "a b", cmd: "x" })).toThrow(/name/);
         expect(checkUnit({ name: "a", cmd: ["true"] }).name).toBe("a");
     });
+
+    test("health is checked strictly too", () => {
+        expect(checkUnit({ name: "a", cmd: "x", health: { http: "http://127.0.0.1:3010/health/live", action: "restart", failures: 6 } }).health?.action).toBe("restart");
+        expect(() => checkUnit({ name: "a", cmd: "x", health: { intervalMs: 10 } })).toThrow(/health.http/);
+        expect(() => checkUnit({ name: "a", cmd: "x", health: { http: "u", action: "kill" } })).toThrow(/health.action/);
+        expect(() => checkUnit({ name: "a", cmd: "x", health: { http: "u", every: 1 } })).toThrow(/health: unknown key "every"/);
+    });
     test("TS unit files are evaluated in a subprocess and named after the file", async () => {
         const u = await loadUnitFile(join(unitsDir, "computed.ts"));
         expect(u).toMatchObject({ name: "computed", env: { PORT: "3007" } });
@@ -131,6 +138,41 @@ describe("hyperd", () => {
         expect(done.lastExit.reason).toBe("test");
         const ps = Bun.spawnSync(["pgrep", "-g", String(u.pid)]).stdout.toString().trim();
         expect(ps).toBe("");
+    });
+
+    test("health: a ready service that stops answering is reported, and restarted with action restart", async () => {
+        const port = 47000 + Math.floor(Math.random() * 2000);
+        const hang = join(root, `hang-${port}`);
+        // Answers until the hang file exists, then never answers (a frozen event loop, as seen from outside).
+        const server = `Bun.serve({ port: ${port}, fetch: async () => { if (await Bun.file(${JSON.stringify(hang)}).exists()) await new Promise(() => {}); return new Response("ok"); } }); console.log("listening");`;
+        const health = { http: `http://127.0.0.1:${port}/`, intervalMs: 100, timeoutMs: 200, failures: 3, graceMs: 0 };
+        await api("/run", { body: { unit: { name: "frozen", cmd: ["bun", "-e", server], ready: { log: "listening" }, health: { ...health, action: "restart", restartEveryMs: 0 },
+            restart: { policy: "always", backoffMs: [50, 100] } } } });
+        await until(async () => (await unit("frozen")).state === "ready");
+        await Bun.sleep(500);
+        expect(await events("frozen", "unhealthy")).toEqual([]);                    // answering: no event
+        writeFileSync(hang, "");
+        const bad = await until(async () => (await events("frozen", "unhealthy"))[0]);
+        expect(bad).toMatchObject({ reason: "health", failures: 3 });
+        await until(async () => (await events("frozen", "health_restart")).length);
+        rmSync(hang, { force: true });
+        const again = await until(async () => { const x = await unit("frozen"); return x.state === "ready" && x.run >= 2 && x; }, 12_000);
+        expect(again.run).toBeGreaterThanOrEqual(2);
+        await api("/units/frozen/stop", { body: {} });
+
+        // report only: one event per bad spell, no restart, "healthy" once it answers again
+        await api("/run", { body: { unit: { name: "watched", cmd: ["bun", "-e", server.replace(String(port), String(port + 1)).replace(hang, hang + "b")], ready: { log: "listening" },
+            health: { ...health, http: `http://127.0.0.1:${port + 1}/` } } } });
+        await until(async () => (await unit("watched")).state === "ready");
+        writeFileSync(hang + "b", "");
+        await until(async () => (await events("watched", "unhealthy")).length);
+        await Bun.sleep(600);
+        expect((await events("watched", "unhealthy")).length).toBe(1);
+        expect(await events("watched", "health_restart")).toEqual([]);
+        expect((await unit("watched")).run).toBe(1);
+        rmSync(hang + "b", { force: true });
+        await until(async () => (await events("watched", "healthy")).length, 10_000);
+        await api("/units/watched/stop", { body: {} });
     });
 
     test("ttlMs stops a run that lives too long", async () => {

@@ -12,6 +12,14 @@ export default async function (ctx: Context, _session: Session | null, _config?:
         ctx.fns.procs.log.info({ event: "agent.worker.disabled", msg: "agent worker disabled by AGENT_WORKER=off" });
         return;
     }
+    // Agents that were running code when the previous process froze and died wait for their person instead of
+    // resuming into the same freeze (stall.quarantine; reads the previous process's unfinished stall record).
+    try {
+        const q = await ctx.fns.stall?.quarantine?.({});
+        if (q?.held?.length) ctx.fns.procs.log.warn({ event: "agent.quarantined", msg: q.held.join(", ") });
+    } catch (e: any) {
+        ctx.fns.procs.log.warn({ event: "stall.quarantine-failed", msg: String(e?.message ?? e) });
+    }
     queueMicrotask(() => {
         (ctx.state as any).workerLoopPromise = ctx.fns.agent.workerLoop({}).catch((e: any) => console.error("[workerLoop] crashed:", e?.message ?? e));
         ctx.fns.agent.startAttachments({}).catch((e: any) => console.error("[attachments] start failed:", e?.message ?? e));

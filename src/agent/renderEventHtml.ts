@@ -225,6 +225,24 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         });
     }
 
+    if (ev.type === "stall_stopped") {
+        const seconds = Math.round(Number(ev.heldMs ?? 0) / 1000);
+        return eventCard({
+            title: `Stopped ${ev.tool ?? 'a tool call'}: it held Hyper for ${seconds} s`,
+            icon: 'hand-palm', tone: 'warning',
+            body: para(esc("While it ran, the server answered nobody. Its code stops at the next ctx.fns call; a pure loop or a synchronous call needs eval with background: true.")),
+        });
+    }
+
+    if (ev.type === "stall_quarantine") {
+        const what = Array.isArray(ev.suspects) && ev.suspects.length ? ev.suspects.join(", ") : "code";
+        return eventCard({
+            title: `Hyper was restarted after hanging ${Number(ev.minutes ?? 0)} min`,
+            icon: 'warning-octagon', tone: 'warning',
+            body: para(esc(`This agent was running ${what} when the server stopped answering. It may be the cause, so it waits for you instead of going on. Send a message or press Continue in the plan to resume.`)),
+        });
+    }
+
     if (ev.type === "plan_task_skipped") {
         return eventCard({ title: 'Plan task skipped', icon: 'minus-circle', tone: 'info', body: ctx.fns.w.box({ body: esc(ev.taskTitle ?? ev.taskId ?? "Task"), mix: { weight: 'strong' } }) + para(esc(ev.reason ?? "")) });
     }

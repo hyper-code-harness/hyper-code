@@ -3,6 +3,11 @@
 // today's open local behavior but is still attached to the session, so authorship is recorded.
 export default async function (ctx: Context, session: Session | null, opts: { req: Request }): Promise<Response | void> {
     const url = new URL(opts.req.url);
+    // Liveness for the supervisor (hyperd health): answered here, before any guard, session or database, so it
+    // measures only whether the event loop answers. It says nothing but "ok".
+    if (url.pathname === "/health/live" && (opts.req.method === "GET" || opts.req.method === "HEAD")) {
+        return new Response(opts.req.method === "HEAD" ? null : "ok", { headers: { "content-type": "text/plain", "cache-control": "no-store" } });
+    }
     // Private ingress resolver must never enter ordinary sign-in/redirect/owner assertion paths.
     if (url.pathname === "/auth/local-ingress/session") return ctx.fns.auth.localIngressSession({ req: opts.req });
     const rejected = await ctx.fns.http.guardRequest({ req: opts.req });

@@ -16,8 +16,8 @@ survive 10 seconds. Set finite `restart.maxRestarts` explicitly for every contai
 Use an actual PID 1 reaper (for example `tini -- bun /opt/hyperd/main.ts`), not Bun as PID 1.
 Set PostgreSQL `stop.signal: SIGINT` and `stop.timeoutMs: 60000` (fast, clean shutdown),
 and Docker `stop_grace_period` greater than the sum of all sequential stop budgets plus margin
-(for example 150 seconds for a small stack). Readiness is a startup gate, not continuous health
-recovery: timeout currently reports unhealthy without automatically restarting a unit.
+(for example 150 seconds for a small stack). Readiness is a startup gate; continuous health is the
+separate `health` check (see below), which reports and, with `action: restart`, restarts a hung service.
 A daemon restart with the opt-in drains services; do not use it for an adoption-only restart.
 
 The API grants arbitrary process execution as the daemon's UID. There is no per-unit UID field.
@@ -114,6 +114,7 @@ cwd: ~/projects/web
 env: { PORT: "3000" }         # values are strings — quote numbers
 after: [pg-test]              # start once these are ready
 ready: { http: "http://127.0.0.1:3000/health" }   # or tcp: 3000 | exec: [...] | log: "listening"
+health: { http: "http://127.0.0.1:3000/health/live", action: report }   # optional, while running (docs/stalls.md)
 restart: { policy: on-failure, backoffMs: [1000, 30000], maxRestarts: 0 }
 stop: { signal: SIGTERM, timeoutMs: 10000 }       # whole process group; SIGKILL after the timeout
 logMatch: ["/error/i"]        # emit a log_match event for matching lines
@@ -151,6 +152,10 @@ Good to know:
 - When a process exits, whatever it left in its process group is killed.
 - Finished transient units (background jobs) are removed with their logs a day after they ended (`HYPERD_GC_MS`).
 - A ready check that never passes leaves the unit in `starting` and emits `unhealthy`; it is not restarted.
+- `health` probes a running service every `intervalMs` (10 s) after `graceMs` (2 min): `failures` (6) misses in
+  a row emit one `unhealthy` with a native `sample` of the process (macOS), and with `action: restart` kill the
+  run so the restart policy starts it again — at most once per `restartEveryMs`. A file named in `skipIf` pauses
+  the probe (an update in progress). Details and the Hyper side (`/health/live`, stall records): `docs/stalls.md`.
 - Logs are daily, the logrotate way but lazy: on the first write of a new day the writer (the holder for a
   run's `out.log`, hyperd for `events.ndjson`) moves the file to `out.<YYYY-MM-DD>.log` /
   `events.<YYYY-MM-DD>.ndjson` and starts a fresh one. About once an hour hyperd gzips day files that have

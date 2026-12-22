@@ -27,6 +27,9 @@ export default async function (
     agent: types.agent.Agent },
 ): Promise<{ system: string; messages: any[]; /** Exclusive canonical-message boundary before transient continuation instructions. */ cacheableMessageCount: number }> {
     const { agent } = opts;
+    // The synchronous part of a turn (prompt, projection, repair) is where a huge transcript can hold the process.
+    const stallToken = ctx.fns.stall?.mark?.({ kind: "turn", label: "build request", agentId: agent.id }) ?? -1;
+    try {
     // Self-compaction adds a prompt section; fold/unfold/recall/compactSelf are ordinary functions called through eval.
     (agent as any).selfCompactionTools = await Promise.resolve()
         .then(() => ctx.fns.agent.selfCompactionConfig?.({ agentId: agent.id, model: agent.model }))
@@ -179,5 +182,7 @@ export default async function (
         messages,
         cacheableMessageCount,
     };
+    } finally {
+        ctx.fns.stall?.done?.({ token: stallToken });
+    }
 }
-

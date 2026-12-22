@@ -16,6 +16,26 @@ export type ReadyCheck = {
     intervalMs?: number;
 };
 
+/** Keeps asking a running service whether it still answers; ready only says it started. */
+export type HealthCheck = {
+    /** GET this URL; healthy on 2xx within timeoutMs. */
+    http: string;
+    /** Probe period. @default 10000 */
+    intervalMs?: number;
+    /** One probe may take this long. @default 5000 */
+    timeoutMs?: number;
+    /** Failed probes in a row that make the run unhealthy. @default 6 */
+    failures?: number;
+    /** No probes for this long after the run became ready. @default 120000 */
+    graceMs?: number;
+    /** report = event + native stack sample; restart = also kill the run so the restart policy starts it again. @default "report" */
+    action?: "report" | "restart";
+    /** At most one health restart per this period. @default 600000 */
+    restartEveryMs?: number;
+    /** No probes while this file exists (an update in progress). */
+    skipIf?: string;
+};
+
 export type Unit = {
     /** Unique name: letters, digits, dot, dash, underscore. */
     name: string;
@@ -28,6 +48,7 @@ export type Unit = {
     /** Start only after these units are ready. */
     after?: string[];
     ready?: ReadyCheck;
+    health?: HealthCheck;
     restart?: {
         /** @default "on-failure" for service, "no" otherwise */
         policy?: "no" | "on-failure" | "always";
@@ -58,7 +79,7 @@ export type Unit = {
 };
 
 const NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/; // no leading dot: "." and ".." would escape units/
-const KEYS = new Set(["name", "kind", "cmd", "cwd", "env", "after", "ready", "restart", "stop", "ttlMs", "pty", "logMatch", "autostart", "owner", "labels"]);
+const KEYS = new Set(["name", "kind", "cmd", "cwd", "env", "after", "ready", "health", "restart", "stop", "ttlMs", "pty", "logMatch", "autostart", "owner", "labels"]);
 
 /** Strict check: unknown keys and wrong types are errors with a path, never silently coerced. */
 export function checkUnit(raw: unknown, where = "unit"): Unit {
@@ -93,6 +114,17 @@ export function checkUnit(raw: unknown, where = "unit"): Unit {
             if (r.exec !== undefined && !(Array.isArray(r.exec) && r.exec.length && r.exec.every(str))) errs.push("ready.exec must be string[]");
             if (r.log !== undefined && !str(r.log)) errs.push("ready.log must be a string");
             for (const k of ["timeoutMs", "intervalMs"]) if (r[k] !== undefined && !num(r[k])) errs.push(`ready.${k} must be a number`);
+        }
+    }
+    if (u.health !== undefined) {
+        const h = u.health;
+        if (!h || typeof h !== "object") errs.push("health must be an object");
+        else {
+            for (const k of Object.keys(h)) if (!["http", "intervalMs", "timeoutMs", "failures", "graceMs", "action", "restartEveryMs", "skipIf"].includes(k)) errs.push(`health: unknown key "${k}"`);
+            if (!str(h.http)) errs.push("health.http must be a URL string");
+            for (const k of ["intervalMs", "timeoutMs", "failures", "graceMs", "restartEveryMs"]) if (h[k] !== undefined && !num(h[k])) errs.push(`health.${k} must be a number`);
+            if (h.action !== undefined && !["report", "restart"].includes(h.action)) errs.push("health.action must be report | restart");
+            if (h.skipIf !== undefined && !str(h.skipIf)) errs.push("health.skipIf must be a path");
         }
     }
     if (u.restart !== undefined) {

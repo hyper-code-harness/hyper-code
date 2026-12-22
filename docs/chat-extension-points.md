@@ -6,8 +6,8 @@ selected text and actions on a message — plus the fork rule they rely on. Each
 in a module's `src/<module>/` folder, loaded by a `$loader_<kind>.ts` in the core and registered under the id
 `<module>.<name>`, so two plugins never shadow each other.
 
-A complete example that uses all of them is `plugins/side` (side chats: `/side` and `/btw`, "Ask aside" on
-selected text, a side-chats card in the panel, the side chat open on the canvas as a hidden fork of the chat).
+A complete example is `plugins/side` (ask aside: `/btw` and `/side`, "Ask aside" on selected text; a hidden
+fork of the chat answers and the answer appears in the chat as a `btw` block outside the agent's context).
 
 ## Fork: a child starts clean
 
@@ -37,8 +37,8 @@ export default {
     aliases: ["btw"],
     order: 50,
     run: async (ctx: Context, session: Session | null, input: types.chat.CommandInput) => {
-        const side = await ctx.fns.side.start({ hostId: input.agentId, text: input.args });
-        return { canvas: { url: `/side/${side.id}` }, notice: "Side chat opened" };
+        await ctx.fns.side.ask({ agentId: input.agentId, question: input.args });
+        return {};
     },
 };
 ```

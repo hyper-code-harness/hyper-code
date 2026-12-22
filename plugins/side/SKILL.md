@@ -1,21 +1,21 @@
-# Side chats
+# Ask aside (btw)
 
-Ask a "by the way" question without disturbing the main conversation. A side chat is a hidden fork of the chat:
-it sees the whole transcript and the model, but none of the chat's working state (no plan, goal or delegation),
-stays out of the agents rail and opens as a tab on the canvas beside its host chat.
+A side question answered by a hidden fork of the chat; the answer shows up in the chat as a `btw` block that is
+not part of the main agent's context. The fork is archived after it answers.
 
-## How a person uses it
+## Use
 
-- `/side <question>` or `/btw <question>` in the message box — the side chat answers in a canvas tab; the main
-  chat does not see the question. Without a question an empty side chat opens.
-- Select text in an agent reply → **Ask aside** — a side chat opens with the selection quoted, waiting for a question.
-- Chat panel (⋯ in the header) → **Side chats** — reopen one or start a new one.
+- `/btw <question>` or `/side <question>` in the message box.
+- Select text in an agent reply → **Ask aside**.
+- Block buttons: **Continue in chat** (the fork becomes a visible chat) and **Send to agent** (question + answer
+  go to the main chat as a message).
 
 ## Functions
 
-- `ctx.fns.side.start({ agentId, question?, quote?, messageIdx?, title? })` → `{ sideId, hostId, tabId, sent }`
-- `ctx.fns.side.list({ agentId, limit? })` → side chats of a host, newest first
+- `ctx.fns.side.ask({ agentId, question?, quote?, messageIdx?, wait? })` → `{ sideId, hostId, eventIdx }`
+- `ctx.fns.side.answer({ sideId })` → `{ status, answer, error? }` (called by `ask`)
+- `ctx.fns.side.continue({ sideId })` → `{ agentId }`
+- `ctx.fns.side.send({ sideId })` → `{ agentId, messageIdx }`
 
-A side chat started from inside a side chat is forked from it but opens beside the same host chat.
-Built on the core chat extension points: `$command_side.ts`, `$selection_aside.ts`, `$chatcard_sides.ts`,
-`$canvas_chat.ts` (kind `side.chat`, args `{ sideId }`) — see docs/chat-extension-points.md.
+Built on the core chat extension points: `$command_side.ts` (`/side`, alias `/btw`), `$selection_aside.ts`,
+`POST /side/continue`, `POST /side/send`; the `btw` event card lives in `agent.renderEventHtml`.

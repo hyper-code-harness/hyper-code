@@ -106,6 +106,28 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         return ctx.fns.w.message({ role: 'user', id, author: author?.name, avatar, html: ev.text ? await mentionChips(ctx, esc(ev.text), 'dark') : '', ts, trail, attachments, actions, caption: ev.caption || undefined, captionTitle: ev.captionTitle || undefined });
     }
 
+    // A side question asked with /btw (plugins/side): the question and the answer of a hidden, archived fork.
+    // An event only — the main agent never sees it; "Continue in chat" or "Send to agent" bring it in on purpose.
+    if (ev.type === "btw") {
+        const sideId = String(ev.sideId ?? '');
+        const status = String(ev.status ?? 'pending');
+        const quote = ev.quote ? '<blockquote>' + esc(String(ev.quote)).replace(/\n/g, '<br>') + '</blockquote>' : '';
+        const question = '<p><strong>' + esc(String(ev.question ?? '')) + '</strong></p>';
+        const answer = status === 'done'
+            ? await ctx.fns.agent.answerHtml({ event: { type: 'assistant', text: String(ev.answer ?? '') }, agentId: sideId, renderSession: opts.renderSession, interactive: false })
+            : status === 'error' ? para(esc('Could not answer: ' + String(ev.error ?? 'unknown error'))) : para(esc('Thinking…'));
+        const buttons = status === 'done' && sideId ? ctx.fns.w.box({ mix: { layout: 'row', gap: 's1' }, body:
+            ctx.fns.w.button({ label: 'Continue in chat', icon: 'arrow-bend-up-right', size: 'sm', tone: 'ghost', action: { post: '/side/continue', vals: { sideId }, swap: 'none' }, marks: { action: 'btw-continue' } })
+            + ctx.fns.w.button({ label: 'Send to agent', icon: 'paper-plane-tilt', size: 'sm', tone: 'ghost', action: { post: '/side/send', vals: { sideId }, swap: 'none' }, marks: { action: 'btw-send' } }) }) : '';
+        const avatar = '<i class="ph ph-chat-circle-dots" aria-hidden="true"></i>';
+        const card = ctx.fns.w.message({ role: 'peer', id: 'btw-' + (sideId || String(ev.idx ?? '')), author: 'btw', avatar, meta: status === 'done' ? 'aside · not in the agent\'s context' : status, html: quote + question + answer + buttons, ts, marks: { btw: sideId } });
+        // While the fork thinks, the card is a live region of its own (topic btw:<sideId>, refreshed by side.answer):
+        // only this card is fetched again when the answer lands, the rest of the feed and its scroll stay put.
+        return status === 'pending' && sideId && agentId && Number.isInteger(Number(ev.idx))
+            ? ctx.fns.ui.live({ id: 'btw-live-' + sideId, url: '/side/block?agentId=' + encodeURIComponent(agentId) + '&idx=' + Number(ev.idx), topic: 'btw:' + sideId, every: 10, html: card })
+            : card;
+    }
+
     if (ev.type === "assistant") {
         const idx = ev.messageIdx ?? ev.idx ?? 0;
         // A quiet mark that the person's status line was applied to this answer.

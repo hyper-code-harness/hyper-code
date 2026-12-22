@@ -4,9 +4,9 @@
   "type": "module",
   "procs": {
     "src": "src",
-    "label": "Side chats",
+    "label": "Ask aside",
     "icon": "ph-chats-circle",
     "optional": true,
-    "description": "Ask a side question in a hidden fork of the chat, opened on the canvas beside it, without disturbing the main conversation."
+    "description": "Ask a side question (/btw, Ask aside on selected text): a hidden fork answers, the answer appears in the chat as a block the main agent does not see"
   }
 }

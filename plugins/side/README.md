@@ -1,24 +1,23 @@
-# side
+# side — ask aside
 
-An official Hyper Code plugin for side chats: ask a "by the way" question without disturbing the main
-conversation.
+Ask a question about the current chat without disturbing it.
 
-## User interface
+- `/btw <question>` (or `/side <question>`) in the message box.
+- Select text in an agent reply → **Ask aside** — the selection is quoted, the question is "Explain this.".
 
-- `/side <question>` or `/btw <question>` in the message box opens a side chat on the canvas beside the chat.
-- Select text in an agent reply and press **Ask aside**: a side chat opens with the selection quoted.
-- Chat panel → **Side chats**: reopen a side chat or start a new one.
+A hidden fork of the chat (same history and model, none of its working state: no plan, goal, parked state or
+delegation) answers in the background. The answer appears in the main chat as a **btw** block that the main
+agent never sees, and the fork is archived. The main agent keeps working while the question is answered.
 
-## How it works
+Under the block:
 
-A side chat is a hidden fork of the host chat (`session.fork`, `visibility: "hidden"`). It sees the transcript
-and the model, but none of the host's working state — no plan, goal, parked state or delegation. Side chats
-started from inside a side chat open beside the same host. The plugin owns no tables: side chats are ordinary
-agents marked with `scratchpad.side = { hostId, sourceId, quote?, messageIdx?, createdAt }`.
+- **Continue in chat** — the fork becomes an ordinary visible chat and opens.
+- **Send to agent** — the question and the answer go to the main chat as a normal message.
+
+`/fork [title]` (core) branches any chat into a visible chat and opens it.
 
 Built only on core chat extension points (`docs/chat-extension-points.md`): `$command_side.ts`,
-`$selection_aside.ts`, `$chatcard_sides.ts`, `$canvas_chat.ts` and `POST /side/open`.
+`$selection_aside.ts`, `POST /side/continue`, `POST /side/send`, and the core `btw` event card in
+`agent.renderEventHtml`.
 
-## Tests
-
-`bun test ./plugins/side` (test Postgres, no browser).
+Tests: `bun test ./plugins/side` (test Postgres, no browser).

@@ -3,95 +3,101 @@ import { mkTestCtx } from "../../../../src/_testCtx.entry";
 
 let c: any;
 let host: any;
+let opened: string[];
 
 beforeEach(async () => {
     c = await mkTestCtx({ env: { PROCS_PLUGINS: "./plugins" } });
     c.state.registry.ui.notify = async () => {};
+    opened = [];
+    c.state.registry.ui.openAgent = async (_c: any, _s: any, o: any) => { opened.push(o.agentId); };
     host = await c.fns.agent.start({ model: "mock:test", title: "Main chat" });
+    host.scratchpad.mockLLM = { userText: "beta is the second Greek letter", defaultText: "beta is the second Greek letter" };
+    await c.fns.session.updateScratchpad({ id: host.id, scratchpad: host.scratchpad });
     await c.fns.session.appendMessage({ id: host.id, message: { role: "user", content: "first question" } });
     await c.fns.session.appendMessage({ id: host.id, message: { role: "assistant", content: "first answer with beta gamma" } });
     await c.fns.session.plan({ agent: host, title: "Main work", tasks: [{ id: "a", title: "Do the main thing" }] });
 });
 
-const row = async (id: string) => (await c.fns.procs.db.select({ sql: "SELECT visibility, parent_id, next_run_at, scratchpad FROM agents WHERE id = ?", params: [id] }))[0] as any;
-const messages = async (id: string) => await c.fns.procs.db.select({ sql: "SELECT idx, role, content, message_type, excluded_from_cursor FROM messages WHERE agent_id = ? ORDER BY idx", params: [id] }) as any[];
-const tabs = async (agentId: string) => await c.fns.canvas.list({ agentId });
+const row = async (id: string) => (await c.fns.procs.db.select({ sql: "SELECT visibility, parent_id, archived_at, run_state, title, scratchpad FROM agents WHERE id = ?", params: [id] }))[0] as any;
+const messages = async (id: string) => await c.fns.procs.db.select({ sql: "SELECT idx, role, content FROM messages WHERE agent_id = ? ORDER BY idx", params: [id] }) as any[];
+const btw = async (id: string) => (await c.fns.session.getEvents({ id })).filter((e: any) => e.type === "btw");
 
-test("a side question runs in a hidden fork on the host's canvas and leaves the main chat and its plan alone", async () => {
+test("/btw answers in a hidden fork, shows the answer as a block in the main chat only, then archives the fork", async () => {
     const before = await messages(host.id);
-    const out = await c.fns.side.start({ agentId: host.id, question: "what does beta mean?" });
+    const out = await c.fns.side.ask({ agentId: host.id, question: "what does beta mean?", wait: true });
     expect(out.hostId).toBe(host.id);
-    expect(out.sent).toBe(true);
     const side = await row(out.sideId);
     expect(side.visibility).toBe("hidden");
     expect(side.parent_id).toBe(host.id);
-    const pad = JSON.parse(side.scratchpad);
-    expect(pad.side.hostId).toBe(host.id);
-    expect(pad.plan).toBeUndefined();                        // the fork does not run the host's plan
-    expect(side.next_run_at).not.toBeNull();                  // the question is queued for the side chat
-    const own = (await messages(out.sideId)).filter((m: any) => m.role === "user");
-    expect(own.at(-1).content).toBe("what does beta mean?");
-    expect(await messages(host.id)).toEqual(before);           // nothing written to the main chat
-    expect((await row(host.id)).next_run_at).toBeNull();
-    const tab = (await tabs(host.id)).find((t: any) => t.kind === "side.chat");
-    expect(tab.args).toEqual({ sideId: out.sideId });
-    expect(tab.title).toBe("Side: what does beta mean?");
+    expect(side.archived_at).not.toBeNull();                  // archived right after it answered
+    expect(side.run_state).toBe("idle");
+    expect(JSON.parse(side.scratchpad).plan).toBeUndefined(); // the fork never runs the host's plan
+    expect(await messages(host.id)).toEqual(before);           // nothing in the main agent's context
+    const [ev] = await btw(host.id);
+    expect(ev).toMatchObject({ sideId: out.sideId, question: "what does beta mean?", status: "done" });
+    expect(ev.answer).toBe("beta is the second Greek letter");
+    const html = await c.fns.agent.renderEventHtml({ event: ev, agentId: host.id });
+    expect(html).toContain("what does beta mean?");
+    expect(html).toContain("second Greek letter");
+    expect(html).toContain('data-action="btw-continue"');
+    expect(html).toContain('data-action="btw-send"');
 });
 
-test("a side chat started from inside a side chat opens beside the same host", async () => {
-    const first = await c.fns.side.start({ agentId: host.id, question: "one" });
-    const second = await c.fns.side.start({ agentId: first.sideId, question: "two" });
-    expect(second.hostId).toBe(host.id);
-    expect((await row(second.sideId)).parent_id).toBe(first.sideId);
-    expect((await tabs(first.sideId)).length).toBe(0);
-    expect((await tabs(host.id)).filter((t: any) => t.kind === "side.chat").map((t: any) => t.args.sideId).sort()).toEqual([first.sideId, second.sideId].sort());
-    expect((await c.fns.side.list({ agentId: host.id })).map((s: any) => s.id)).toEqual([second.sideId, first.sideId]);
-});
-
-test("a quote without a question waits as context and starts no turn", async () => {
-    const out = await c.fns.side.start({ agentId: host.id, quote: "beta gamma\n\ndelta", messageIdx: 1 });
-    expect(out.sent).toBe(false);
-    expect((await row(out.sideId)).next_run_at).toBeNull();
-    const last = (await messages(out.sideId)).at(-1);
-    expect(last.message_type).toBe("side_quote");
-    expect(Number(last.excluded_from_cursor)).toBe(1);
-    expect(last.content).toBe("Quoted from the main chat:\n\n> beta gamma\n>\n> delta");
-    expect(JSON.parse((await row(out.sideId)).scratchpad).side).toMatchObject({ hostId: host.id, quote: "beta gamma\n\ndelta", messageIdx: 1 });
-});
-
-test("/side and /btw open a side chat instead of sending to the main chat; the selection button quotes", async () => {
-    const before = (await messages(host.id)).length;
-    const r1 = await c.fns.agent.submitMessage({ agentId: host.id, text: "/side why so slow?", requestId: "r1" });
-    expect(r1.messageIdx).toBe(-1);
-    const r2 = await c.fns.agent.submitMessage({ agentId: host.id, text: "/btw", requestId: "r2" });
-    expect(r2.messageIdx).toBe(-1);
-    expect((await messages(host.id)).length).toBe(before);
-    const sides = await c.fns.side.list({ agentId: host.id });
-    expect(sides.length).toBe(2);
-    expect(sides.map((s: any) => s.title)).toContain("Side: why so slow?");
-
-    const ran = await c.fns.chat.runAction({ kind: "selection", id: "side.aside", agentId: host.id, messageIdx: 1, text: "beta gamma", requestId: "s1" });
-    expect(ran.error).toBeNull();
-    const latest = (await c.fns.side.list({ agentId: host.id }))[0];
-    expect(latest.quote).toBe("beta gamma");
+test("/btw and Ask aside go through the chat primitives and never write a message to the main chat", async () => {
+    const r = await c.fns.agent.submitMessage({ agentId: host.id, text: "/btw is gamma greek?", debounceMs: 0 });
+    expect(r.messageIdx).toBe(-1);
+    const empty = await c.fns.agent.submitMessage({ agentId: host.id, text: "/btw", debounceMs: 0 });
+    expect(empty.messageIdx).toBe(-1);
     expect(c.fns.chat.listActions({ kind: "selection" }).map((a: any) => a.id)).toEqual(["quote", "side.aside"]);
+    await c.fns.chat.runAction({ kind: "selection", id: "side.aside", agentId: host.id, messageIdx: 1, text: "beta gamma", requestId: "r1" });
+    for (let i = 0; i < 100 && (await btw(host.id)).some((e: any) => e.status === "pending"); i++) await Bun.sleep(20);
+    const events = await btw(host.id);
+    expect(events.map((e: any) => e.question)).toEqual(["is gamma greek?", "Explain this."]);
+    expect(events[1].quote).toBe("beta gamma");
+    expect(events.every((e: any) => e.status === "done")).toBe(true);
+    expect((await messages(host.id)).length).toBe(2);
 });
 
-test("the panel card lists side chats and reopens one; the canvas refuses what is not this host's side chat", async () => {
-    const out = await c.fns.side.start({ agentId: host.id, question: "q" });
-    const card = c.state.chat.parts["side.sides"];
-    const rows = await card.render(c, null, { agent: await c.fns.agent.getLive({ id: host.id }), parent: null, inheritedCount: 0 });
-    expect(rows[0]).toMatchObject({ label: "Side: q", post: "/side/open", vals: { agentId: host.id, sideId: out.sideId } });
-    expect(rows.at(-1)).toMatchObject({ label: "New side chat", vals: { agentId: host.id } });
+test("Continue in chat makes the fork a visible chat; Send to agent hands question and answer to the main chat", async () => {
+    const out = await c.fns.side.ask({ agentId: host.id, question: "what does beta mean?", wait: true });
+    const res = await c.fns.procs.http.dispatch({ method: "POST", url: "/side/continue", body: new URLSearchParams({ sideId: out.sideId }), headers: { "content-type": "application/x-www-form-urlencoded" } });
+    expect(res.status).toBe(204);
+    expect(res.headers.get("HX-Redirect")).toBe(`/agent/${out.sideId}`);
+    const side = await row(out.sideId);
+    expect(side.archived_at).toBeNull();
+    expect(side.visibility).toBe("nav");
+    expect(side.title).toBe("what does beta mean?");
+    const sent = await c.fns.procs.http.dispatch({ method: "POST", url: "/side/send", body: new URLSearchParams({ sideId: out.sideId }), headers: { "content-type": "application/x-www-form-urlencoded" } });
+    expect(sent.status).toBe(204);
+    const last = (await messages(host.id)).at(-1);
+    expect(last.role).toBe("user");
+    expect(last.content).toContain("I asked aside");
+    expect(last.content).toContain("what does beta mean?");
+    const bad = await c.fns.procs.http.dispatch({ method: "POST", url: "/side/continue", body: new URLSearchParams({ sideId: host.id }), headers: { "content-type": "application/x-www-form-urlencoded" } });
+    expect(bad.status).toBe(404);
+});
 
-    await c.fns.canvas.close({ itemId: (await tabs(host.id))[0].id, agentId: host.id });
-    const reopen = await c.fns.procs.http.dispatch({ method: "POST", url: "/side/open", body: new URLSearchParams({ agentId: host.id, sideId: out.sideId }).toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
-    expect(reopen.status).toBe(204);
-    expect((await tabs(host.id)).some((t: any) => t.args.sideId === out.sideId)).toBe(true);
-    const notSide = await c.fns.procs.http.dispatch({ method: "POST", url: "/side/open", body: new URLSearchParams({ agentId: host.id, sideId: host.id }).toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
-    expect(notSide.status).toBe(404);
+test("/fork branches the chat into a visible chat and opens it", async () => {
+    const r = await c.fns.agent.submitMessage({ agentId: host.id, text: "/fork Try another way", debounceMs: 0 });
+    expect(r.messageIdx).toBe(-1);
+    expect(opened.length).toBe(1);
+    const fork = await row(opened[0]);
+    expect(fork.parent_id).toBe(host.id);
+    expect(fork.visibility).toBe("nav");
+    expect(fork.title).toBe("Try another way");
+    expect(JSON.parse(fork.scratchpad).plan).toBeUndefined();
+});
 
-    const other = await c.fns.agent.start({ model: "mock:test", title: "Other" });
-    await expect(c.fns.canvas.show({ agentId: other.id, kind: "side.chat", args: { sideId: out.sideId } })).rejects.toThrow("belongs to another chat");
-    await expect(c.fns.canvas.show({ agentId: host.id, kind: "side.chat", args: { sideId: other.id } })).rejects.toThrow("is not a side chat");
+test("a pending btw card is a live region of its own; the block route serves the answered card", async () => {
+    const pending = { type: "btw", sideId: "s1", question: "q?", status: "pending", idx: 7, ts: Date.now() };
+    const html = await c.fns.agent.renderEventHtml({ event: pending, agentId: host.id });
+    expect(html).toContain('data-live-topic="btw:s1"');
+    expect(html).toContain(`/side/block?agentId=${host.id}&amp;idx=7`);
+    const out = await c.fns.side.ask({ agentId: host.id, question: "what does beta mean?", wait: true });
+    const res = await c.fns.procs.http.dispatch({ method: "GET", url: `/side/block?agentId=${host.id}&idx=${out.eventIdx}` });
+    expect(res.status).toBe(200);
+    const card = await res.text();
+    expect(card).toContain("second Greek letter");
+    expect(card).not.toContain("data-live-topic");
+    expect((await c.fns.procs.http.dispatch({ method: "GET", url: `/side/block?agentId=${host.id}&idx=${out.eventIdx + 50}` })).status).toBe(404);
 });

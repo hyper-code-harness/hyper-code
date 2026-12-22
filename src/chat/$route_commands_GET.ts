@@ -2,7 +2,7 @@
 export default async function (ctx: Context, _session: Session | null, opts: { req: Request; params: Record<string, string> }): Promise<Response> {
     const id = new URL(opts.req.url).searchParams.get("agent") ?? "";
     const seen = new Set<string>();
-    const rows: Array<{ name: string; kind: "command" | "skill"; description: string; hint?: string | null; pack?: string; order?: number }> = [];
+    const rows: Array<{ name: string; kind: "command" | "skill"; description: string; hint?: string | null; pack?: string; order?: number; aliasOf?: string }> = [];
     const commands = Object.entries(((ctx.state as any).chat?.commands ?? {}) as Record<string, types.chat.RegisteredCommand>)
         .filter(([name, command]) => name === command.name)
         .map(([, command]) => command)
@@ -11,6 +11,8 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
         seen.add(command.name);
         for (const alias of command.aliases ?? []) seen.add(String(alias));
         rows.push({ name: command.name, kind: "command", description: String(command.description).slice(0, 200), hint: command.hint ?? null, order: Number(command.order ?? 100) });
+        // An alias is a name of its own in the suggestions: typing "/btw" must find the command declared as "side".
+        for (const alias of command.aliases ?? []) rows.push({ name: String(alias), kind: "command", description: String(command.description).slice(0, 200), hint: command.hint ?? null, order: Number(command.order ?? 100), aliasOf: command.name });
     }
     // Skills: the same list as GET /skills/commands; a skill named like a command is hidden — the command wins.
     const agent = id ? await ctx.fns.agent.getLive({ id, touch: false }).catch(() => null) : null;

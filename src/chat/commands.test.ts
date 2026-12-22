@@ -69,6 +69,7 @@ test("GET /chat/commands lists commands first, with hint, and hides a skill of t
     const rows = await res.json();
     expect(rows.filter((r: any) => r.name === "side")).toEqual([{ name: "side", kind: "command", description: "Ask aside", hint: "<question>", order: 50 }]);
     expect(rows.some((r: any) => r.kind === "skill" && r.name === "review")).toBe(true);
+    expect(rows.filter((r: any) => r.aliasOf === "side").map((r: any) => r.name)).toEqual(["btw"]);  // "/btw" is suggested too
     expect(rows.findIndex((r: any) => r.kind === "skill")).toBeGreaterThan(rows.findIndex((r: any) => r.name === "side"));
 });
 

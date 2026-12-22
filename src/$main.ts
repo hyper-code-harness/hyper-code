@@ -32,7 +32,14 @@ function wrapFns(ctx: any, node: any): any {
             // apart — and it silently broke the guard `if (ctx.fns.services)`,
             // which is how this codebase asks whether an optional module is
             // mounted.
-            if (typeof v === 'function') return (opts?: any) => v.call(v, ctx, ctx.session, opts);
+            // A ctx may carry the AbortSignal of the tool call that derived it (tools.call sets ctx.signal).
+            // Once the person presses Stop, every further ctx.fns call made through that ctx throws, so code
+            // the tool started — an eval loop, a recursion — ends at its next runtime call instead of running
+            // on unseen (12.12: an eval kept recursing 4.5 hours after Stop and grew the process to 214 GiB).
+            if (typeof v === 'function') return (opts?: any) => {
+                ctx.signal?.throwIfAborted?.();
+                return v.call(v, ctx, ctx.session, opts);
+            };
             if (v && typeof v === 'object') return wrapFns(ctx, v);
             return v;
         },

@@ -96,6 +96,8 @@ export default async function (
     });
     callCtx = Object.create(callCtx);
     callCtx.toolRun = run;
+    // Stop reaches the code, not only the wait: ctx.fns refuses calls through this ctx once aborted.
+    callCtx.signal = run.controller.signal;
 
     // Declaration and implementation are separate files, so the fn is resolved
     // through ctx.fns by its dotted name — which also means a hot-reloaded

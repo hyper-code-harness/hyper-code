@@ -46,7 +46,7 @@ export default async function (
     const now = Date.now();
     const event = {
         type: "btw", sideId: side.id, question, ...(quote ? { quote } : {}),
-        ...(Number.isInteger(opts.messageIdx) ? { messageIdx: opts.messageIdx } : {}), status: "pending", ts: now,
+        ...(Number.isInteger(opts.messageIdx) ? { quoteIdx: opts.messageIdx } : {}), status: "pending", ts: now,
     };
     const { idx: eventIdx } = await ctx.fns.session.appendEvent({ id: hostId, event: event as any, ts: now });
     const marked: any = await ctx.fns.session.mutateScratchpad({ id: side.id, mutate: (scratchpad: Record<string, any>) => {

@@ -40,7 +40,10 @@ agent: types.agent.Agent }): Promise<string> {
     const fenceBlock = fenceSection ? `\n\n${fenceSection}` : "";
     const inputSection = (ctx.fns as any).input?.promptSection ? ctx.fns.input.promptSection({}) : "";
     const inputBlock = inputSection ? `\n\n${inputSection}` : "";
-    const isChild = Boolean(agent.parentId);
+    // Only a delegated team member works without the canvas. A fork (/fork, a hidden /btw fork) keeps the
+    // parent's prompt byte for byte, so its first request reads the parent's prompt cache instead of
+    // writing the whole history again: it follows its chain up to the first agent that is not a fork.
+    const isChild = await teamMember(ctx, agent);
     const canvasSection = !isChild && (ctx.fns as any).canvas?.promptSection ? await ctx.fns.canvas.promptSection({}) : "";
     const canvasBlock = canvasSection ? `\n\n${canvasSection}` : "";
     // Self-compaction mode: fixed text (cached), only while the mode is on (flag set by agent.buildLlmRequest).
@@ -191,4 +194,18 @@ async function basePromptAnswer(ctx: Context, agent: types.agent.Agent): Promise
         }
     }
     return null;
+}
+
+// A delegated team member, or a fork of one (a /btw fork inherits its parent's prompt). Walks a few
+// parent links: the agent's own row may not be loaded with visibility, so the database answers.
+async function teamMember(ctx: Context, agent: any): Promise<boolean> {
+    if (agent.visibility === "team") return true;
+    let parentId = agent.parentId ? String(agent.parentId) : "";
+    for (let hop = 0; parentId && hop < 5; hop++) {
+        const row = ((await ctx.fns.procs.db.select({ sql: "SELECT visibility, parent_id FROM agents WHERE id = ?", params: [parentId] }).catch(() => [])) as any[])[0];
+        if (!row) return false;
+        if (row.visibility === "team") return true;
+        parentId = row.parent_id ? String(row.parent_id) : "";
+    }
+    return false;
 }

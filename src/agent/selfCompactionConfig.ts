@@ -1,7 +1,7 @@
 /**
  * Resolves the self-compaction mode and thresholds for one agent
  *
- * Per-agent override (settings scope agent) first, then the global agent.selfCompaction* settings. deltaTokens is already capped at 15% of the model window; window is null for unknown models. Design: docs/proposals/self-compaction.md.
+ * Per-agent override (settings scope agent; a fork falls back to its parents, see agent.promptLineage) first, then the global agent.selfCompaction* settings. deltaTokens is already capped at 15% of the model window; window is null for unknown models. Design: docs/proposals/self-compaction.md.
  * @param opts.agentId Agent whose configuration is resolved.
  * @param opts.model Provider-qualified model used for the window; defaults to the agent's model.
  */
@@ -15,9 +15,14 @@ export default async function (
         model?: string;
     },
 ): Promise<{ enabled: boolean; deltaTokens: number; pauseSec: number; criticalPercent: number; window: number | null }> {
+    // A fork (/fork, a hidden /btw fork) answers with its parent's settings: its prompt must match the
+    // parent's byte for byte to read the parent's prompt cache. A delegated team member keeps its own.
+    const lineage = await ctx.fns.agent.promptLineage({ agentId: opts.agentId });
     const pick = async (key: string, fallback: any) => {
-            const own = await ctx.fns.settings.get({ module: "agent", scopeType: "agent", scopeId: opts.agentId, key });
-            if (own !== undefined && own !== null) return own;
+            for (const scopeId of lineage) {
+                const own = await ctx.fns.settings.get({ module: "agent", scopeType: "agent", scopeId, key });
+                if (own !== undefined && own !== null) return own;
+            }
             const global = await ctx.fns.settings.get({ module: "agent", scopeType: "global", key });
             return global ?? fallback;
         };

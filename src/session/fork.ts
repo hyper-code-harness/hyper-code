@@ -27,6 +27,9 @@ withPlan?: boolean }): Promise<types.agent.Agent> {
     if (!parent) throw new Error(`agent not found: ${id}`);
     const full = await ctx.fns.session.getFullMessages({ id });
     const fullCount = full.length;
+    // Project and meta shape the system prompt (project prompts, agent.basePrompt): a fork keeps both, so its
+    // prompt equals the parent's and the first request reads the parent's prompt cache.
+    const projectId = (((await ctx.fns.procs.db.select({ sql: "SELECT project_id FROM agents WHERE id = ?", params: [id] }).catch(() => [])) as any[])[0]?.project_id) ?? null;
     const agent = await ctx.fns.agent.start({
         model: parent.model,
         systemPrompt: parent.systemPrompt,
@@ -39,6 +42,8 @@ withPlan?: boolean }): Promise<types.agent.Agent> {
         parentId: parent.id,
         visibility: opts.visibility ?? "nav",
         forkOffset: opts.offset ?? fullCount,
+        ...(parent.meta ? { meta: parent.meta } : {}),
+        ...(projectId ? { projectId: String(projectId) } : {}),
     });
     // Knowledge comes along, work in progress does not (NOT_INHERITED).
     const durableScratchpad: Record<string, any> = {};

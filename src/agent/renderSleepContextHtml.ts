@@ -41,9 +41,27 @@ export default async function (
     const tailIdx = tailStart < h.inherited ? 0
         : tailStart >= h.messages.length ? Number(h.messages.at(-1)?.idx ?? -1) + 1
         : Number(h.messages[tailStart]?.idx ?? 0);
+    // Events that belong to no message (a /btw answer, plan cards, notices) stay visible once the tail has
+    // begun: they are shown to the person and never reach the model, so the compaction cut does not apply.
+    // The boundary is the last event of the whole chat that belongs to a message before the tail — not the
+    // first one in the loaded window, which may hold only such cards. Events after it stay visible.
+    const messageIdxOf = (event: any) => event?.messageIdx == null ? null : Number(event.messageIdx);
+    let boundary = -1;
+    const db = (ctx.fns as any).procs?.db;
+    if (db?.select) {
+        const rows = await db.select({
+            sql: `SELECT MAX(idx) AS b FROM events WHERE agent_id = ? AND payload::jsonb->>'messageIdx' ~ '^[0-9]+$'
+                  AND (payload::jsonb->>'messageIdx')::bigint < ?`,
+            params: [opts.agentId, tailIdx],
+        }).catch(() => null) as any[] | null;
+        boundary = rows?.[0]?.b == null ? -1 : Number(rows[0].b);
+    } else {
+        for (const event of opts.events) { const m = messageIdxOf(event); if (m != null && Number.isInteger(m) && m < tailIdx) boundary = Math.max(boundary, Number(event.idx ?? -1)); }
+    }
     const tailEvents = opts.events.filter((event: any) => {
-        const idx = Number(event?.messageIdx);
-        return Number.isInteger(idx) && idx >= tailIdx;
+        if (Number(event?.idx ?? -1) <= boundary) return false;
+        const m = messageIdxOf(event);
+        return m == null || !Number.isInteger(m) || m >= tailIdx;
     });
     const tailHtml = await ctx.fns.agent.renderEventsHtml({ events: tailEvents, agentId: opts.agentId });
     const sourceOffset = h.messages.length;

@@ -33,7 +33,9 @@ export default async function (
         .then((c: any) => c?.enabled === true).catch(() => false);
     // With the mode off but folds still active, a short section says how to read and undo them.
     const hasFolds = !(agent as any).selfCompactionTools && await Promise.resolve()
-        .then(() => ctx.fns.procs.db.select({ sql: "SELECT 1 FROM agent_folds WHERE agent_id = ? AND undone_at IS NULL LIMIT 1", params: [agent.id] }))
+        .then(() => ctx.fns.agent.promptLineage({ agentId: agent.id }))
+        // A fork sees its parent's folds in its projection, so it gets the same prompt section.
+        .then((ids: string[]) => ctx.fns.procs.db.select({ sql: "SELECT 1 FROM agent_folds WHERE agent_id = ANY(?::text[]) AND undone_at IS NULL LIMIT 1", params: [ids] }))
         .then((r: any) => Array.isArray(r) && r.length > 0).catch(() => false);
     (agent as any).selfCompactionHasFolds = hasFolds;
     (agent as any).selfCompactionToolNames = [];

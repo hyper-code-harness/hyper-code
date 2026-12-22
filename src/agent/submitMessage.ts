@@ -1,7 +1,7 @@
 /**
  * Persists one human chat turn and schedules its agent, from server code.
  *
- * The one pipeline behind every way a person writes to an agent: the chat form (agent.acceptMessage parses the HTTP request and calls this) and server-side forms such as a canvas popup. `context` is added for the model after the person's text and is not shown in the chat; `caption` is one quiet line under the bubble saying what the message is about. A retry with the same `requestId` stores nothing twice. The agent runs after the debounce even when an automatic retry was scheduled later.
+ * The one pipeline behind every way a person writes to an agent: the chat form (agent.acceptMessage parses the HTTP request and calls this) and server-side forms such as a canvas popup. `context` is added for the model after the person's text and is not shown in the chat; `caption` is one quiet line under the bubble saying what the message is about. A retry with the same `requestId` stores nothing twice. A text that starts with a registered `/name` (chat.runCommand) runs that command instead; nothing is stored unless the command returns a message to send. The agent runs after the debounce even when an automatic retry was scheduled later.
  * @param opts.agentId Agent that receives the turn.
  * @param opts.text What the person typed.
  * @param opts.files Files attached to the turn.
@@ -32,7 +32,7 @@ export default async function (
         /** Delay before the agent runs. @default the agent's, then the global debounce setting */
         debounceMs?: number;
     },
-): Promise<{ messageIdx: number; duplicate: boolean; sendAt: number | null; attachments: Array<{ id: string; fileName: string; mimeType: string; size: number; kind: string }> }> {
+): Promise<{ messageIdx: number; duplicate: boolean; sendAt: number | null; attachments: Array<{ id: string; fileName: string; mimeType: string; size: number; kind: string }>; command?: string; error?: string }> {
     const id = String(opts.agentId ?? "");
     const bad = (message: string) => Object.assign(new Error(message), { code: "bad_input" });
     const text = String(opts.text ?? "").trim();
@@ -44,18 +44,16 @@ export default async function (
     const agent: any = await ctx.fns.agent.getLive({ id });
     if (!agent) throw Object.assign(new Error("agent not found"), { code: "not_found" });
     const requestId = String(opts.requestId ?? "").trim();
-    // `/selfcompact on|off|default` is a switch for the harness, not a message: it never reaches the model.
-    const selfCompact = files.length === 0 ? /^\/selfcompact(?:\s+(on|off|default))?\s*$/i.exec(text) : null;
-    if (selfCompact) {
-        const mode = String(selfCompact[1] ?? "").toLowerCase();
-        const before = await ctx.fns.agent.selfCompactionConfig({ agentId: id });
-        const enabled = mode === "on" ? true : mode === "off" ? false : mode === "default" ? null : !before.enabled;
-        await ctx.fns.agent.setSelfCompaction({ id, enabled });
-        return { messageIdx: -1, duplicate: false, sendAt: null, attachments: [] };
+    // `/name args` with a registered chat command ($command_<name>.ts) runs it instead of sending a message.
+    let text2 = text;
+    if (files.length === 0 && text.startsWith("/")) {
+        const ran = await ctx.fns.chat.runCommand({ agentId: id, text, requestId });
+        if (ran && !ran.message) return { messageIdx: -1, duplicate: false, sendAt: null, attachments: [], command: ran.command, ...(ran.error ? { error: ran.error } : {}) };
+        if (ran?.message) text2 = ran.message;
     }
     const context = String(opts.context ?? "").trim();
     // What the model reads: the person's text, then the context the form attached.
-    const modelText = [text, context].filter(Boolean).join("\n\n");
+    const modelText = [text2, context].filter(Boolean).join("\n\n");
 
     let uploads: Awaited<ReturnType<typeof ctx.fns.attachments.saveUploads>> = [];
     try { uploads = await ctx.fns.attachments.saveUploads({ agentId: id, files }); }
@@ -71,7 +69,7 @@ export default async function (
     if (userAppend.duplicate) return { messageIdx: userAppend.idx, duplicate: true, sendAt: null, attachments: [] };
     if (uploads.length) await ctx.fns.attachments.commitUploads({ agentId: id, messageIdx: userAppend.idx, uploads });
     // The chat shows what the person typed; the context stays in the model transcript only.
-    const event: any = { type: "user", text, attachments: uploads.map(item => item.meta), messageIdx: userAppend.idx, ts };
+    const event: any = { type: "user", text: text2, attachments: uploads.map(item => item.meta), messageIdx: userAppend.idx, ts };
     const caption = String(opts.caption ?? "").trim().slice(0, 480);
     if (caption) {
         event.caption = caption;
@@ -128,7 +126,7 @@ export default async function (
 
     // Display-only observer: it runs independently and never changes the
     // execution goal, queue cursor, or transcript of this agent.
-    if (text && agent.scratchpad?.goalTrackingEnabled === true && ctx.fns.agent.updateGoalSidecar) void ctx.fns.agent.updateGoalSidecar({ agent, messageIdx: userAppend.idx, userMessage: text }).catch(() => undefined);
+    if (text && agent.scratchpad?.goalTrackingEnabled === true && ctx.fns.agent.updateGoalSidecar) void ctx.fns.agent.updateGoalSidecar({ agent, messageIdx: userAppend.idx, userMessage: text2 }).catch(() => undefined);
     const perAgent = await ctx.fns.settings.getNumber({ module: "ui", scopeType: "agent", scopeId: id, key: "debounceMs" });
     const declared = await ctx.fns.settings.getNumber({ module: "agent", scopeType: "global", key: "debounceMs" });
     const debounceMs = opts.debounceMs != null && Number.isFinite(Number(opts.debounceMs)) ? Math.max(0, Number(opts.debounceMs)) : (perAgent ?? declared ?? 5000);

@@ -63,6 +63,28 @@
             // around it: message buttons (Delete message, Delete from here…),
             // their screen-reader labels, icons and tool chips stay out.
             this.messages.addEventListener('copy', event => this.copyClean(event), { signal });
+            // Selection actions ($selection_*): a small toolbar over text selected in an agent reply. The server
+            // renders it (chat.selectionPanel); here it is only placed, filled and hidden.
+            this.selectionPanel = this.panel.querySelector('[data-chat-selection]');
+            if (this.selectionPanel) {
+                const place = () => setTimeout(() => this.placeSelection(), 0);
+                this.messages.addEventListener('mouseup', place, { signal });
+                this.messages.addEventListener('keyup', place, { signal });
+                this.messages.addEventListener('scroll', () => this.hideSelection(), { passive: true, signal });
+                document.addEventListener('keydown', event => { if (event.key === 'Escape') this.hideSelection(); }, { signal });
+                document.addEventListener('selectionchange', () => { if (document.getSelection()?.isCollapsed) this.hideSelection(); }, { signal });
+                this.selectionPanel.addEventListener('submit', () => {
+                    this.selectionPanel.querySelector('[name=requestId]').value = crypto.randomUUID();
+                }, { capture: true, signal });
+                this.selectionPanel.addEventListener('htmx:after:request', () => this.hideSelection(), { signal });
+            }
+            // What an action asks of this tab: put text into the message box or onto the clipboard.
+            document.body.addEventListener('hyper-chat-action', event => {
+                const detail = event.detail || {};
+                if (detail.agentId && detail.agentId !== this.agentId) return;
+                if (detail.composer?.insert) { this.input.focus(); this.insertText(String(detail.composer.insert)); this.input.focus(); }
+                if (typeof detail.clipboard === 'string') navigator.clipboard?.writeText(detail.clipboard).catch(() => {});
+            }, { signal });
             this.attachButton?.addEventListener('click', () => this.fileInput?.click(), { signal });
             this.fileInput?.addEventListener('change', () => this.renderAttachments(), { signal });
             this.input.addEventListener('paste', event => {
@@ -138,9 +160,9 @@
             return m ? { start: caret - m[2].length - 1, query: m[2].toLowerCase() } : null;
         }
 
-        // Skills the person can start in this chat (GET /skills/commands), read once per page.
+        // Commands and skills the person can start in this chat (GET /chat/commands), read once per page.
         async skillCommands() {
-            if (!this.skillsPromise) this.skillsPromise = fetch('/skills/commands?agent=' + encodeURIComponent(this.agentId), { cache: 'no-store' }).then(r => r.ok ? r.json() : []).catch(() => []);
+            if (!this.skillsPromise) this.skillsPromise = fetch('/chat/commands?agent=' + encodeURIComponent(this.agentId), { cache: 'no-store' }).then(r => r.ok ? r.json() : []).catch(() => []);
             return this.skillsPromise;
         }
 
@@ -158,10 +180,11 @@
             const q = slash.query;
             // A description matches only from three letters on: one letter is in every description.
             const rank = s => s.name.startsWith(q) ? 0 : s.name.includes(q) ? 1 : q.length >= 3 && (s.description || '').toLowerCase().includes(q) ? 2 : 3;
-            const list = skills.map(s => ({ s, r: q ? rank(s) : 0 })).filter(x => x.r < 3).sort((a, b) => a.r - b.r || a.s.name.localeCompare(b.s.name)).slice(0, 8)
-                .map(({ s }) => ({ id: s.name, name: '/' + s.name + (s.hint ? ' ' + s.hint : ''), detail: s.description || s.pack, insert: '/' + s.name + ' ', skill: true }));
+            const cmd = s => s.kind === 'command' ? 0 : 1;
+            const list = skills.map((s, i) => ({ s, i, r: q ? rank(s) : 0 })).filter(x => x.r < 3).sort((a, b) => a.r - b.r || cmd(a.s) - cmd(b.s) || a.i - b.i).slice(0, 8)
+                .map(({ s }) => ({ id: s.name, name: '/' + s.name + (s.hint ? ' ' + s.hint : ''), detail: s.description || s.pack, insert: '/' + s.name + ' ', skill: true, command: s.kind === 'command' }));
             if (!list.length) return this.mentionClose();
-            this.mention = { start: 0, list, sel: Math.min(this.mention?.sel ?? 0, list.length - 1), label: 'Start a skill' };
+            this.mention = { start: 0, list, sel: Math.min(this.mention?.sel ?? 0, list.length - 1), label: list.some(x => x.command) ? 'Commands and skills' : 'Start a skill' };
             this.mentionRender();
         }
 
@@ -200,7 +223,7 @@
             box.setAttribute('aria-label', this.mention.label || 'Mention someone');
             const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
             box.innerHTML = this.mention.list.map((p, i) => {
-                if (p.skill) return `<div role="option" aria-selected="${i === this.mention.sel}" data-mention-id="${esc(p.id)}" class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 ${i === this.mention.sel ? 'bg-base-200' : 'hover:bg-base-200/60'}"><i class="ph ph-book-open-text shrink-0 text-muted" aria-hidden="true"></i><span class="min-w-0 flex-1"><span class="block truncate text-xs font-medium">${esc(p.name)}</span><span class="block truncate text-3xs text-faint">${esc(p.detail)}</span></span></div>`;
+                if (p.skill) return `<div role="option" aria-selected="${i === this.mention.sel}" data-mention-id="${esc(p.id)}" class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 ${i === this.mention.sel ? 'bg-base-200' : 'hover:bg-base-200/60'}"><i class="ph ${p.command ? 'ph-terminal' : 'ph-book-open-text'} shrink-0 text-muted" aria-hidden="true"></i><span class="min-w-0 flex-1"><span class="block truncate text-xs font-medium">${esc(p.name)}</span><span class="block truncate text-3xs text-faint">${esc(p.detail)}</span></span></div>`;
                 const face = p.picture
                     ? `<img src="${esc(p.picture)}" alt="" class="size-6 shrink-0 rounded-full object-cover" referrerpolicy="no-referrer">`
                     : `<span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-base-300 text-3xs font-semibold">${esc((p.name || p.id).slice(0, 1).toUpperCase())}</span>`;
@@ -244,6 +267,35 @@
         mentionClose() {
             this.mention = null;
             if (this.mentionBox) this.mentionBox.hidden = true;
+        }
+
+        // The selection must lie inside one agent reply; the toolbar sits just above its first line.
+        placeSelection() {
+            const panel = this.selectionPanel;
+            const sel = document.getSelection();
+            if (!panel || !sel || sel.isCollapsed || !sel.rangeCount) return this.hideSelection();
+            // A folded chat shows its last replies as bubbles over the canvas: no toolbar there.
+            if (this.messages.closest('[data-chat-collapsed]')) return this.hideSelection();
+            const range = sel.getRangeAt(0);
+            const host = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.('.w-msg[data-role="agent"]');
+            const msg = host(range.startContainer);
+            if (!msg || msg !== host(range.endContainer) || !this.messages.contains(msg)) return this.hideSelection();
+            const text = sel.toString().trim();
+            if (!text) return this.hideSelection();
+            const idx = /^m-(\d+)$/.exec(msg.id || '')?.[1];
+            if (idx == null) return this.hideSelection();
+            panel.querySelector('[name=text]').value = text.slice(0, 16384);
+            panel.querySelector('[name=messageIdx]').value = idx;
+            panel.hidden = false;
+            const box = range.getBoundingClientRect();
+            const top = Math.max(8, box.top - panel.offsetHeight - 6);
+            const left = Math.min(window.innerWidth - panel.offsetWidth - 8, Math.max(8, box.left + box.width / 2 - panel.offsetWidth / 2));
+            panel.style.top = top + 'px';
+            panel.style.left = left + 'px';
+        }
+
+        hideSelection() {
+            if (this.selectionPanel && !this.selectionPanel.hidden) this.selectionPanel.hidden = true;
         }
 
         insertText(text) {

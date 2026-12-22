@@ -3,9 +3,12 @@ function esc(s: any): string {
 }
 
 // The right-click menu of a chat message (w.menu items): copy its text, delete it, delete from it on.
-function messageActions(idx: any, agentId: string): Array<"-" | { label: string; icon?: string; action?: types.w.Action; danger?: boolean }> {
+// Plugin message actions ($messageaction_*) sit between Copy and the delete group.
+function messageActions(ctx: Context, idx: any, agentId: string, role: 'agent' | 'user'): Array<"-" | { label: string; icon?: string; action?: types.w.Action; danger?: boolean }> {
     const items: Array<"-" | { label: string; icon?: string; action?: types.w.Action; danger?: boolean }> = [{ label: 'Copy text', icon: 'copy', action: { action: 'copy-text' } }];
     if (!agentId) return items;
+    const plugged = typeof (ctx.fns as any).chat?.listActions === 'function' ? ctx.fns.chat.listActions({ kind: 'messageaction', role }) : [];
+    for (const a of plugged) items.push({ label: a.label, icon: a.icon, action: { post: '/chat/action', swap: 'none', vals: { kind: 'messageaction', id: a.id, agentId, messageIdx: String(idx) } } });
     const url = '/agent/' + encodeURIComponent(agentId) + '/messages/delete';
     const del = (mode: 'one' | 'from', confirm: string) => ({ post: url, swap: 'none' as const, vals: { idx: String(idx), mode }, confirm });
     return [...items, '-',
@@ -55,7 +58,7 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
     if (ev.type === "user") {
         const idx = ev.messageIdx ?? ev.idx ?? 0;
         const id = 'm-' + idx;
-        const actions = messageActions(idx, agentId);
+        const actions = messageActions(ctx, idx, agentId, 'user');
         // Another agent speaking in this chat under its own name (agent.message): an incoming message
         // with the sender's face and name/link, hop counter and the owner it acts for.
         if (ev.agentMessage || String(ev.actor ?? '').startsWith('agent:')) {
@@ -111,7 +114,7 @@ async function mentionChips(ctx: Context, html: string, tone: 'dark' | 'light'):
         // The one path web and mobile share: Markdown rendered now with the agent's session, snapshot blocks shown
         // from what the answer stored, a respondHtml answer as its own HTML — all sanitized.
         const safe = await ctx.fns.agent.answerHtml({ event: ev, agentId, renderSession: opts.renderSession, interactive: !!agentId });
-        return ctx.fns.w.message({ role: 'agent', id: 'm-' + idx, html: await mentionChips(ctx, safe, 'light'), ts, trail, actions: messageActions(idx, agentId) });
+        return ctx.fns.w.message({ role: 'agent', id: 'm-' + idx, html: await mentionChips(ctx, safe, 'light'), ts, trail, actions: messageActions(ctx, idx, agentId, 'agent') });
     }
     if (ev.type === "thinking") {
         return ctx.fns.w.thinking({ text: String(ev.text ?? ''), seconds: Number(ev.seconds ?? ev.durationSec) || undefined });

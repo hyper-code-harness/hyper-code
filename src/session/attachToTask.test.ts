@@ -196,15 +196,17 @@ test("a file reaches the agent even when things go wrong on the way: a failed wr
     expect(await planRows(agent.id)).toHaveLength(1);
     expect(task(agent, "cover").attachments[0].sentAt).toBeGreaterThan(0);
 
-    // A fork carries the plan and its files. Forked from before the hand-over: it gets the picture again. Forked
-    // after: it does not. Either way it can open the files of its plan — a stranger cannot.
+    // A fork asked to carry the plan (withPlan) gets it with its files. Forked from before the hand-over: it gets
+    // the picture again. Forked after: it does not. Either way it can open the files of its plan — a stranger cannot.
     const offset = (await ctx.fns.session.getFullMessages({ id: agent.id })).length;
-    const early = await ctx.fns.session.fork({ id: agent.id, offset: offset - 1 });
-    const late = await ctx.fns.session.fork({ id: agent.id });
+    const early = await ctx.fns.session.fork({ id: agent.id, offset: offset - 1, withPlan: true });
+    const late = await ctx.fns.session.fork({ id: agent.id, withPlan: true });
     expect(task(early, "cover").attachments[0].sentAt).toBeUndefined();
     expect(task(late, "cover").attachments[0].sentAt).toBeGreaterThan(0);
-    expect(await ctx.fns.session.sendTaskAttachments({ agent: early })).toEqual({ sent: 1 });
-    expect(await ctx.fns.session.sendTaskAttachments({ agent: late })).toEqual({ sent: 0 });
+    // The copied plan is paused, so its files go only when asked for by task.
+    expect(await ctx.fns.session.sendTaskAttachments({ agent: early })).toEqual({ sent: 0 });
+    expect(await ctx.fns.session.sendTaskAttachments({ agent: early, id: "cover" })).toEqual({ sent: 1 });
+    expect(await ctx.fns.session.sendTaskAttachments({ agent: late, id: "cover" })).toEqual({ sent: 0 });
     const queued = task(late, "text").attachments[0].attachmentId;
     expect((await ctx.fns.procs.http.dispatch({ url: `/attachments/${late.id}/${queued}` })).status).toBe(200);
     expect((await ctx.fns.procs.http.dispatch({ url: `/attachments/${early.id}/${task(early, "cover").attachments[0].attachmentId}` })).status).toBe(200);

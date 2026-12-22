@@ -44,6 +44,7 @@ ${agent.sleepContext?.active === true
   : `<div id="msg-tail" hx-get="/agent/${encodeURIComponent(id)}/events.html?offset=${maxIdx + 1}" hx-trigger="load" hx-target="this" hx-swap="outerHTML"></div>`}
 
 </div>
+${ctx.fns.chat.selectionPanel({ agentId: id })}
 ${await ctx.fns.chat.composer({ agentId: id })}
 
 `;

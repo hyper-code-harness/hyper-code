@@ -31,14 +31,15 @@ describe('session result_ref persistence', () => {
         expect((await ctx.fns.session.getMessages({ id: 'a1' }))[0].result_ref).toBeUndefined();
     });
 
-    test('fork inherits owner references but drops legacy bodies without mutating parent plans or results', async () => {
+    test('fork inherits owner references but drops legacy bodies and the parent plan without mutating the parent', async () => {
         const ctx: any = await mkTestCtx();
         const parent = await ctx.fns.agent.start({ model: 'm', systemPrompt: '' });
-        parent.scratchpad = { results: { r1: 'old body' }, resultSeq: 1, plan: { title: 'Keep me' }, planHistory: ['old plan'] };
+        parent.scratchpad = { results: { r1: 'old body' }, resultSeq: 1, plan: { title: 'Keep me' }, planHistory: ['old plan'], worldState: { cwd: '/w' } };
         await ctx.fns.session.save({ agent: parent });
         await ctx.fns.session.appendMessage({ id: parent.id, message: { role: 'tool', content: 'preview', tool_call_id: 'tc', result_ref: { ...ref, ownerAgentId: parent.id } } });
         const child = await ctx.fns.session.fork({ id: parent.id });
-        expect(child.scratchpad).toEqual({ plan: { title: 'Keep me' }, planHistory: ['old plan'] });
+        expect(child.scratchpad).toEqual({ worldState: { cwd: '/w' } });
+        expect((await ctx.fns.session.load({ id: parent.id })).scratchpad.plan).toEqual({ title: 'Keep me' });
         expect(parent.scratchpad.results.r1).toBe('old body');
         expect((await ctx.fns.session.load({ id: parent.id })).scratchpad.resultSeq).toBe(1);
         expect((await ctx.fns.session.getFullMessages({ id: child.id }))[0].result_ref.ownerAgentId).toBe(parent.id);

@@ -163,12 +163,15 @@ const CLAUDE_MODELS = [
     "claude-sonnet-4-5",
     "claude-sonnet-4-6",
     "claude-sonnet-5",
+    "claude-sonnet-5-6",
     "claude-opus-4-5",
     "claude-opus-4-6",
     "claude-opus-4-8",
-    // Current Claude Platform aliases verified against Anthropic's live Models overview.
+    // Current Claude Platform aliases verified against Anthropic's live Models overview; the 5.6 pair against
+    // GET /v1/models with a subscription token (22.12.2026: claude-opus-5-6, claude-sonnet-5-6, released 21.12).
     "claude-opus-5",
     "claude-opus-5-5",
+    "claude-opus-5-6",
     "claude-fable-5",
     "claude-fable-5-1",
     "claude-fable-5-2",

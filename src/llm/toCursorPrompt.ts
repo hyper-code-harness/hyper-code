@@ -52,15 +52,15 @@ export default function (
     return out.join("\n\n");
 }
 
-// Content is a string or an array of parts. Images cannot ride along in a
-// plain string, so they are named rather than dropped silently.
+// Content is a string or an array of parts. streamCursor sends images beside the
+// prompt and puts their numbers here; one that still arrives is named, not dropped silently.
 function asText(content: any): string {
     if (typeof content === "string") return content;
     if (!Array.isArray(content)) return content == null ? "" : JSON.stringify(content);
     return content.map((part: any) => {
         if (typeof part === "string") return part;
         if (part?.type === "text") return String(part.text ?? "");
-        if (part?.type === "image") return "[image omitted — Cursor's SDK takes text only]";
+        if (part?.type === "image") return "[image omitted]";
         if (part?.type === "document") return String(part.text ?? part.name ?? "[document]");
         return JSON.stringify(part);
     }).filter(Boolean).join("\n");

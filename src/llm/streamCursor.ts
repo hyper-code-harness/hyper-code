@@ -41,7 +41,8 @@ export default async function (
     if (!ep.apiKey) throw new Error("cursor: no API key — set llm.cursorApiKey (Cursor Dashboard → API & SSH Keys) or CURSOR_API_KEY");
 
     const { system, messages } = await ctx.fns.agent.buildLlmRequest({ agent });
-    const prompt = ctx.fns.llm.toCursorPrompt({ system, messages });
+    const { shown, images } = liftImages(messages);
+    const prompt = ctx.fns.llm.toCursorPrompt({ system, messages: shown });
 
     const storeDir = `${ctx.env.HOME}/.hyper/state/cursor-agents`;
     await ctx.fns.files.mkdir({ path: storeDir }).catch(() => null);
@@ -107,7 +108,7 @@ export default async function (
     let accountingStatus: "success" | "error" | "cancelled" = "error";
     const startedAt = Date.now();
     try {
-        const run = await sdkAgent.send(prompt);
+        const run = await sdkAgent.send(images.length ? { text: prompt, images } : prompt);
         stopLoop = () => { void run.cancel().catch(() => undefined); };
         const onAbort = () => { void run.cancel().catch(() => undefined); };
         opts.signal?.addEventListener("abort", onAbort, { once: true });
@@ -173,4 +174,16 @@ export default async function (
         sdkAgent.close();
         await Agent.delete(sdkAgent.agentId).catch(() => undefined);
     }
+}
+
+const MAX_IMAGES = 10;
+
+/** The prompt is one string, so images go beside it: each is named in the text by its number; of many, the newest are sent. */
+function liftImages(messages: any[]): { shown: any[]; images: Array<{ data: string; mimeType: string }> } {
+    const isImage = (p: any) => p?.type === "image" && typeof p.data === "string";
+    const all = messages.flatMap(m => Array.isArray(m.content) ? m.content.filter(isImage) : []);
+    let n = Math.min(all.length, MAX_IMAGES) - all.length;
+    const shown = messages.map(m => !Array.isArray(m.content) ? m : { ...m, content: m.content.map((p: any) => !isImage(p) ? p
+        : { type: "text", text: ++n > 0 ? `[image ${n}, attached to this prompt]` : "[older image omitted; open it again with read if you need it]" }) });
+    return { shown, images: all.slice(-MAX_IMAGES).map((p: any) => ({ data: p.data, mimeType: p.mimeType })) };
 }

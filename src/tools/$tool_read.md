@@ -36,12 +36,13 @@ parameters:
       description: "Images only: longest side of the picture to show, in pixels. An image costs about width*height/784 tokens in every later request, so ask for no more than you need; 1200 is enough for a layout."
     crop:
       type: object
-      description: "Images only: show just this part, in pixels of the original. Use it for small text and details; combine with size for a large part."
+      description: "Images only: show just this part, in pixels of the original, or of a smaller copy named by `of`. Use it for small text and details; combine with size for a large part."
       properties:
         x: { type: integer, minimum: 0 }
         y: { type: integer, minimum: 0 }
         width: { type: integer, minimum: 1 }
         height: { type: integer, minimum: 1 }
+        of: { type: integer, minimum: 50, description: "Longest side of the copy these numbers were measured on: 400 for the thumbnail of an attached image, or the size you opened it with." }
       required: [x, y, width, height]
       additionalProperties: false
   required: [path]

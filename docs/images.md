@@ -33,11 +33,15 @@ it shows the full image.
 | Call | Result |
 |---|---|
 | `read({ host: "local", path, size })` | the image in this chat, longest side `size` px, never enlarged |
-| `read({ host: "local", path, crop: { x, y, width, height } })` | a part, in pixels of the original, up to 50 megapixels |
-| `images.ask({ images, question, model? })` | a separate request without this chat; returns text. Claude, Codex and OpenAI-compatible models |
+| `read({ host: "local", path, crop: { x, y, width, height, of? } })` | a part, up to 50 megapixels. Pixels of the original, or of the copy whose longest side is `of` (400 = the thumbnail) |
+| `images.ask({ images, question, model? })` | a separate request without this chat; returns text. Claude, Codex and OpenAI-compatible models; a chat on any other model asks Claude Sonnet 5.6 unless `model` is given |
 | `images.ask({ images, question, withChat: true })` | one request with this chat in front; returns text |
 
 `read` returns a caption with the original size and the scale, so the agent can turn what it sees into a crop.
+Only the ways that work are offered: `attachments.resolveContent` takes `ways` (`read`, `ask`, `withChat`). A Cursor chat
+gets no `withChat`, because every Cursor request is a new session without a cache. `llm.streamCursor` sends the newest
+ten images beside its text prompt and numbers them in the text.
+
 An opened image stays in the chat and is sent with every later request; an answer from `images.ask` is only text.
 `withChat` always runs on the chat's own model: another model would have to read the whole history without the cache.
 The request takes the chat's prompt, history and tool schemas and adds the images and the question at the end

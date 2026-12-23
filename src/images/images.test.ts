@@ -54,6 +54,56 @@ test("read shows an image whole, smaller or in part, and says the scale", async 
     await expect(c.fns.tools.read({ path, crop: { x: 2000, y: 0, width: 10, height: 10 } })).rejects.toThrow("outside the image");
 });
 
+test("a crop can be given in pixels of the thumbnail or of any smaller copy", async () => {
+    const path = join(dir, "schema.png");
+    await Bun.write(path, await picture(1500, 1000));
+    const part = async (crop: any) => (await c.fns.images.view({ path, crop })).caption.split(" · ").slice(2).join(" · ");
+    // 1500 / 400 = 3.75: the cut covers every asked pixel of the copy.
+    expect(await part({ x: 100, y: 40, width: 20, height: 10, of: 400 })).toBe("part x 375, y 150, 75×38");
+    expect(await part({ x: 100, y: 40, width: 20, height: 10, of: 750 })).toBe("part x 200, y 80, 40×20");
+    // The whole thumbnail is the whole image, and a copy is never larger than the original.
+    expect(await part({ x: 0, y: 0, width: 400, height: 267, of: 400 })).toBe("part x 0, y 0, 1500×1000");
+    expect(await part({ x: 100, y: 40, width: 20, height: 10, of: 4000 })).toBe("part x 100, y 40, 20×10");
+    await expect(c.fns.images.view({ path, crop: { x: 0, y: 0, width: 5, height: 5, of: 0 } })).rejects.toThrow("crop.of");
+});
+
+test("only the ways that work for the model are offered", async () => {
+    const agent = await c.fns.agent.start({ model: "mock:test" });
+    const [up] = await c.fns.attachments.saveUploads({ agentId: agent.id, files: [new File([await picture(900, 600)], "a.png", { type: "image/png" })] });
+    await c.fns.attachments.commitUploads({ agentId: agent.id, messageIdx: 0, uploads: [up] });
+    const offered = async (ways?: string[]) => {
+        const [sent] = await c.fns.attachments.resolveContent({ messages: [{ role: "user", content: [up.ref] }], ways });
+        const text = sent.content.slice(2).map((p: any) => p.text).join("");
+        return [text.includes("read({"), text.includes("images.ask({ images: [{ path"), text.includes("withChat: true")];
+    };
+    expect(await offered()).toEqual([true, true, true]);
+    expect(await offered(["read", "ask"])).toEqual([true, true, false]);
+    expect(await offered([])).toEqual([false, false, false]);
+    // A Cursor chat gets the short list through the real request builder.
+    await c.fns.session.appendMessage({ id: agent.id, message: { role: "user", content: [{ type: "text", text: "look" }, up.ref] } });
+    await c.fns.session.syncAgentState({ agent });
+    const listed = async () => JSON.stringify((await c.fns.agent.buildLlmRequest({ agent })).messages).includes("withChat: true");
+    expect(await listed()).toBe(true);
+    const real = c.state.registry.llm.resolveEndpoint;
+    c.state.registry.llm.resolveEndpoint = async (...a: any[]) => ({ ...await real(...a), api: "cursor" });
+    expect(await listed()).toBe(false);
+});
+
+test("images.ask without a model leaves a chat model that cannot take images for one that can", async () => {
+    const path = join(dir, "a.png");
+    await Bun.write(path, await picture(900, 600));
+    const agent = await c.fns.agent.start({ model: "mock:test" });
+    const asked: string[] = [];
+    c.state.registry.llm.call = async (_c: any, _s: any, o: any) => { asked.push(o.model); return { text: "ok", model: o.model, usage: null }; };
+    for (const api of ["cursor", "harness", "interactions", "mock"]) {
+        c.state.registry.llm.resolveEndpoint = async () => ({ url: "", apiKey: null, modelId: "m", provider: "p", account: "default", kind: "subscription", api });
+        await c.fns.images.ask({ agent, images: [{ path }], question: "?" });
+    }
+    await c.fns.images.ask({ agent, images: [{ path }], question: "?", model: "cursor:composer-2.5" });
+    const eyes = "claude-code:claude-sonnet-5-6";
+    expect(asked).toEqual([eyes, eyes, eyes, "mock:test", "cursor:composer-2.5"]);
+});
+
 test("an attached image reaches the model as a description and a thumbnail, the same bytes every time", async () => {
     const agent = await c.fns.agent.start({ model: "mock:test", title: "pics" });
     const file = new File([await picture(1500, 1000)], "schema.png", { type: "image/png" });
@@ -66,7 +116,7 @@ test("an attached image reaches the model as a description and a thumbnail, the 
     expect(sent.content[1].text).toContain("[Image 1] schema.png · 1500×1000");
     expect(sent.content[1].text).toContain(`Path: ${up.pending.storagePath}`);
     expect(sent.content[1].text).toContain("size 1200 ≈ 1247 tokens");
-    expect(sent.content[3].text).toContain("read({ host: \"local\", path, crop:");
+    expect(sent.content[3].text).toContain("read({ host: \"local\", path, crop: { x, y, width, height, of: 400 }");
     const thumb = await new Image(Buffer.from(sent.content[2].data, "base64")).metadata();
     expect([thumb.width, thumb.height]).toEqual([400, 267]);
     expect(await c.fns.attachments.resolveContent({ messages })).toEqual([sent]);

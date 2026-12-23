@@ -125,7 +125,8 @@ export default async function (
     // Durable attachment refs stay tiny in Postgres and are materialized only
     // for this provider request. This keeps forks, BM25 and compaction free of
     // base64 while retaining native image/PDF input where supported.
-    const messages = await ctx.fns.attachments.resolveContent({ messages: [...bootstrap, ...attributed.messages] });
+    // Cursor starts a new session for every request, so a question with the whole chat in front has no cache to read.
+    const messages = await ctx.fns.attachments.resolveContent({ messages: [...bootstrap, ...attributed.messages], ways: ep.api === "cursor" ? ["read", "ask"] : undefined });
     // A one-off question about this chat (images.ask withChat): the same prefix, then rows that are stored nowhere.
     if (tail.length) return { system, messages: [...messages, ...tail], cacheableMessageCount: messages.length };
 

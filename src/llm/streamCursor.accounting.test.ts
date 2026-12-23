@@ -27,6 +27,27 @@ function fixture(events: any[], result: any, streamError?: Error) {
     return { ctx, records, agent: { id: "owner", model: "cursor/work:model", scratchpad: {} } as any };
 }
 
+test("images travel beside the prompt, numbered in the text; of many, the newest ten are sent", async () => {
+    const { ctx, agent } = fixture([], { status: "completed", result: "ok" });
+    const sent: any[] = [], shown: any[] = [];
+    const run = { stream: async function* () {}, wait: async () => ({ status: "completed", result: "ok" }), cancel: async () => {} };
+    (Agent.create as any).mockResolvedValue({ agentId: "a", send: async (m: any) => { sent.push(m); return run; }, close: () => {} });
+    ctx.fns.llm.toCursorPrompt = ({ messages }: any) => { shown.push(messages); return "prompt"; };
+    const image = (n: number) => ({ type: "image", data: `i${n}`, mimeType: "image/png" });
+    ctx.fns.agent.buildLlmRequest = async () => ({ system: "", messages: [{ role: "user", content: [{ type: "text", text: "look" }, ...Array.from({ length: 11 }, (_, i) => image(i))] }, { role: "tool", content: "done" }] });
+    await streamCursor(ctx, null, { agent });
+    expect(sent[0].text).toBe("prompt");
+    expect(sent[0].images.map((i: any) => i.data)).toEqual(Array.from({ length: 10 }, (_, i) => `i${i + 1}`));
+    const texts = shown[0][0].content.map((p: any) => p.text);
+    expect(texts[1]).toContain("older image omitted");
+    expect(texts[2]).toBe("[image 1, attached to this prompt]");
+    expect(texts.at(-1)).toBe("[image 10, attached to this prompt]");
+    // Without images the prompt stays a plain string.
+    ctx.fns.agent.buildLlmRequest = async () => ({ system: "", messages: [{ role: "user", content: "hi" }] });
+    await streamCursor(ctx, null, { agent });
+    expect(sent[1]).toBe("prompt");
+});
+
 describe("Cursor usage accounting", () => {
     test("records final aggregate once rather than adding it to streamed per-turn usage", async () => {
         const usage = { inputTokens: 7, outputTokens: 3, cacheReadTokens: 5, cacheWriteTokens: 2, totalTokens: 17 };

@@ -1,8 +1,11 @@
+type Way = "read" | "ask" | "withChat";
+
 /**
  * Resolve compact attachment refs into provider-ready content blocks
  *
  * Loads attachment bytes immediately before an LLM request. Images a person attached become a description with a thumbnail and the list of ways to open them (images.describe); refs from before that become inline image blocks, PDFs become native document blocks with extracted-text fallback, and text files become bounded manifests.
  * @param opts.messages Canonical transcript messages containing compact attachment refs.
+ * @param opts.ways Ways to look closer that work for this chat's model; an empty list leaves the description alone. @default ["read", "ask", "withChat"]
  */
 export default async function (
     ctx: Context,
@@ -10,9 +13,12 @@ export default async function (
     opts: {
         /** Canonical transcript messages containing compact attachment refs. */
         messages: any[];
+        /** What this chat's model can really do with an image; only these are offered. @default ["read", "ask", "withChat"] */
+        ways?: Way[];
     },
 ): Promise<any[]> {
     const messages = JSON.parse(JSON.stringify(opts.messages));
+    const ways = opts.ways ?? ["read", "ask", "withChat"];
     for (const message of messages) {
         if (!Array.isArray(message?.content)) continue;
         const out: any[] = [];
@@ -45,16 +51,23 @@ export default async function (
                 out.push({ type: "document", data, mimeType: "application/pdf", fileName, extractedText: row.extracted_text == null ? undefined : String(row.extracted_text), path });
             } else out.push({ type: "text", text: label + (row.extracted_text ? `\n\nContents:\n${String(row.extracted_text)}` : "\nUse tools to inspect this file.") });
         }
-        if (thumbnails) out.push({ type: "text", text: CHOICES });
+        if (thumbnails && ways.length) out.push({ type: "text", text: choices(ways) });
         message.content = out;
     }
     return messages;
 }
 
 // Once per message, after its last image: the agent decides itself what each image is worth.
-const CHOICES = `You decide what to do with the images above; a thumbnail is not enough to read text or judge details:
-- read({ host: "local", path, size }) — open the whole image here, longest side in pixels
-- read({ host: "local", path, crop: { x, y, width, height } }) — open a part, in pixels of the original
-- eval: ctx.fns.images.ask({ images: [{ path }], question }) — a separate request without this chat; optional model (Claude, Codex or OpenAI-compatible); returns text
-- eval: ctx.fns.images.ask({ images, question, withChat: true }) — one request that knows this chat, on its model; returns text
-An opened image stays in this chat and is paid for in every later request; an answer from images.ask is only text.`;
+function choices(ways: Way[]): string {
+    const lines = [
+        ...(ways.includes("read") ? [
+            `- read({ host: "local", path, size }) — see the whole image here, longest side in pixels`,
+            `- read({ host: "local", path, crop: { x, y, width, height, of: 400 } }) — see a part in full detail; the numbers are pixels of the thumbnail. Without \`of\` they are pixels of the original`,
+        ] : []),
+        ...(ways.includes("ask") ? [`- eval: ctx.fns.images.ask({ images: [{ path, size?, crop? }], question, model? }) — a separate request that sees only these images and your question; returns text. Costs the image once (1200 px unless size says otherwise)`] : []),
+        ...(ways.includes("withChat") ? [`- eval: ctx.fns.images.ask({ images, question, withChat: true }) — the same, but it also knows this chat; costs one more reading of the whole chat from the cache`] : []),
+    ];
+    return `You decide what to do with the images above. If the thumbnail already answers the question, just answer. Small text and fine details need a closer look:\n${lines.join("\n")}\n`
+        + (ways.includes("read") ? "An image opened with read stays in this chat and is paid for in every later request: good when you will come back to it. " : "")
+        + (ways.includes("ask") ? "images.ask leaves only text here: good for many images or a single question." : "");
+}

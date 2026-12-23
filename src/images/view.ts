@@ -7,14 +7,14 @@
  * so coordinates are those of the picture as people see it.
  * @param opts.path Absolute path of a local image.
  * @param opts.size Longest side of the returned copy in pixels; an image is never enlarged. @minimum 50 @maximum 4000
- * @param opts.crop Part to cut out, in pixels of the original; it is trimmed to the image borders.
+ * @param opts.crop Part to cut out, in pixels of the original, or of the copy whose longest side is crop.of; it is trimmed to the image borders.
  */
 export default async function (ctx: Context, _session: Session | null, opts: {
     /** Absolute path of a local image. */
     path: string;
     /** Longest side of the returned copy in pixels; an image is never enlarged. @minimum 50 @maximum 4000 */
     size?: number;
-    /** Part to cut out, in pixels of the original; it is trimmed to the image borders. */
+    /** Part to cut out, in pixels of the original, or of the copy whose longest side is crop.of; it is trimmed to the image borders. */
     crop?: types.images.Rect;
 }): Promise<{ image: Extract<types.tools.Content, { type: "image" }>; caption: string; width: number; height: number; original: { width: number; height: number } }> {
     const { basename } = await import("node:path");
@@ -35,10 +35,14 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     let shown = original, format = meta.format, part = "";
     if (opts.crop) {
         if (original.width * original.height > 50_000_000) throw new Error(`cannot cut a part out of an image over 50 megapixels (${original.width}×${original.height}); open it with size`);
-        const x = Math.floor(Number(opts.crop.x)), y = Math.floor(Number(opts.crop.y));
-        const right = Math.min(original.width, x + Math.floor(Number(opts.crop.width))), bottom = Math.min(original.height, y + Math.floor(Number(opts.crop.height)));
+        const of = opts.crop.of === undefined ? undefined : Number(opts.crop.of);
+        if (of !== undefined && !(of >= 50)) throw new Error("crop.of is the longest side of the copy the numbers were measured on, at least 50 pixels");
+        // A copy is never enlarged, so a side above the original's means the original itself.
+        const k = of === undefined ? 1 : Math.max(1, Math.max(original.width, original.height) / of);
+        const x = Math.floor(Number(opts.crop.x) * k), y = Math.floor(Number(opts.crop.y) * k);
+        const right = Math.min(original.width, Math.ceil((Number(opts.crop.x) + Number(opts.crop.width)) * k)), bottom = Math.min(original.height, Math.ceil((Number(opts.crop.y) + Number(opts.crop.height)) * k));
         const crop = { x: Math.max(0, x), y: Math.max(0, y), width: right - Math.max(0, x), height: bottom - Math.max(0, y) };
-        if (!(crop.width >= 1 && crop.height >= 1)) throw new Error(`crop is outside the image: it is ${original.width}×${original.height}, and x, y, width, height are pixels of the original`);
+        if (!(crop.width >= 1 && crop.height >= 1)) throw new Error(`crop is outside the image: it is ${original.width}×${original.height}, and x, y, width, height are pixels of the original unless crop.of names a smaller copy`);
         // Unpacked pixels take hundreds of megabytes: one cut at a time in the whole process.
         const state: any = ((ctx.state as any).images ??= {});
         const source = bytes;

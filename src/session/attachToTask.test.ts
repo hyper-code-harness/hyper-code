@@ -33,9 +33,6 @@ test("files attached to a plan task are kept on it like chat attachments and rea
     expect(served.headers.get("content-type")).toBe("image/png");
     const stranger = await ctx.fns.agent.start({ model: "mock:test" });
     expect((await ctx.fns.procs.http.dispatch({ url: `/attachments/${stranger.id}/${imageId}` })).status).toBe(404);
-    // Not referenced by any message yet — and still kept: the plan holds it.
-    await ctx.fns.attachments.gc({});
-    expect((await ctx.fns.procs.db.select({ sql: "SELECT id FROM attachments WHERE agent_id = ?", params: [agent.id] }) as any[])).toHaveLength(2);
 
     // The agent is on another task: nothing to hand over.
     expect(await ctx.fns.session.sendTaskAttachments({ agent })).toEqual({ sent: 0 });
@@ -63,7 +60,7 @@ test("files attached to a plan task are kept on it like chat attachments and rea
     expect(await ctx.fns.session.sendTaskAttachments({ agent })).toEqual({ sent: 1 });
     expect((await planRows())[1].content[0].text).toBe("The user attached a file to plan task cover (Draw the cover): more.md. Look at it before working on the task.");
 
-    // Taken off the task: gone from the list; the row goes with the next clean-up unless a message still shows it.
+    // Taken off the task: gone from the list; the stored file stays.
     await ctx.fns.session.editPlanTask({ agent, action: "detach", id: "cover", file: task("cover").attachments[2].attachmentId });
     expect(task("cover").attachments.map((f: any) => f.fileName)).toEqual(["mock up.png", "notes.txt"]);
     await expect(ctx.fns.session.editPlanTask({ agent, action: "detach", id: "cover", file: "nope" })).rejects.toThrow('unknown file "nope"');

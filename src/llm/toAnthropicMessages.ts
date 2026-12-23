@@ -33,10 +33,11 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const out: { role: "user" | "assistant"; content: any[] }[] = [];
     const compactions: any[] = [];
 
-    // Screenshot-heavy histories trigger Anthropic's stricter many-image
-    // dimension limit. Keep the newest 20 images and summarize older images as
-    // text; the durable transcript remains unchanged.
-    let imagesToOmit = Math.max(0, opts.messages.reduce((count: number, message: any) => count + toParts(message?.content).filter((part: any) => part.type === "image").length, 0) - 20);
+    // Screenshot-heavy histories trigger Anthropic's stricter many-image dimension limit: at most 20 images go out,
+    // older ones become text; the durable transcript remains unchanged. They leave ten at a time: dropping one per
+    // new image would change an old message, and with it the prompt cache, on every step.
+    const imageCount = opts.messages.reduce((count: number, message: any) => count + toParts(message?.content).filter((part: any) => part.type === "image").length, 0);
+    let imagesToOmit = Math.max(0, Math.ceil((imageCount - 20) / 10) * 10);
     const push = (role: "user" | "assistant", block: any) => {
         const prev = out.length > 0 ? out[out.length - 1] : undefined;
         if (prev && prev.role === role) {

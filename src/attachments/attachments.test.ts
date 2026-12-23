@@ -20,7 +20,7 @@ describe("chat attachments", () => {
         expect(messages[0].content[1]).toMatchObject({ type: "image_ref", fileName: "screen.png", mimeType: "image/png" });
         const rows = await ctx.fns.procs.db.select({ sql: "SELECT * FROM attachments WHERE agent_id=?", params: [agent.id] }) as any[];
         expect(rows).toHaveLength(1);
-        expect(String(rows[0].storage_path)).not.toContain("screen.png");
+        expect(String(rows[0].storage_path)).toMatch(/-screen-[0-9a-f]{8}\.png$/);
     });
 
     test("Anthropic emits native PDF document; Codex uses extracted text", () => {

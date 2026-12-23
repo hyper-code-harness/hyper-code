@@ -57,7 +57,7 @@ test("estimateTokens counts an image by size, not by base64 length", async () =>
         { role: "user", content: [{ type: "image", data: img, width: 400, height: 300 }] },
         { role: "user", content: "x".repeat(400) },
     ] });
-    expect(n).toBe(Math.ceil(14 / 4 + 1600 + 160 + 100));
+    expect(n).toBe(Math.ceil(14 / 4 + 1600 + 15 * 11 + 100));
 });
 
 test("selfCompactionView: off changes nothing", async () => {

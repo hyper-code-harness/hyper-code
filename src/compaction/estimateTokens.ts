@@ -1,8 +1,8 @@
 /**
  * Estimates the token size of transcript messages, counting images by provider rules instead of base64 length
  *
- * Text and tool calls are chars/4. An image part (image, image_url, input_image) counts as width*height/750 tokens when
- * its size is known, capped at 1600 like Anthropic's resize; unknown size counts 1600. Base64 payloads never count as
+ * Text and tool calls are chars/4. An image part (image, image_url, input_image) counts by 28×28 px patches when
+ * its size is known, at most 4784 (images.tokens has the same rule); unknown size counts 1600. Base64 payloads never count as
  * text — counted as text, one screenshot looked like 150–330K tokens. Use wherever the context size is estimated
  * (auto-compaction, compaction, self-compaction); the provider's own usage is authoritative when present.
  * @param opts.messages Messages with string or part-array content and optional tool_calls.
@@ -19,7 +19,7 @@ export default function (
     const isImage = (p: any) => p && typeof p === "object" && (p.type === "image" || p.type === "image_url" || p.type === "input_image");
     const imageTokens = (p: any) => {
         const w = Number(p.width ?? p.source?.width ?? 0), h = Number(p.height ?? p.source?.height ?? 0);
-        return w > 0 && h > 0 ? Math.min(IMAGE, Math.ceil(w * h / 750)) : IMAGE;
+        return w > 0 && h > 0 ? Math.min(4784, Math.ceil(w / 28) * Math.ceil(h / 28)) : IMAGE;
     };
     const part = (p: any): number => {
         if (typeof p === "string") return p.length / 4;

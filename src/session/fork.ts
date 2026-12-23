@@ -84,5 +84,5 @@ withPlan?: boolean }): Promise<types.agent.Agent> {
 /** Scratchpad keys that are one agent's own work in progress, never copied to a fork. */
 const NOT_INHERITED = new Set([
     "plan", "planHistory", "goal", "goalSidecar", "parked", "delegation", "delegateTask", "sharedAgentTask",
-    "sleepFor", "side", "knowledgeSidecarFor", "goalSidecarFor", "activeStatusLine", "results", "resultSeq",
+    "sleepFor", "side", "imagesAsk", "knowledgeSidecarFor", "goalSidecarFor", "activeStatusLine", "results", "resultSeq",
 ]);

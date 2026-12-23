@@ -198,7 +198,7 @@ describe.skipIf(!enabled)("remote over ssh (docker sshd)", () => {
         writeFileSync(join(LOCAL, "dot.png"), png);
         await R().rsync({ host: "plain", direction: "push", local: join(LOCAL, "dot.png"), remote: "img/dot.png" });
         const r = await T().read({ host: "plain", path: "img/dot.png" });
-        expect(r.output).toBe("[image: plain:img/dot.png]");
+        expect(r.output).toStartWith("[image: plain:img/dot.png] · original ");
         expect(r.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
     });
 

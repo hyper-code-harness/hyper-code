@@ -262,6 +262,6 @@ test("read returns an image path as model-visible image content", async () => {
     const path = `/tmp/read-image-${Date.now()}.png`;
     await Bun.write(path, png);
     const r: any = await ctx.fns.tools.read({ path });
-    expect(r.output).toBe(`[image: ${path}]`);
+    expect(r.output).toStartWith(`[image: ${path}] · original `);
     expect(r.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
 });

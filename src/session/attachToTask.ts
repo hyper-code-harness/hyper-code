@@ -57,7 +57,7 @@ export default async function (
             task.attachments = [...have, ...uploads.map(item => ({ ...item.ref }))];
             scratchpad.plan.updatedAt = now;
         } }).catch(async (error: any) => {
-            // Refused: the rows just written belong to nothing (their blobs go with the next attachments.gc).
+            // Refused: the rows just written belong to nothing (the files stay: blobs are never deleted).
             for (const item of uploads) await ctx.fns.procs.db.run({ sql: "DELETE FROM attachments WHERE id = ?", params: [item.meta.id] });
             throw error;
         });

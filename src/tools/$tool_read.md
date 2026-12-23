@@ -29,6 +29,21 @@ parameters:
     hashline:
       type: boolean
       description: "Return anchored lines, ready for edit."
+    size:
+      type: integer
+      minimum: 50
+      maximum: 4000
+      description: "Images only: longest side of the picture to show, in pixels. An image costs about width*height/784 tokens in every later request, so ask for no more than you need; 1200 is enough for a layout."
+    crop:
+      type: object
+      description: "Images only: show just this part, in pixels of the original. Use it for small text and details; combine with size for a large part."
+      properties:
+        x: { type: integer, minimum: 0 }
+        y: { type: integer, minimum: 0 }
+        width: { type: integer, minimum: 1 }
+        height: { type: integer, minimum: 1 }
+      required: [x, y, width, height]
+      additionalProperties: false
   required: [path]
   additionalProperties: false
 ---

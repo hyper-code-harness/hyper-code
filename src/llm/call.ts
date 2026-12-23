@@ -14,6 +14,8 @@ export default async function (
     opts: {
         /** User message content. */
         user: string;
+        /** Images shown to the model before the text, in this order. The model must accept images. */
+        images?: Array<{ data: string; mimeType: string }>;
         /** Optional system instruction. */
         system?: string;
         /** Provider-qualified model; defaults to the configured model. */
@@ -158,7 +160,7 @@ async function xaiResponses(ctx: Context, endpoint: any, opts: any) {
         store: false,
         stream: true,
         instructions: opts.system || "You are a helpful assistant.",
-        input: [{ type: "message", role: "user", content: [{ type: "input_text", text: opts.user }] }],
+        input: [{ type: "message", role: "user", content: [...(opts.images ?? []).map((i: any) => ({ type: "input_image", image_url: `data:${i.mimeType};base64,${i.data}` })), { type: "input_text", text: opts.user }] }],
         include: ["reasoning.encrypted_content"],
     };
     const format = responsesFormat(opts.response_format);
@@ -191,7 +193,7 @@ async function responses(ctx: Context, endpoint: any, opts: any) {
         store: false,
         stream: true,
         instructions: opts.system || "You are a helpful assistant.",
-        input: [{ type: "message", role: "user", content: [{ type: "input_text", text: opts.user }] }],
+        input: [{ type: "message", role: "user", content: [...(opts.images ?? []).map((i: any) => ({ type: "input_image", image_url: `data:${i.mimeType};base64,${i.data}` })), { type: "input_text", text: opts.user }] }],
         text: { verbosity: "low" },
     };
     const format = responsesFormat(opts.response_format);
@@ -217,7 +219,7 @@ async function responses(ctx: Context, endpoint: any, opts: any) {
 }
 
 async function openAI(ctx: Context, endpoint: any, opts: any) {
-    const messages = [...(opts.system ? [{ role: "system", content: opts.system }] : []), { role: "user", content: opts.user }];
+    const messages = [...(opts.system ? [{ role: "system", content: opts.system }] : []), { role: "user", content: opts.images?.length ? [...opts.images.map((i: any) => ({ type: "image_url", image_url: { url: `data:${i.mimeType};base64,${i.data}` } })), { type: "text", text: opts.user }] : opts.user }];
     const body: any = { model: endpoint.modelId, messages, stream: false };
     if (opts.temperature != null) body.temperature = opts.temperature;
     if (opts.max_tokens != null) body.max_tokens = opts.max_tokens;
@@ -258,7 +260,7 @@ async function anthropic(ctx: Context, endpoint: any, opts: any) {
         headers["anthropic-dangerous-direct-browser-access"] = "true";
     }
     if (!apiKey && !endpoint.pooled) throw new Error(`${endpoint.provider}: no credentials`);
-    const body: any = { model: endpoint.modelId, max_tokens: opts.max_tokens ?? 2048, messages: [{ role: "user", content: opts.user }] };
+    const body: any = { model: endpoint.modelId, max_tokens: opts.max_tokens ?? 2048, messages: [{ role: "user", content: opts.images?.length ? [...opts.images.map((i: any) => ({ type: "image", source: { type: "base64", media_type: i.mimeType, data: i.data } })), { type: "text", text: opts.user }] : opts.user }] };
     if (subscription) {
         // Match the identity required by the working agent transport. Omitting
         // it can produce a misleading 429 even when the subscription has quota.

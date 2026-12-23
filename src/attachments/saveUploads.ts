@@ -1,7 +1,7 @@
 /**
  * Persist uploaded chat files and return compact attachment references
  *
- * Validates and stores browser-uploaded files in content-addressed runtime storage and extracts bounded PDF or text content. Use only at the chat HTTP ingress before committing refs to a message.
+ * Validates and stores browser-uploaded files in the blob folder (blobs.put) and extracts bounded PDF or text content. Use only at the chat HTTP ingress before committing refs to a message.
  * @param opts.agentId Agent that owns the uploaded turn.
  * @param opts.files Browser multipart files to validate and persist.
  */
@@ -15,14 +15,9 @@ export default async function (
         files: File[];
     },
 ): Promise<Array<{ ref: types.tools.Content; pending: Record<string, any>; meta: { id: string; fileName: string; mimeType: string; size: number; kind: string } }>> {
-    const { mkdir } = await import("node:fs/promises");
-    const { resolve } = await import("node:path");
-    const { createHash } = await import("node:crypto");
     if (!Array.isArray(opts.files) || opts.files.length === 0) return [];
     if (opts.files.length > 10) throw new Error("maximum 10 files per message");
     let total = 0;
-    const root = resolve(String((ctx.state as any).root ?? process.cwd()), ".runtime", "uploads", "blobs");
-    await mkdir(root, { recursive: true });
     const out: any[] = [];
     for (const file of opts.files) {
         if (!(file instanceof File) || file.size <= 0) continue;
@@ -41,15 +36,22 @@ export default async function (
         const textLike = declared.startsWith("text/") || /\.(txt|md|json|xml|html|css|js|ts|tsx|jsx|yml|yaml|csv|log)$/i.test(file.name);
         const mimeType = magic ?? (textLike ? (declared.startsWith("text/") ? declared : "text/plain") : "application/octet-stream");
         const kind = magic?.startsWith("image/") ? "image" : magic === "application/pdf" ? "pdf" : "file";
-        const hash = createHash("sha256").update(bytes).digest("hex");
-        const storagePath = resolve(root, hash + (kind === "pdf" ? ".pdf" : kind === "image" ? ".img" : ".bin"));
-        if (!await Bun.file(storagePath).exists()) await Bun.write(storagePath, bytes);
+        // The content decides the extension when it is recognised; otherwise the name keeps its own.
+        const ext = magic ? (magic === "image/jpeg" ? "jpg" : magic.split("/")[1]!) : undefined;
+        const { hash, path: storagePath } = await ctx.fns.blobs.put({ bytes, name: file.name, ext, agentId: opts.agentId });
         let extractedText: string | null = null;
         if (kind === "pdf") { try { const proc = Bun.spawn(["pdftotext", "-layout", storagePath, "-"], { stdout: "pipe", stderr: "pipe" }); const [text, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]); if (code === 0 && text.trim()) extractedText = text.slice(0, 200_000); } catch {} }
         else if (textLike && bytes.length <= 2 * 1024 * 1024) extractedText = new TextDecoder().decode(bytes).slice(0, 200_000);
         const id = crypto.randomUUID();
         const fileName = String(file.name || "attachment").replace(/[\\/\u0000-\u001f]/g, "_").slice(0, 240);
-        const ref: types.tools.Content = kind === "image" ? { type: "image_ref", attachmentId: id, fileName, mimeType, size: file.size } : { type: "document_ref", attachmentId: id, fileName, mimeType, size: file.size };
+        // A readable image reaches the model as a description with a thumbnail (images.describe); the agent opens it itself.
+        let seen: { width: number; height: number; view: "described" } | null = null;
+        if (kind === "image") try {
+            const meta = await new (Bun as any).Image(bytes).metadata();
+            await ctx.fns.images.thumb({ path: storagePath });
+            if (meta.width > 0 && meta.height > 0) seen = { width: meta.width, height: meta.height, view: "described" };
+        } catch (error: any) { ctx.fns.procs.log.warn({ event: "attachments.image-unreadable", msg: String(error?.message ?? error).slice(0, 200) }); }
+        const ref: types.tools.Content = kind === "image" ? { type: "image_ref", attachmentId: id, fileName, mimeType, size: file.size, ...(seen ?? {}) } : { type: "document_ref", attachmentId: id, fileName, mimeType, size: file.size };
         out.push({ ref, pending: { hash, storagePath, kind, extractedText }, meta: { id, fileName, mimeType, size: file.size, kind } });
     }
     return out;

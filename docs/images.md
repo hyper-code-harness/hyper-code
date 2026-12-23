@@ -1,0 +1,58 @@
+# Images and files in a chat
+
+## Where files live
+
+Files people attach to a chat are stored by `blobs.put` in `~/.hyper/blobs`, one folder per agent:
+
+```
+~/.hyper/blobs/<agent id>-<chat title>/2026-12-23-1435-schema-9f2c01ab.png
+~/.hyper/blobs/<agent id>-<chat title>/thumbs/2026-12-23-1435-schema-9f2c01ab.png.webp
+```
+
+- The folder is named at the first file and keeps that name when the chat is renamed.
+- A file is never changed after it is written, and there is deliberately no function that deletes blobs.
+- The `attachments` table keeps the metadata and the path; the message keeps a small ref (`image_ref`, `document_ref`).
+- Files stored before 2026-12-24 stay where their row says (`.runtime/uploads/blobs`).
+- The database backup does not contain this folder.
+- Tests write under their own `HYPER_HOME`, never into the checkout.
+
+## What the model gets
+
+A new image ref is marked `view: "described"`. Instead of the image, `attachments.resolveContent` sends
+`images.describe`: the name, the path, the size, what opening it costs, and a 400 px thumbnail. After the last image
+of a message comes the list of things the agent can do. The rule is the same for one image and for twenty. An image
+that already fits into 400 px is shown in full, without the list.
+
+The description depends only on the stored file, so its bytes are the same in every request and the prompt cache
+holds. Refs written before the mark existed are still sent whole for the same reason. The person's feed is unchanged:
+it shows the full image.
+
+## What the agent can do
+
+| Call | Result |
+|---|---|
+| `read({ path, size })` | the image in this chat, longest side `size` px, never enlarged |
+| `read({ path, crop: { x, y, width, height } })` | a part, in pixels of the original |
+| `images.ask({ images, question, model? })` | a separate request without this chat; returns text |
+| `images.ask({ images, question, withChat: true })` | a hidden fork that knows this chat; returns text, then is archived |
+
+`read` returns a caption with the original size and the scale, so the agent can turn what it sees into a crop.
+An opened image stays in the chat and is sent with every later request; an answer from `images.ask` is only text.
+A fork always runs on the chat's own model: another model would have to read the whole history without the cache.
+
+## Cost
+
+`images.tokens` follows Claude's rule: one token per 28×28 px patch, at most 4784 for an image. 1200×750 is about
+1160 tokens, 2000×1250 about 3240. The same rule is used by `compaction.estimateTokens`.
+
+## Files
+
+| File | Role |
+|---|---|
+| `src/blobs/put.ts` | stores a file under a readable name |
+| `src/attachments/saveUploads.ts` | upload checks, blob, thumbnail, ref |
+| `src/attachments/resolveContent.ts` | refs → what the provider receives |
+| `src/images/describe.ts`, `thumb.ts` | description and thumbnail |
+| `src/images/view.ts`, `crop.ts` | whole, smaller copy or part, with a caption |
+| `src/images/ask.ts` | separate request or fork |
+| `src/images/tokens.ts` | price of a size |

@@ -52,6 +52,17 @@ also when it is opened whole or already fits the thumbnail: the sizes in the cap
 
 An opened image stays in the chat and is sent with every later request; an answer from `images.ask` is only text.
 
+## Images a tool returned
+
+`read` of a picture, a screenshot, an `eval` that returns an image: `agent.run` hands the parts of every tool result
+to `attachments.keepToolImages` before the row is written. Each image becomes a file in the chat's blob folder
+(`2026-12-24-0931-read-schema-9f2c01ab.png`), a row in `attachments` with kind `tool`, and an `image_ref` marked
+`view: "shown"` in the message. `attachments.resolveContent` puts the very same bytes back into every request, so the
+model and the prompt cache see no difference; the message row holds a few hundred bytes instead of the base64. The
+same picture opened twice in one chat is one file. If storing fails, the image stays in the row as before.
+
+Rows written before 2026-12-24 keep their base64 and are sent as they are. They are not rewritten.
+
 ## How many images one request carries
 
 `llm.limitImages` is the one place that decides it, on the request messages right before the provider's converter.
@@ -77,6 +88,7 @@ lost the prompt cache, and the open tool call it ran inside reached the model as
 | `src/blobs/path.ts`, `src/attachments/path.ts` | key or row → path on this machine |
 | `src/attachments/saveUploads.ts` | upload checks, blob, thumbnail, ref |
 | `src/attachments/resolveContent.ts` | refs → what the provider receives |
+| `src/attachments/keepToolImages.ts` | images of a tool result → files and refs |
 | `src/images/describe.ts`, `thumb.ts` | description and thumbnail |
 | `src/images/view.ts`, `crop.ts` | whole, smaller copy or part, with a caption |
 | `src/images/orientation.ts` | how a JPEG says it must be turned |

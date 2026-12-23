@@ -42,7 +42,7 @@ export default async function (
     const textOf = (row: any): string => {
         let c = row.content;
         if (typeof c === "string" && c.startsWith("[") && c.includes('"type"')) { try { c = JSON.parse(c); } catch { /* text */ } }
-        if (Array.isArray(c)) c = c.map((p: any) => p?.type === "text" ? p.text : p?.type === "image" ? "[image]" : `[${p?.type ?? "part"}]`).join("\n");
+        if (Array.isArray(c)) c = c.map((p: any) => p?.type === "text" ? p.text : p?.type === "image" || p?.type === "image_ref" ? "[image]" : `[${p?.type ?? "part"}]`).join("\n");
         const calls = typeof row.tool_calls === "string" ? JSON.parse(row.tool_calls) : row.tool_calls;
         const callText = Array.isArray(calls) && calls.length ? "\n" + calls.map((t: any) => `→ ${t.name}(${JSON.stringify(t.args ?? {}).slice(0, 2000)})`).join("\n") : "";
         return String(c ?? "") + callText;

@@ -1,7 +1,7 @@
 /**
  * Resolve compact attachment refs into provider-ready content blocks
  *
- * Loads attachment bytes immediately before an LLM request. Images a person attached become a name, a size, a path and a thumbnail (images.describe); refs from before that become inline image blocks, PDFs become native document blocks with extracted-text fallback, and text files become bounded manifests.
+ * Loads attachment bytes immediately before an LLM request. Images a person attached become a name, a size, a path and a thumbnail (images.describe); images a tool returned and refs from before that become inline image blocks, PDFs become native document blocks with extracted-text fallback, and text files become bounded manifests.
  * @param opts.messages Canonical transcript messages containing compact attachment refs.
  */
 export default async function (
@@ -32,7 +32,11 @@ export default async function (
             if (!path || !await Bun.file(path).exists()) { out.push({ type: "text", text: `[Attachment unavailable: ${part.fileName}]` }); continue; }
             const fileName = String(row.original_name ?? row.file_name);
             const label = `[Attached file: ${fileName}\nMIME: ${row.mime_type}\nSize: ${row.size_bytes} bytes\nLocal path: ${path}]`;
-            if (part.type === "image_ref" && part.view === "described") {
+            if (part.type === "image_ref" && part.view === "shown") {
+                // An image a tool returned: the file holds exactly the bytes the model was given, so every request repeats them.
+                const data = Buffer.from(await Bun.file(path).arrayBuffer()).toString("base64");
+                out.push({ type: "image", data, mimeType: String(row.mime_type), ...(Number(part.width) > 0 && Number(part.height) > 0 ? { width: Number(part.width), height: Number(part.height) } : {}) });
+            } else if (part.type === "image_ref" && part.view === "described") {
                 // A thumbnail that cannot be made must not fail the whole request: the agent still gets the path.
                 try {
                     const seen = await ctx.fns.images.describe({ path, fileName, bytes: Number(row.size_bytes), width: Number(part.width), height: Number(part.height), index: images, remote });

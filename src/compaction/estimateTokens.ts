@@ -25,6 +25,8 @@ export default function (
         if (typeof p === "string") return p.length / 4;
         if (isImage(p)) return imageTokens(p);
         // A described image goes out as a thumbnail (at most 15×15 patches) with a few lines of text; an old ref goes whole.
+        // An image a tool returned is stored as a ref and goes out as it was shown.
+        if (p && typeof p === "object" && p.type === "image_ref" && p.view === "shown") return imageTokens(p);
         if (p && typeof p === "object" && p.type === "image_ref") return p.view === "file" ? 100 : p.view === "described" ? 375 : IMAGE;
         if (p && typeof p === "object" && typeof p.text === "string") return p.text.length / 4;
         // Unknown part: its JSON without long base64-looking strings.

@@ -528,10 +528,14 @@ export default async function (
             } })) as { idx?: number } | undefined;
             if (toolEvent?.idx != null) totals.lastToolIdx = toolEvent.idx;
 
+            // An image the tool returned is kept as a file; the row holds a short ref (attachments.keepToolImages).
+            const parts = r.content?.length
+                ? await ctx.fns.attachments.keepToolImages({ agentId: agent.id, messageIdx: pending[call.id]!, tool: call.name, source: typeof call.args?.path === 'string' ? call.args.path : undefined, content: r.content })
+                : [];
             await ctx.fns.session.updateMessageContent({
                 id: agent.id,
                 idx: pending[call.id]!,
-                content: r.content?.length ? [{ type: 'text', text: output }, ...r.content] : output,
+                content: parts.length ? [{ type: 'text', text: output }, ...parts] : output,
                 result_ref,
             });
             if (!r.isError && r.terminal?.type === 'html') terminal = r.terminal;

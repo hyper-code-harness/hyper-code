@@ -286,3 +286,59 @@ test("an undecodable image is named by its path in every request, and token esti
     const { image } = await c.fns.images.view({ path, size: 280 });
     expect(c.fns.compaction.estimateTokens({ messages: [{ role: "tool", content: [image] }] })).toBe(70);
 });
+
+test("an image a tool returned is stored as a file: the row keeps a short ref and every request gets the same image back", async () => {
+    const path = join(dir, "shot.png");
+    await Bun.write(path, await picture(900, 600));
+    const agent = await c.fns.agent.start({ model: "mock:test" });
+    agent.scratchpad.mockLLM = { turns: [{ text: "looking", toolCalls: [{ name: "read", args: { path, size: 300 } }] }, { text: "seen" }], defaultText: "done" };
+    await c.fns.session.save({ agent });
+    await c.fns.agent.run({ agent, userText: "what is on it?" });
+
+    const shown = (await c.fns.images.view({ path, size: 300 })).image;
+    const [row] = await c.fns.procs.db.select({ sql: "SELECT idx, content FROM messages WHERE agent_id = ? AND role = 'tool'", params: [agent.id] }) as any[];
+    // The row holds no picture: a caption and a ref.
+    expect(String(row.content)).not.toContain(shown.data.slice(0, 200));
+    expect(String(row.content).length).toBeLessThan(600);
+    const stored = (await c.fns.session.getMessages({ id: agent.id })).find((m: any) => m.role === "tool");
+    expect(stored.content[0].text).toStartWith(`[image: ${path}] · original 900×600`);
+    expect(stored.content[1]).toMatchObject({ type: "image_ref", view: "shown", fileName: "read-shot.png", mimeType: "image/png", width: 300, height: 200 });
+
+    // The file lies in the chat's folder with the bytes the model was given, found by its key.
+    const [file] = await c.fns.procs.db.select({ sql: "SELECT * FROM attachments WHERE agent_id = ?", params: [agent.id] }) as any[];
+    expect(file).toMatchObject({ id: stored.content[1].attachmentId, message_idx: Number(row.idx), kind: "tool" });
+    expect(String(file.blob_key)).toMatch(new RegExp(`^${agent.id}[^/]*/.*-read-shot-[0-9a-f]{8}\\.png$`));
+    expect(Buffer.from(await Bun.file(await c.fns.attachments.path({ row: file })).arrayBuffer()).toString("base64")).toBe(shown.data);
+
+    // The next request carries exactly the part the tool returned, and the estimate counts it as that image.
+    const request = await c.fns.agent.buildLlmRequest({ agent });
+    const sent = request.messages.find((m: any) => m.role === "tool");
+    expect(sent.content[1]).toEqual(shown);
+    expect(c.fns.compaction.estimateTokens({ messages: [stored] })).toBe(c.fns.compaction.estimateTokens({ messages: [{ role: "tool", content: [stored.content[0], shown] }] }));
+    // It is not one of the files a person attached.
+    expect(await c.fns.attachments.search({ q: "read-shot" })).toEqual([]);
+});
+
+test("keeping tool images never loses a result: the same picture is one file, other parts and failures stay as they came", async () => {
+    const agent = await c.fns.agent.start({ model: "mock:test" });
+    const image = { type: "image" as const, data: Buffer.from(await picture(40, 30)).toString("base64"), mimeType: "image/png" };
+    const odd = { type: "image" as const, data: "AAAA", mimeType: "image/svg+xml" }, text = { type: "text" as const, text: "note" };
+    const keep = (messageIdx: number, content: any[]) => c.fns.attachments.keepToolImages({ agentId: agent.id, messageIdx, tool: "eval", content });
+    const first = await keep(3, [text, image, odd]);
+    expect(first.map((p: any) => p.type)).toEqual(["text", "image_ref", "image"]);
+    expect(first[0]).toBe(text);
+    expect(first[2]).toBe(odd);
+    expect(first[1]).toMatchObject({ view: "shown", fileName: "eval.png" });
+    expect(first[1].width).toBeUndefined();
+    const second = await keep(5, [image]);
+    const rows = await c.fns.procs.db.select({ sql: "SELECT message_idx, blob_key FROM attachments WHERE agent_id = ? ORDER BY message_idx", params: [agent.id] }) as any[];
+    expect(rows.map(r => Number(r.message_idx))).toEqual([3, 5]);
+    expect(rows[0].blob_key).toBe(rows[1].blob_key);
+    // Both refs and an old row that still holds the picture itself give the same request.
+    const [sent] = await c.fns.attachments.resolveContent({ messages: [{ role: "tool", content: [first[1], second[0], image] }] });
+    expect(sent.content).toEqual([image, image, image]);
+    // The store fails: the picture stays in the row.
+    c.state.registry.blobs.put = async () => { throw new Error("disk full"); };
+    const other = { type: "image" as const, data: Buffer.from(await picture(41, 30)).toString("base64"), mimeType: "image/png" };
+    expect(await keep(7, [other])).toEqual([other]);
+});

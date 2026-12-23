@@ -2,7 +2,8 @@
  * Finds chat files by name and by their extracted text (text files, PDFs), newest first within each rank.
  *
  * Every word of the query must occur (case-insensitive) in the file name or its text; a file whose name has all the
- * words ranks 2, one that matches only inside ranks 1. Only files already attached to a message are searched.
+ * words ranks 2, one that matches only inside ranks 1. Only files a person attached to a message are searched, not
+ * the images tools returned.
  * Returns a short snippet around the first match of the text. Used by the chat search API.
  * @param opts.q Words to find; quotes and BM25 operators are ignored.
  * @param opts.agentId Only files of this chat.
@@ -31,7 +32,7 @@ export default async function (
                      size_bytes AS size, created_at AS ts, CASE WHEN ${inName} THEN 2 ELSE 1 END AS score,
                      left(extracted_text, 200000) AS text
                 FROM attachments
-               WHERE message_idx IS NOT NULL AND ${inAny}${opts.agentId ? " AND agent_id = ?" : ""}
+               WHERE message_idx IS NOT NULL AND kind <> 'tool' AND ${inAny}${opts.agentId ? " AND agent_id = ?" : ""}
                ORDER BY score DESC, created_at DESC
                LIMIT ?`,
         params: [...words.map(like), ...words.flatMap(w => [like(w), like(w)]), ...(opts.agentId ? [opts.agentId] : []), limit],

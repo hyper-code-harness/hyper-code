@@ -101,6 +101,7 @@ struct AttachmentComposer: View {
                         Circle().fill(Color(.secondarySystemBackground)).frame(width: 44, height: 44)
                             .overlay(Image(systemName: "stop.fill").font(.callout.weight(.semibold)).foregroundStyle(.primary))
                             .overlay(Circle().stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
+                            .overlay(RunningRing().padding(-3))
                     }.accessibilityLabel("Stop agent")
                 }
                 Button { submit() } label: { Circle().fill(canSend ? Color.accentColor : Color.secondary.opacity(0.35)).frame(width: 44, height: 44).overlay { if sending { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.headline.bold()).foregroundStyle(.white) } } }.disabled(!canSend)
@@ -218,5 +219,23 @@ struct AttachmentComposer: View {
                 attachments.append(.init(id: UUID(), name: url.lastPathComponent, contentType: type, data: data))
             }
         } catch { importError = error.localizedDescription }
+    }
+}
+
+/// A turning arc around the stop button while the agent works, as in the web composer (.w-send-wrap[data-running]).
+private struct RunningRing: View {
+    @State private var turning = false
+    var body: some View {
+        Circle()
+            .strokeBorder(AngularGradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .clear, location: 0.4),
+                .init(color: .accentColor, location: 1),
+            ], center: .center), lineWidth: 2.5)
+            .rotationEffect(.degrees(turning ? 360 : 0))
+            .animation(.linear(duration: 1).repeatForever(autoreverses: false), value: turning)
+            .onAppear { turning = true }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

@@ -83,8 +83,11 @@ struct NativeChatView: View {
 
     private var chatSurface: some View {
         VStack(spacing: 0) {
-            chatHeader
-            Divider()
+            // iPhone has the navigation bar for this; iPad hides that bar and draws its own header.
+            if horizontalSizeClass == .regular {
+                chatHeader
+                Divider()
+            }
             ZStack {
             DotGridBackground()
             VStack(spacing: 0) {
@@ -230,6 +233,7 @@ struct NativeChatView: View {
                 Button { showingFiles = true } label: { Label("Browse files", systemImage: "folder") }
                 Button { compact() } label: { Label("Compact context", systemImage: "arrow.trianglehead.2.clockwise.rotate.90") }.disabled(store.isRunning || actionInFlight)
                 Divider()
+                Button { archiveChat() } label: { Label("Archive chat", systemImage: "archivebox") }.disabled(actionInFlight)
                 Button(role: .destructive) { showingDeleteConfirmation = true } label: { Label("Delete chat", systemImage: "trash") }.disabled(actionInFlight)
             } label: {
                 Image(systemName: "ellipsis").font(.headline).frame(width: 38, height: 38).background(Color(.secondarySystemBackground), in: Circle())
@@ -273,17 +277,22 @@ struct NativeChatView: View {
 
 
 
+    private func compactTitle(showsServer: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(agent.title).font(.headline).lineLimit(1)
+            if showsServer {
+                Text(servers.selectedProfile.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+
     @ToolbarContentBuilder private var chatToolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             if horizontalSizeClass == .compact {
-                VStack(spacing: 1) {
-                    Text(agent.title).font(.headline).lineLimit(1)
-                    HStack(spacing: 4) {
-                        Image(systemName: "server.rack")
-                        Text(servers.selectedProfile.name).lineLimit(1)
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                // The server name gives way to a long chat title.
+                ViewThatFits(in: .horizontal) {
+                    compactTitle(showsServer: true)
+                    compactTitle(showsServer: false)
                 }
             }
         }
@@ -307,6 +316,7 @@ struct NativeChatView: View {
                     Button { showingFiles = true } label: { Label("Browse files", systemImage: "folder") }
                     Button { compact() } label: { Label("Compact context", systemImage: "arrow.trianglehead.2.clockwise.rotate.90") }.disabled(store.isRunning || actionInFlight)
                     Divider()
+                    Button { archiveChat() } label: { Label("Archive chat", systemImage: "archivebox") }.disabled(actionInFlight)
                     Button(role: .destructive) { showingDeleteConfirmation = true } label: { Label("Delete chat", systemImage: "trash") }.disabled(actionInFlight)
                 } label: { Image(systemName: "ellipsis").font(.headline).frame(width: 38, height: 38).background(Color(.secondarySystemBackground), in: Circle()) }
                     .accessibilityLabel("Chat actions")
@@ -358,6 +368,18 @@ struct NativeChatView: View {
         Task {
             do { let result = try await APIClient(baseURL: baseURL).compact(agentID: agent.id); actionMessage = result.status == "not_needed" ? "Context is already compact." : "Context compacted." }
             catch { actionMessage = error.localizedDescription }
+            actionInFlight = false
+        }
+    }
+    private func archiveChat() {
+        actionInFlight = true
+        Task {
+            do {
+                _ = try await APIClient(baseURL: baseURL).archiveAgent(agentID: agent.id)
+                onRead()
+                // iPad shows the chat beside the list: there is no screen to go back from.
+                if horizontalSizeClass == .regular { actionMessage = "Chat archived." } else { dismiss() }
+            } catch { actionMessage = error.localizedDescription }
             actionInFlight = false
         }
     }

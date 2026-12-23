@@ -63,6 +63,22 @@
     }
   }
 
+  // ── Connection state ────────────────────────────────────────────────────
+  // For the shell's reconnect pill (ui/controlScript). `up` becomes true when the server
+  // greets us and false when the stream breaks by itself; a close we asked for (a topic
+  // change, a hidden tab giving the connection back) is neither. `info.restarted` is set on
+  // the greeting that comes from a different server process than the one that rendered the page.
+  const connectionWatchers = new Set();
+  let connectionUp = null;
+  function setConnection(up, info) {
+    const changed = connectionUp !== up;
+    connectionUp = up;
+    if (!changed && !info?.restarted) return;
+    for (const fn of [...connectionWatchers]) {
+      try { fn(up, info || {}); } catch (error) { console.error('hyperLive connection watcher:', error); }
+    }
+  }
+
   window.hyperLive = {
     /** State subscriber: { types?, onEvent(event), resync(reason), name? } → unsubscribe. */
     subscribe: opts => register('state', opts),
@@ -72,6 +88,12 @@
     resync: reason => resyncAll(reason || 'manual'),
     /** Whether this tab keeps its stream while hidden (multiplexed HTTP/2 or HTTP/3). */
     keepsStreamWhileHidden: () => keepWhileHidden(),
+    /** Watch the stream: fn(up, { restarted? }) on every change → unsubscribe. */
+    connection: fn => { connectionWatchers.add(fn); return () => connectionWatchers.delete(fn); },
+    /** Whether the stream is up now; null before the first greeting. */
+    connected: () => connectionUp,
+    /** The server is answering again: stop waiting out the retry back-off and reconnect now. */
+    reconnect: () => { if (connectionUp === false) { retryMs = 1000; connect(); } },
   };
 
   // Track the server's start timestamp so a reload broadcast that happens
@@ -125,7 +147,9 @@
     deliver(data);
     // Server restarted under us — reload to pick up the new process.
     if (data?.type === 'hello') {
-      sawServer(data.serverStart);
+      const restarted = typeof data.serverStart === 'number' && !!data.serverStart && serverStart !== null && serverStart !== data.serverStart;
+      setConnection(true, { restarted, serverStart: data.serverStart });
+      if (sawServer(data.serverStart)) return;
       // Catching up is for connections that were LOST. The first greeting
       // follows a page the server just rendered, and a planned reconnect
       // follows a swap that just delivered fresh markup — in both cases every
@@ -152,10 +176,13 @@
   // which is how `window.chat.compose is not a function` gets to a console.
   // Every answer carries the process that gave it, so the first click after a
   // restart is what reloads the page.
+  // Returns true when it started a reload: the old page's regions must not re-fetch then (the navigation aborts
+  // those requests and htmx logs each one as an error).
   function sawServer(start) {
-    if (typeof start !== 'number' || !start) return;
-    if (serverStart !== null && serverStart !== start) { location.reload(); return; }
+    if (typeof start !== 'number' || !start) return false;
+    if (serverStart !== null && serverStart !== start) { location.reload(); return true; }
     serverStart = start;
+    return false;
   }
 
   function disconnect() {
@@ -200,6 +227,7 @@
       handle(data);
     };
     es.onerror = () => {
+      setConnection(false);
       disconnect();
       scheduleReconnect();
     };

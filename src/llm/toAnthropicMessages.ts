@@ -37,7 +37,9 @@ export default function (ctx: Context, _session: Session | null, opts: {
     // older ones become text; the durable transcript remains unchanged. They leave ten at a time: dropping one per
     // new image would change an old message, and with it the prompt cache, on every step.
     const imageCount = opts.messages.reduce((count: number, message: any) => count + toParts(message?.content).filter((part: any) => part.type === "image").length, 0);
-    let imagesToOmit = Math.max(0, Math.ceil((imageCount - 20) / 10) * 10);
+    // The newest message with images is what the model is asked about now: only older ones may leave.
+    const newest = opts.messages.reduce((found: number, message: any) => toParts(message?.content).filter((part: any) => part.type === "image").length || found, 0);
+    let imagesToOmit = Math.min(imageCount - newest, Math.max(0, Math.ceil((imageCount - 20) / 10) * 10));
     const push = (role: "user" | "assistant", block: any) => {
         const prev = out.length > 0 ? out[out.length - 1] : undefined;
         if (prev && prev.role === role) {

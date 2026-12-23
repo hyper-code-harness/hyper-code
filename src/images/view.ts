@@ -20,6 +20,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const { basename } = await import("node:path");
     const file = Bun.file(opts.path);
     if (!await file.exists()) throw new Error(`image not found: ${opts.path}`);
+    if (file.size > 100 * 1024 * 1024) throw new Error("image file is over 100 MB");
     const size = opts.size === undefined ? undefined : Math.floor(Number(opts.size));
     if (size !== undefined && !(size >= 50 && size <= 4000)) throw new Error("image size must be between 50 and 4000 pixels");
     const Image = (Bun as any).Image;
@@ -33,11 +34,17 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     if (original.width * original.height > 100_000_000) throw new Error(`image is too large to open: ${original.width}×${original.height}`);
     let shown = original, format = meta.format, part = "";
     if (opts.crop) {
+        if (original.width * original.height > 50_000_000) throw new Error(`cannot cut a part out of an image over 50 megapixels (${original.width}×${original.height}); open it with size`);
         const x = Math.floor(Number(opts.crop.x)), y = Math.floor(Number(opts.crop.y));
         const right = Math.min(original.width, x + Math.floor(Number(opts.crop.width))), bottom = Math.min(original.height, y + Math.floor(Number(opts.crop.height)));
         const crop = { x: Math.max(0, x), y: Math.max(0, y), width: right - Math.max(0, x), height: bottom - Math.max(0, y) };
         if (!(crop.width >= 1 && crop.height >= 1)) throw new Error(`crop is outside the image: it is ${original.width}×${original.height}, and x, y, width, height are pixels of the original`);
-        bytes = await ctx.fns.images.crop({ png: new Uint8Array(await new Image(bytes).png().bytes()), crop });
+        // Unpacked pixels take hundreds of megabytes: one cut at a time in the whole process.
+        const state: any = ((ctx.state as any).images ??= {});
+        const source = bytes;
+        const cut = Promise.resolve(state.crop).then(async () => await ctx.fns.images.crop({ png: new Uint8Array(await new Image(source).png().bytes()), crop }));
+        state.crop = cut.catch(() => {});
+        bytes = await cut;
         shown = { width: crop.width, height: crop.height };
         format = "png";
         part = ` · part x ${crop.x}, y ${crop.y}, ${crop.width}×${crop.height}`;
@@ -59,5 +66,5 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const scale = whole.width / shown.width;
     const caption = `${basename(opts.path)} · original ${original.width}×${original.height}${part}`
         + (scale > 1.001 ? ` · shown ${shown.width}×${shown.height}, 1 px here = ${Number(scale.toFixed(3))} px of the original` : "");
-    return { image: { type: "image", data: Buffer.from(bytes).toString("base64"), mimeType: `image/${format}` }, caption, ...shown, original };
+    return { image: { type: "image", data: Buffer.from(bytes).toString("base64"), mimeType: `image/${format}`, ...shown }, caption, ...shown, original };
 }

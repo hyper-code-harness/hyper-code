@@ -20,6 +20,8 @@ export default async function (
         agent: types.agent.Agent;
         /** Request messages (after projection and repair), each with its transcript `idx` where it has one. */
         messages: any[];
+        /** Only label the rows, exactly as the chat's own request does: no context line, no suggestion, nothing stored. @default false */
+        labelsOnly?: boolean;
     },
 ): Promise<{ messages: any[]; line: string | null; numbers: { total: number; run: number; sinceCleanup: number; window: number | null; autoAt: number | null; delta: number; asked?: string } | null }> {
     const agent = opts.agent;
@@ -46,6 +48,8 @@ export default async function (
         return content;
     };
     const messages = opts.messages.map((m: any) => { const tag = label(m); return tag ? { ...m, content: prefix(m.content, tag) } : m; });
+
+    if (opts.labelsOnly) return { messages, line: null, numbers: null };
 
     // Total: the provider's count of the last request plus what was appended since.
     const usageRows = await ctx.fns.procs.db.select({ sql: "SELECT idx, ts, usage FROM messages WHERE agent_id = ? AND usage IS NOT NULL ORDER BY idx DESC LIMIT 1", params: [agent.id] }) as any[];

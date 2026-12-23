@@ -27,6 +27,7 @@ export default async function (
     agent: types.agent.Agent },
 ): Promise<{ system: string; messages: any[]; /** Exclusive canonical-message boundary before transient continuation instructions. */ cacheableMessageCount: number }> {
     const { agent } = opts;
+    const tail: any[] = (agent as any).requestTail ?? [];
     // The synchronous part of a turn (prompt, projection, repair) is where a huge transcript can hold the process.
     const stallToken = ctx.fns.stall?.mark?.({ kind: "turn", label: "build request", agentId: agent.id }) ?? -1;
     try {
@@ -113,7 +114,7 @@ export default async function (
     const attributed = await ctx.fns.auth.attributeMessages({ messages: base });
     // Self-compaction mode: [#idx · size] labels on this copy, and a context line after the cacheable boundary.
     const selfView = await Promise.resolve()
-        .then(() => ctx.fns.agent.selfCompactionView?.({ agent, messages: attributed.messages }))
+        .then(() => ctx.fns.agent.selfCompactionView?.({ agent, messages: attributed.messages, labelsOnly: tail.length > 0 }))
         .catch((error: any) => { ctx.fns.procs?.log?.warn?.({ event: "selfCompaction.view-failed", msg: String(error?.message ?? error), agentId: agent.id }); return null; })
         ?? { messages: attributed.messages, line: null };
     attributed.messages = selfView.messages;
@@ -125,6 +126,8 @@ export default async function (
     // for this provider request. This keeps forks, BM25 and compaction free of
     // base64 while retaining native image/PDF input where supported.
     const messages = await ctx.fns.attachments.resolveContent({ messages: [...bootstrap, ...attributed.messages] });
+    // A one-off question about this chat (images.ask withChat): the same prefix, then rows that are stored nowhere.
+    if (tail.length) return { system, messages: [...messages, ...tail], cacheableMessageCount: messages.length };
 
     // Check for large tool call arguments before sending to LLM.
     // If a write/edit call has content > 100 KB, block it and instruct model.

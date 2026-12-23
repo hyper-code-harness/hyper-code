@@ -4,8 +4,8 @@
  * Use for any file a chat, an agent or a plugin keeps. The file goes to
  * `<Hyper home>/blobs/<agent id>-<chat title>/<date>-<time>-<name>-<8 hex of sha256>.<ext>`; the caller keeps the key
  * and the hash. One folder per agent: it is named at the first file and keeps that name when the chat is renamed, so
- * a stored key never goes stale. A file is never changed after it is written, and there is deliberately no function
- * that deletes blobs.
+ * a stored key never goes stale. A file is never replaced: if the name is taken by other bytes, the new file gets the
+ * whole hash in its name. There is deliberately no function that deletes blobs.
  * @param opts.bytes File content.
  * @param opts.name Original file name; its extension is kept unless ext is given. @default file
  * @param opts.ext Extension without the dot when the content says more than the name (a PNG called photo.jpg).
@@ -28,7 +28,7 @@ export default async function (
         now?: number;
     },
 ): Promise<{ hash: string; key: string; path: string; size: number }> {
-    const { mkdir, readdir, rename, unlink } = await import("node:fs/promises");
+    const { chmod, link, mkdir, readdir, unlink } = await import("node:fs/promises");
     const { join } = await import("node:path");
     const { createHash } = await import("node:crypto");
     const root = join(await ctx.fns.memory.home({}), "blobs");
@@ -40,22 +40,25 @@ export default async function (
     const two = (n: number) => String(n).padStart(2, "0");
     const stamp = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}`;
     const folder = await agentFolder();
-    const key = `${folder}/${stamp}-${slug(stem) || "file"}-${hash.slice(0, 8)}.${ext}`;
-    const path = join(root, key);
     const size = opts.bytes.byteLength;
-    const have = Bun.file(path);
-    if (await have.exists() && have.size === size) return { hash, key, path, size };
-    await mkdir(join(root, folder), { recursive: true });
-    // Written beside and renamed: a crash never leaves half a file under its final name.
-    const temp = `${path}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+    const base = `${folder}/${stamp}-${slug(stem) || "file"}`;
+    await mkdir(join(root, folder), { recursive: true, mode: 0o700 });
+    const temp = join(root, folder, `.${crypto.randomUUID()}.tmp`);
     try {
         await Bun.write(temp, opts.bytes);
-        await rename(temp, path);
-    } catch (error) {
+        await chmod(temp, 0o600);
+        // Written beside and linked: the final name appears with the whole file or not at all, and link never replaces.
+        for (const key of [`${base}-${hash.slice(0, 8)}.${ext}`, `${base}-${hash}.${ext}`]) {
+            const path = join(root, key);
+            try { await link(temp, path); return { hash, key, path, size }; }
+            catch (error: any) { if (error?.code !== "EEXIST") throw error; }
+            const taken = createHash("sha256").update(new Uint8Array(await Bun.file(path).arrayBuffer())).digest("hex");
+            if (taken === hash) return { hash, key, path, size };
+        }
+        throw new Error("blobs.put: the stored file with this hash is damaged");
+    } finally {
         await unlink(temp).catch(() => {});
-        throw error;
     }
-    return { hash, key, path, size };
 
     async function agentFolder(): Promise<string> {
         const id = slug(String(opts.agentId ?? ""));

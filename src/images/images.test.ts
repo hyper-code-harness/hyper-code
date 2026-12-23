@@ -66,7 +66,7 @@ test("an attached image reaches the model as a description and a thumbnail, the 
     expect(sent.content[1].text).toContain("[Image 1] schema.png · 1500×1000");
     expect(sent.content[1].text).toContain(`Path: ${up.pending.storagePath}`);
     expect(sent.content[1].text).toContain("size 1200 ≈ 1247 tokens");
-    expect(sent.content[3].text).toContain("read({ path, crop:");
+    expect(sent.content[3].text).toContain("read({ host: \"local\", path, crop:");
     const thumb = await new Image(Buffer.from(sent.content[2].data, "base64")).metadata();
     expect([thumb.width, thumb.height]).toEqual([400, 267]);
     expect(await c.fns.attachments.resolveContent({ messages })).toEqual([sent]);
@@ -98,24 +98,50 @@ test("images.ask sends the images to one request on the chosen model, with no fa
     await expect(c.fns.images.ask({ agent, images: [{ path }], question: "?", model: "mock:eyes", withChat: true })).rejects.toThrow("chat's model");
 });
 
-test("images.ask withChat answers from an archived fork; the chat gets no message and the fork keeps no image bytes", async () => {
+test("images.ask withChat is one request with the chat in front: same prefix, nothing stored, no tool run", async () => {
     const path = join(dir, "a.png");
     await Bun.write(path, await picture(900, 600));
     const agent = await c.fns.agent.start({ model: "mock:test" });
     await c.fns.session.appendMessage({ id: agent.id, message: { role: "user", content: "we discuss maps" } });
     await c.fns.session.syncAgentState({ agent });
-    let seen: any;
-    c.state.registry.llm.stream = async (_c: any, _s: any, o: any) => { seen = await c.fns.agent.buildLlmRequest({ agent: o.agent }); return { text: "a map", usage: {}, finishReason: "stop", toolCalls: [] }; };
+    const plain = await c.fns.agent.buildLlmRequest({ agent });
+    let seen: any, ran = 0;
+    c.state.registry.tools.call = async () => { ran++; return { output: "" }; };
+    c.state.registry.llm.stream = async (_c: any, _s: any, o: any) => { seen = await c.fns.agent.buildLlmRequest({ agent: o.agent }); return { text: "a map", usage: {}, finishReason: "stop", toolCalls: [{ id: "x", name: "bash", args: { command: "true" } }] }; };
     expect(await c.fns.images.ask({ agent, images: [{ path }], question: "Which one?", withChat: true })).toMatchObject({ answer: "a map", model: "mock:test" });
-    expect(JSON.stringify(seen.messages)).toContain("we discuss maps");
-    expect(seen.messages.flatMap((m: any) => Array.isArray(m.content) ? m.content : []).filter((p: any) => p.type === "image")).toHaveLength(1);
+    expect(seen.system).toBe(plain.system);
+    expect(seen.messages.slice(0, seen.cacheableMessageCount)).toEqual(plain.messages.slice(0, plain.cacheableMessageCount));
+    expect(seen.messages).toHaveLength(seen.cacheableMessageCount + 1);
+    expect(seen.messages.at(-1).content.map((p: any) => p.type)).toEqual(["image", "text"]);
+    expect(ran).toBe(0);
     expect(await c.fns.session.getMessages({ id: agent.id })).toHaveLength(1);
-    const [fork] = await c.fns.procs.db.select({ sql: "SELECT id, archived_at, run_state FROM agents WHERE parent_id = ?", params: [agent.id] });
-    expect(fork.archived_at).not.toBeNull();
-    expect(fork.run_state).toBe("idle");
-    const stored = await c.fns.session.getMessages({ id: fork.id });
-    expect(stored.map((m: any) => JSON.stringify(m.content)).filter((t: string) => t.includes('"type":"image"') || t.includes("iVBOR"))).toEqual([]);
-    expect(stored.some((m: any) => typeof m.content === "string" && m.content.endsWith("Which one?"))).toBe(true);
+    expect((agent as any).requestTail).toBeUndefined();
+    expect(await c.fns.procs.db.select({ sql: "SELECT id FROM agents WHERE parent_id = ?", params: [agent.id] })).toEqual([]);
+});
+
+test("Stop on the calling tool stops both kinds of images.ask", async () => {
+    const path = join(dir, "a.png");
+    await Bun.write(path, await picture(900, 600));
+    const agent = await c.fns.agent.start({ model: "mock:test" });
+    for (const withChat of [false, true]) {
+        const stop = new AbortController();
+        const child = Object.create(c);
+        child.signal = stop.signal;
+        let got: AbortSignal | undefined;
+        const wait = async (_c: any, _s: any, o: any) => { got = o.signal; return await new Promise((_, reject) => o.signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true })); };
+        c.state.registry.llm.call = wait;
+        c.state.registry.llm.stream = wait;
+        const asked = child.fns.images.ask({ agent, images: [{ path }], question: "?", withChat });
+        asked.catch(() => {});
+        while (!got) await Bun.sleep(2);
+        stop.abort("aborted_by_user");
+        await expect(asked).rejects.toThrow("stopped");
+    }
+});
+
+test("llm.call refuses images on a protocol it cannot send them with, before any request", async () => {
+    c.state.registry.llm.resolveEndpoint = async () => ({ url: "http://127.0.0.1:1", apiKey: null, modelId: "m", provider: "google-ultra", account: "default", kind: "subscription", api: "interactions" });
+    await expect(c.fns.llm.call({ model: "google-ultra:m", user: "?", images: [{ data: "AAAA", mimeType: "image/png" }], noFallback: true })).rejects.toThrow("images are not supported");
 });
 
 test("an image whose thumbnail cannot be made is still named with its path", async () => {
@@ -131,4 +157,26 @@ test("an image whose thumbnail cannot be made is still named with its path", asy
 test("old images leave an Anthropic request ten at a time, so the ones before a new image stay as they were", () => {
     const shown = (n: number) => JSON.stringify(c.fns.llm.toAnthropicMessages({ messages: Array.from({ length: n }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: [{ type: "image", data: `img${i}`, mimeType: "image/png" }] })) })).match(/"data":"img\d+"/g)!.length;
     expect([20, 21, 25, 30, 31].map(shown)).toEqual([20, 11, 15, 20, 11]);
+});
+
+test("old images never push out the ones being asked about", () => {
+    const image = (n: string) => ({ type: "image", data: n, mimeType: "image/png" });
+    const messages = [...Array.from({ length: 11 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: [image(`old${i}`)] })), { role: "user", content: Array.from({ length: 20 }, (_, i) => image(`new${i}`)) }];
+    const sent = JSON.stringify(c.fns.llm.toAnthropicMessages({ messages }));
+    expect(sent.match(/"data":"new\d+"/g)).toHaveLength(20);
+    expect(sent.match(/"data":"old\d+"/g)).toBeNull();
+});
+
+test("an undecodable image is named by its path in every request, and token estimates follow what is shown", async () => {
+    const agent = await c.fns.agent.start({ model: "mock:test" });
+    const broken = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 1, 2, 3]);
+    const [up] = await c.fns.attachments.saveUploads({ agentId: agent.id, files: [new File([broken], "b.png", { type: "image/png" })] });
+    expect(up.ref.view).toBe("file");
+    await c.fns.attachments.commitUploads({ agentId: agent.id, messageIdx: 0, uploads: [up] });
+    const [sent] = await c.fns.attachments.resolveContent({ messages: [{ role: "user", content: [up.ref] }] });
+    expect(sent.content.map((p: any) => p.type)).toEqual(["text"]);
+    const path = join(dir, "a.png");
+    await Bun.write(path, await picture(1500, 1000));
+    const { image } = await c.fns.images.view({ path, size: 280 });
+    expect(c.fns.compaction.estimateTokens({ messages: [{ role: "tool", content: [image] }] })).toBe(70);
 });

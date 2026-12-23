@@ -36,10 +36,13 @@ export default async function (
         sessionId?: string;
         /** Total request deadline across retries; aborts provider HTTP requests and response reads, and is also how long a non-streaming Claude send may wait for the answer. Credential refresh is checked after it returns. Omit for no overall deadline (each Claude send then waits the `llm.callTimeoutMs` setting). @minimum 1 @maximum 3600000 */
         timeoutMs?: number;
+        /** Aborts the request, for instance with the Stop signal of the calling tool. */
+        signal?: AbortSignal;
     },
 ): Promise<{ text: string; finishReason: string | null; usage: any; raw: any; model?: string; fallback?: { primary: string; attempted: string[]; attempts: Array<{ model: string; count: number }> } }> {
     if(opts.timeoutMs!==undefined&&(!Number.isInteger(opts.timeoutMs)||opts.timeoutMs<1||opts.timeoutMs>3600000))throw new Error('timeoutMs must be an integer in 1..3600000');
-    const signal=opts.timeoutMs===undefined?undefined:AbortSignal.timeout(opts.timeoutMs);
+    const limits=[...(opts.timeoutMs===undefined?[]:[AbortSignal.timeout(opts.timeoutMs)]),...(opts.signal?[opts.signal]:[])];
+    const signal=limits.length?AbortSignal.any(limits):undefined;
     // A non-streaming Claude request sends headers only when the whole answer is
     // ready, so its header wait is the call's REMAINING budget, not the 45 s
     // stream default (HYP-13). Without a caller budget there is no overall
@@ -100,6 +103,7 @@ export default async function (
             ? ctx.fns.llmUsage.run({ operation: "call", requestedModel: primary, fn: invoke }) as Promise<Awaited<ReturnType<typeof invoke>>>
             : invoke());
     } catch (error) {
+        if (opts.signal?.aborted) throw new Error("llm.call: stopped", { cause: error });
         if (signal?.aborted) throw new Error(`llm.call: timeoutMs ${opts.timeoutMs} exceeded`, { cause: error });
         throw error;
     }
@@ -112,6 +116,8 @@ async function callModel(ctx: Context, opts: any): Promise<{ text: string; finis
     const endpoint = await ctx.fns.llm.resolveEndpoint({ model });
 
     if (endpoint.api === "mock") return normalizeStructured({ text: user, finishReason: "stop", usage: null, raw: { mock: true } }, opts.response_format);
+    // These speak their own protocol; the OpenAI branch below would send the images to an address that cannot take them.
+    if (opts.images?.length && !["anthropic", "responses", "openai"].includes(endpoint.api)) throw new Error(`llm.call: images are not supported on ${model}; use a Claude, Codex or OpenAI-compatible model`);
     const result = endpoint.provider === "xai" ? await xaiResponses(ctx, endpoint, { ...opts, user, system })
         : endpoint.api === "responses" ? await responses(ctx, endpoint, { ...opts, user, system })
             : endpoint.api === "anthropic" ? await anthropic(ctx, endpoint, { ...opts, user, system })

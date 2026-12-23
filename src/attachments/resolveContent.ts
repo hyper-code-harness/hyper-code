@@ -34,6 +34,8 @@ export default async function (
                     ctx.fns.procs.log.warn({ event: "attachments.describe-failed", attachmentId: part.attachmentId, msg: String(error?.message ?? error).slice(0, 200) });
                     out.push({ type: "text", text: label + "\nNo thumbnail; open it with read." });
                 }
+            } else if (part.type === "image_ref" && part.view === "file") {
+                out.push({ type: "text", text: label + "\nThis image could not be decoded; inspect the file with tools." });
             } else if (part.type === "image_ref") {
                 // Refs written before 2026-12-24 keep going whole: changing old messages would break the prompt cache.
                 const data = Buffer.from(await Bun.file(path).arrayBuffer()).toString("base64");
@@ -51,8 +53,8 @@ export default async function (
 
 // Once per message, after its last image: the agent decides itself what each image is worth.
 const CHOICES = `You decide what to do with the images above; a thumbnail is not enough to read text or judge details:
-- read({ path, size }) — open the whole image here, longest side in pixels
-- read({ path, crop: { x, y, width, height } }) — open a part, in pixels of the original
-- eval: ctx.fns.images.ask({ images: [{ path }], question }) — a separate request without this chat; optional model; returns text
-- eval: ctx.fns.images.ask({ images, question, withChat: true }) — a fork that knows this chat; returns text
+- read({ host: "local", path, size }) — open the whole image here, longest side in pixels
+- read({ host: "local", path, crop: { x, y, width, height } }) — open a part, in pixels of the original
+- eval: ctx.fns.images.ask({ images: [{ path }], question }) — a separate request without this chat; optional model (Claude, Codex or OpenAI-compatible); returns text
+- eval: ctx.fns.images.ask({ images, question, withChat: true }) — one request that knows this chat, on its model; returns text
 An opened image stays in this chat and is paid for in every later request; an answer from images.ask is only text.`;

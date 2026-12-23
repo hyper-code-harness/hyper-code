@@ -6,7 +6,7 @@ import { promisify } from "node:util";
  *
  * Bun.Image cannot crop, macOS `sips` cuts the wrong place at offset 0,0 and ffmpeg is not everywhere, so the pixels
  * are copied here. Takes the 8-bit non-interlaced PNG that Bun.Image writes; images.view converts any other format
- * first. Gives the event loop a turn every 256 rows.
+ * first. Gives the event loop a turn every 4 MB of pixels.
  * @param opts.png PNG bytes as written by Bun.Image.
  * @param opts.crop Rectangle in pixels; it must lie inside the image.
  */
@@ -35,8 +35,11 @@ export default async function (_ctx: Context, _session: Session | null, opts: {
     if (![x, y, w, h].every(Number.isInteger) || x < 0 || y < 0 || w < 1 || h < 1 || x + w > width || y + h > height)
         throw new Error(`images.crop: the rectangle must lie inside ${width}×${height}`);
 
-    const raw = await promisify(inflate)(Buffer.concat(data)) as Buffer;
-    const stride = width * channels, out = Buffer.alloc((w * channels + 1) * h);
+    const stride = width * channels, expected = (stride + 1) * height;
+    const raw = await promisify(inflate)(Buffer.concat(data), { maxOutputLength: expected }) as Buffer;
+    if (raw.length !== expected) throw new Error("images.crop: damaged PNG");
+    const pause = Math.max(1, Math.floor(4_000_000 / stride));
+    const out = Buffer.alloc((w * channels + 1) * h);
     let above = Buffer.alloc(stride);
     for (let row = 0; row < y + h; row++) {
         const from = row * (stride + 1), filter = raw[from]!, line = raw.subarray(from + 1, from + 1 + stride);
@@ -51,7 +54,7 @@ export default async function (_ctx: Context, _session: Session | null, opts: {
         }
         if (row >= y) line.copy(out, (row - y) * (w * channels + 1) + 1, x * channels, (x + w) * channels);
         above = line as any;
-        if (row % 256 === 255) await new Promise<void>(resolve => setImmediate(resolve));
+        if (row % pause === pause - 1) await new Promise<void>(resolve => setImmediate(resolve));
     }
     const header = Buffer.from(head);
     header.writeUInt32BE(w, 0);

@@ -10,7 +10,8 @@ Files people attach to a chat are stored by `blobs.put` in `~/.hyper/blobs`, one
 ```
 
 - The folder is named at the first file and keeps that name when the chat is renamed.
-- A file is never changed after it is written, and there is deliberately no function that deletes blobs.
+- A file is never replaced: if the name is taken by other bytes, the new one gets the whole hash in its name. There is
+  deliberately no function that deletes blobs.
 - The `attachments` table keeps the metadata and the path; the message keeps a small ref (`image_ref`, `document_ref`).
 - Files stored before 2026-12-24 stay where their row says (`.runtime/uploads/blobs`).
 - The database backup does not contain this folder.
@@ -24,21 +25,24 @@ of a message comes the list of things the agent can do. The rule is the same for
 that already fits into 400 px is shown in full, without the list.
 
 The description depends only on the stored file, so its bytes are the same in every request and the prompt cache
-holds. Refs written before the mark existed are still sent whole for the same reason. The person's feed is unchanged:
+holds. An image that cannot be decoded is marked `view: "file"` and only its path is sent. Refs written before the mark existed are still sent whole for the same reason. The person's feed is unchanged:
 it shows the full image.
 
 ## What the agent can do
 
 | Call | Result |
 |---|---|
-| `read({ path, size })` | the image in this chat, longest side `size` px, never enlarged |
-| `read({ path, crop: { x, y, width, height } })` | a part, in pixels of the original |
-| `images.ask({ images, question, model? })` | a separate request without this chat; returns text |
-| `images.ask({ images, question, withChat: true })` | a hidden fork that knows this chat; returns text, then is archived |
+| `read({ host: "local", path, size })` | the image in this chat, longest side `size` px, never enlarged |
+| `read({ host: "local", path, crop: { x, y, width, height } })` | a part, in pixels of the original, up to 50 megapixels |
+| `images.ask({ images, question, model? })` | a separate request without this chat; returns text. Claude, Codex and OpenAI-compatible models |
+| `images.ask({ images, question, withChat: true })` | one request with this chat in front; returns text |
 
 `read` returns a caption with the original size and the scale, so the agent can turn what it sees into a crop.
 An opened image stays in the chat and is sent with every later request; an answer from `images.ask` is only text.
-A fork always runs on the chat's own model: another model would have to read the whole history without the cache.
+`withChat` always runs on the chat's own model: another model would have to read the whole history without the cache.
+The request takes the chat's prompt, history and tool schemas and adds the images and the question at the end
+(`requestTail` in `agent.buildLlmRequest`). Nothing is stored, a tool the model asks for is not run, and Stop on the
+calling tool stops the request.
 
 ## Cost
 
@@ -54,5 +58,5 @@ A fork always runs on the chat's own model: another model would have to read the
 | `src/attachments/resolveContent.ts` | refs → what the provider receives |
 | `src/images/describe.ts`, `thumb.ts` | description and thumbnail |
 | `src/images/view.ts`, `crop.ts` | whole, smaller copy or part, with a caption |
-| `src/images/ask.ts` | separate request or fork |
+| `src/images/ask.ts` | separate request, alone or with the chat |
 | `src/images/tokens.ts` | price of a size |

@@ -19,7 +19,7 @@ test("a file lies in its agent's folder under a readable name, and the folder su
     expect(await readdir(join(ctx.env.HYPER_HOME, "blobs"))).toHaveLength(1);
 });
 
-test("two different image.png of one minute do not collide; the same one again is one file, and a damaged one is rewritten", async () => {
+test("two different image.png of one minute do not collide; the same one again is one file, and a taken name is never replaced", async () => {
     const ctx: any = await mkTestCtx();
     const agent = await ctx.fns.agent.start({ model: "mock:test", title: "pics" });
     const put = (b: Uint8Array) => ctx.fns.blobs.put({ bytes: b, name: "image.png", agentId: agent.id, now });
@@ -27,9 +27,13 @@ test("two different image.png of one minute do not collide; the same one again i
     expect((await put(new Uint8Array([1, 2]))).key).not.toBe(a.key);
     expect(await put(bytes)).toEqual(a);
     expect(await readdir(join(ctx.env.HYPER_HOME, "blobs", `${agent.id}-pics`))).toHaveLength(2);
-    await Bun.write(a.path, "hel");
-    await put(bytes);
-    expect(await Bun.file(a.path).text()).toBe("hello");
+    await Bun.write(a.path, "other");
+    const again = await put(bytes);
+    expect(again.key).toContain(a.hash);
+    expect(await Bun.file(again.path).text()).toBe("hello");
+    expect(await Bun.file(a.path).text()).toBe("other");
+    const same = await Promise.all(Array.from({ length: 6 }, () => put(new Uint8Array([7, 7]))));
+    expect(new Set(same.map(x => x.key)).size).toBe(1);
 });
 
 test("a name cannot lead out of the folder, and a file without an agent goes to shared", async () => {

@@ -45,13 +45,14 @@ export default async function (
         const id = crypto.randomUUID();
         const fileName = String(file.name || "attachment").replace(/[\\/\u0000-\u001f]/g, "_").slice(0, 240);
         // A readable image reaches the model as a description with a thumbnail (images.describe); the agent opens it itself.
-        let seen: { width: number; height: number; view: "described" } | null = null;
+        // One that cannot be decoded is marked too, so that every later request says the same about it.
+        let seen: { width?: number; height?: number; view: "described" | "file" } = { view: "file" };
         if (kind === "image") try {
             const meta = await new (Bun as any).Image(bytes).metadata();
             await ctx.fns.images.thumb({ path: storagePath });
             if (meta.width > 0 && meta.height > 0) seen = { width: meta.width, height: meta.height, view: "described" };
         } catch (error: any) { ctx.fns.procs.log.warn({ event: "attachments.image-unreadable", msg: String(error?.message ?? error).slice(0, 200) }); }
-        const ref: types.tools.Content = kind === "image" ? { type: "image_ref", attachmentId: id, fileName, mimeType, size: file.size, ...(seen ?? {}) } : { type: "document_ref", attachmentId: id, fileName, mimeType, size: file.size };
+        const ref: types.tools.Content = kind === "image" ? { type: "image_ref", attachmentId: id, fileName, mimeType, size: file.size, ...seen } : { type: "document_ref", attachmentId: id, fileName, mimeType, size: file.size };
         out.push({ ref, pending: { hash, storagePath, kind, extractedText }, meta: { id, fileName, mimeType, size: file.size, kind } });
     }
     return out;

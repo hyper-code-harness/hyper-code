@@ -18,7 +18,10 @@ type ProviderKeyRow = {
 export default async function (ctx: Context, _session: Session | null, _opts: {
         /** Incoming HTTP request. */ req: Request;
         /** Route parameters captured from the request path. */ params: Record<string, string> }) {
-    const s = await ctx.fns.settings.status({});
+    const [s, listedClaude] = await Promise.all([
+        ctx.fns.settings.status({}),
+        ctx.fns.llm.listAccounts({ provider: "claude-code" }).catch(() => []),
+    ]);
     const settingsState = (ctx.state as { settings?: { kimi?: LoginState; codex?: LoginState } }).settings;
     const kc = settingsState?.kimi;
     const cx = settingsState?.codex;
@@ -86,6 +89,32 @@ export default async function (ctx: Context, _session: Session | null, _opts: {
         }
         return "";
     };
+
+    const claudeAccounts = listedClaude.filter(a => a.provider === "claude-code" || a.provider === "anthropic-oauth");
+    const claudeConnected = claudeAccounts.length > 0 || s.anthropicOAuth.connected;
+    const claudePending = s.anthropicOAuth.loginStatus === "pending";
+    const claudeNeedsReconnect = claudeAccounts.length > 0
+        ? claudeAccounts.every(a => a.needsReconnect)
+        : s.anthropicOAuth.needsReconnect;
+    const claudeDot = claudeConnected
+        ? (claudeNeedsReconnect
+            ? { state: "warning" as const, label: "Reconnect required" }
+            : { state: "done" as const, label: "Logged in" })
+        : claudePending
+            ? { state: "running" as const, label: "Login pending" }
+            : { state: "idle" as const, label: "Not logged in" };
+    const claudeAccountsText = claudeAccounts.length === 0
+        ? (s.anthropicOAuth.connected
+            ? (s.anthropicOAuth.expiresAt ? expHuman(Math.floor(s.anthropicOAuth.expiresAt / 1000)) : "Claude managed")
+            : "")
+        : claudeAccounts.length === 1
+            ? formatClaudeAccount(claudeAccounts[0]!, false)
+            : `${claudeAccounts.length} accounts · ${claudeAccounts.map(a => formatClaudeAccount(a, !claudeNeedsReconnect)).join(", ")}`;
+    // The dot already says "Login pending" when nothing is connected; beside an existing account the pending login is added to the summary.
+    const claudeMeta = [claudeAccountsText, claudePending && claudeConnected ? "login pending" : ""].filter(Boolean).join(" · ");
+    const claudeErrorBox = s.anthropicOAuth.loginStatus === "failed" && s.anthropicOAuth.error
+        ? `<div class="settings-notice" data-tone="danger" role="alert">Login failed: ${esc(s.anthropicOAuth.error)}</div>`
+        : "";
 
     const providerRows: ProviderKeyRow[] = [
         { slug: "openai", label: "OpenAI", key: "OPENAI_API_KEY", set: s.openai.set, hint: "openai:gpt-…" },
@@ -155,6 +184,26 @@ export default async function (ctx: Context, _session: Session | null, _opts: {
   ${loginBox(cx, "auth.openai.com")}
 </section>`;
 
+    const claudeBody = `<div class="settings-sub-row">
+  <div class="settings-sub-status" data-status="${claudeConnected && !claudeNeedsReconnect ? "connected" : "disconnected"}">
+    ${ctx.fns.w.dot(claudeDot)}
+    ${claudeMeta ? `<span class="settings-sub-meta">${esc(claudeMeta)}</span>` : ""}
+  </div>
+  <div class="settings-sub-actions">
+    ${ctx.fns.w.button({ label: claudeConnected ? "Manage in LLMs" : "Connect in LLMs", action: { href: "/llms" }, marks: { action: "claude-manage" } })}
+  </div>
+</div>
+<p class="settings-sub-note">Uses your Claude Pro or Max subscription through ${code("claude")} CLI credentials (Keychain) or managed Anthropic OAuth. Agents use the ${code("claude-code:")} or ${code("anthropic-oauth:")} model prefix — no per-token API billing. Note: ${code("anthropic:")} models still need an ${code("ANTHROPIC_API_KEY")} above.</p>`;
+
+    const claudeSection = `<section class="settings-section">
+  ${ctx.fns.w.heading({
+      title: "Claude (Claude Code subscription)",
+      meta: `Prefix ${code("claude-code:…")} / ${code("anthropic-oauth:…")} · accounts are managed on the LLMs page.`,
+  })}
+  ${ctx.fns.w.card({ flush: true, body: claudeBody })}
+  ${claudeErrorBox}
+</section>`;
+
     const main = ctx.fns.w.page({
         page: "settings",
         title: "Settings",
@@ -162,7 +211,29 @@ export default async function (ctx: Context, _session: Session | null, _opts: {
 ${apiKeysSection}
 ${kimiSection}
 ${codexSection}
+${claudeSection}
 </div>`,
     });
     return { title: "settings", main };
+}
+
+type ClaudeAccountSummary = Awaited<ReturnType<Context["fns"]["llm"]["listAccounts"]>>[number];
+
+function claudePlanName(plan: string): string {
+    const p = plan.toLowerCase();
+    if (p === "pro") return "Pro";
+    if (p === "max") return "Max";
+    if (p === "team") return "Team";
+    if (p === "enterprise") return "Enterprise";
+    return plan;
+}
+
+function formatClaudeAccount(a: ClaudeAccountSummary, showReconnect: boolean): string {
+    const defaultLabel = a.account === "default" ? a.provider : `${a.provider} · ${a.account}`;
+    const name = a.label && a.label !== defaultLabel
+        ? a.label
+        : (a.account === "default" ? "main" : a.account);
+    const plan = a.planType ? ` (${claudePlanName(a.planType)})` : "";
+    const reconnect = showReconnect && a.needsReconnect ? " · reconnect required" : "";
+    return `${name}${plan}${reconnect}`;
 }

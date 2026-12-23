@@ -79,7 +79,7 @@ describe("GET /api/mobile/v1/agents/:id/events", () => {
                 getMaxEventIdx: async () => 1,
             },
         } };
-        const ask = async (query: string) => (await (await route(ctx, null, { req: new Request(`http://localhost/api/mobile/v1/agents/ab/events${query}`), params: { id: "ab" } })).json()).events;
+        const ask = async (query: string) => ((await (await route(ctx, null, { req: new Request(`http://localhost/api/mobile/v1/agents/ab/events${query}`), params: { id: "ab" } })).json()) as any).events;
         expect(await ask("")).toEqual([]);
         expect(await ask("?canvas=1")).toMatchObject([{ idx: 1, type: "canvas_shown", canvas: { itemId: 7, kind: "view", title: "Plan" } }]);
     });

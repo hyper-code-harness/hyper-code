@@ -134,48 +134,40 @@ test("images.ask sends the images to one request on the chosen model, with no fa
     expect(asked).toMatchObject({ model: "mock:eyes", noFallback: true });
     expect(asked.user).toBe("Image 1: a.png · original 1500×1000 · shown 1200×800, 1 px here = 1.25 px of the original\n\nWhat is there?");
     expect(asked.images).toHaveLength(1);
-    await expect(c.fns.images.ask({ agent, images: [{ path }], question: "?", model: "mock:eyes", withChat: true })).rejects.toThrow("chat's model");
 });
 
-test("images.ask withChat is one request with the chat in front: same prefix, nothing stored, no tool run", async () => {
+test("images.ask has no request with the chat in front: withChat is refused and a chat request takes no extra rows", async () => {
     const path = join(dir, "a.png");
     await Bun.write(path, await picture(900, 600));
     const agent = await c.fns.agent.start({ model: "mock:test" });
     await c.fns.session.appendMessage({ id: agent.id, message: { role: "user", content: "we discuss maps" } });
     await c.fns.session.syncAgentState({ agent });
+    let asked = 0;
+    c.state.registry.llm.call = async () => { asked++; return { text: "x", model: "mock:test", usage: null }; };
+    c.state.registry.llm.stream = async () => { asked++; return { text: "x", usage: {}, finishReason: "stop", toolCalls: [] }; };
+    await expect(c.fns.images.ask({ agent, images: [{ path }], question: "Which one?", withChat: true } as any)).rejects.toThrow("withChat was removed");
+    expect(asked).toBe(0);
+    // The hook the removed mode used: rows on the agent object must not reach a request.
     const plain = await c.fns.agent.buildLlmRequest({ agent });
-    let seen: any, ran = 0;
-    c.state.registry.tools.call = async () => { ran++; return { output: "" }; };
-    c.state.registry.llm.stream = async (_c: any, _s: any, o: any) => { seen = await c.fns.agent.buildLlmRequest({ agent: o.agent }); return { text: "a map", usage: {}, finishReason: "stop", toolCalls: [{ id: "x", name: "bash", args: { command: "true" } }] }; };
-    expect(await c.fns.images.ask({ agent, images: [{ path }], question: "Which one?", withChat: true })).toMatchObject({ answer: "a map", model: "mock:test" });
-    expect(seen.system).toBe(plain.system);
-    expect(seen.messages.slice(0, seen.cacheableMessageCount)).toEqual(plain.messages.slice(0, plain.cacheableMessageCount));
-    expect(seen.messages).toHaveLength(seen.cacheableMessageCount + 1);
-    expect(seen.messages.at(-1).content.map((p: any) => p.type)).toEqual(["image", "text"]);
-    expect(ran).toBe(0);
-    expect(await c.fns.session.getMessages({ id: agent.id })).toHaveLength(1);
-    expect((agent as any).requestTail).toBeUndefined();
-    expect(await c.fns.procs.db.select({ sql: "SELECT id FROM agents WHERE parent_id = ?", params: [agent.id] })).toEqual([]);
+    const tailed = await c.fns.agent.buildLlmRequest({ agent: { ...agent, requestTail: [{ role: "user", content: "zzTAILzz" }] } });
+    expect(JSON.stringify(tailed.messages)).not.toContain("zzTAILzz");
+    expect(tailed.messages).toHaveLength(plain.messages.length);
 });
 
-test("Stop on the calling tool stops both kinds of images.ask", async () => {
+test("Stop on the calling tool stops images.ask", async () => {
     const path = join(dir, "a.png");
     await Bun.write(path, await picture(900, 600));
     const agent = await c.fns.agent.start({ model: "mock:test" });
-    for (const withChat of [false, true]) {
-        const stop = new AbortController();
-        const child = Object.create(c);
-        child.signal = stop.signal;
-        let got: AbortSignal | undefined;
-        const wait = async (_c: any, _s: any, o: any) => { got = o.signal; return await new Promise((_, reject) => o.signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true })); };
-        c.state.registry.llm.call = wait;
-        c.state.registry.llm.stream = wait;
-        const asked = child.fns.images.ask({ agent, images: [{ path }], question: "?", withChat });
-        asked.catch(() => {});
-        while (!got) await Bun.sleep(2);
-        stop.abort("aborted_by_user");
-        await expect(asked).rejects.toThrow("stopped");
-    }
+    const stop = new AbortController();
+    const child = Object.create(c);
+    child.signal = stop.signal;
+    let got: AbortSignal | undefined;
+    c.state.registry.llm.call = async (_c: any, _s: any, o: any) => { got = o.signal; return await new Promise((_, reject) => o.signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true })); };
+    const asked = child.fns.images.ask({ agent, images: [{ path }], question: "?" });
+    asked.catch(() => {});
+    while (!got) await Bun.sleep(2);
+    stop.abort("aborted_by_user");
+    await expect(asked).rejects.toThrow("stopped");
 });
 
 test("llm.call refuses images on a protocol it cannot send them with, before any request", async () => {

@@ -38,7 +38,7 @@ export default async function (
         const kind = magic?.startsWith("image/") ? "image" : magic === "application/pdf" ? "pdf" : "file";
         // The content decides the extension when it is recognised; otherwise the name keeps its own.
         const ext = magic ? (magic === "image/jpeg" ? "jpg" : magic.split("/")[1]!) : undefined;
-        const { hash, path: storagePath } = await ctx.fns.blobs.put({ bytes, name: file.name, ext, agentId: opts.agentId });
+        const { hash, key: blobKey, path: storagePath } = await ctx.fns.blobs.put({ bytes, name: file.name, ext, agentId: opts.agentId });
         let extractedText: string | null = null;
         if (kind === "pdf") { try { const proc = Bun.spawn(["pdftotext", "-layout", storagePath, "-"], { stdout: "pipe", stderr: "pipe" }); const [text, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]); if (code === 0 && text.trim()) extractedText = text.slice(0, 200_000); } catch {} }
         else if (textLike && bytes.length <= 2 * 1024 * 1024) extractedText = new TextDecoder().decode(bytes).slice(0, 200_000);
@@ -53,7 +53,7 @@ export default async function (
             if (meta.width > 0 && meta.height > 0) seen = { width: meta.width, height: meta.height, view: "described" };
         } catch (error: any) { ctx.fns.procs.log.warn({ event: "attachments.image-unreadable", msg: String(error?.message ?? error).slice(0, 200) }); }
         const ref: types.tools.Content = kind === "image" ? { type: "image_ref", attachmentId: id, fileName, mimeType, size: file.size, ...seen } : { type: "document_ref", attachmentId: id, fileName, mimeType, size: file.size };
-        out.push({ ref, pending: { hash, storagePath, kind, extractedText }, meta: { id, fileName, mimeType, size: file.size, kind } });
+        out.push({ ref, pending: { hash, storagePath, blobKey, kind, extractedText }, meta: { id, fileName, mimeType, size: file.size, kind } });
     }
     return out;
 }

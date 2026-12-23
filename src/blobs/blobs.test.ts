@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { readdir } from "node:fs/promises";
+import { mkdtemp, readdir, rename } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { mkTestCtx } from "../_testCtx.entry";
 
@@ -52,4 +53,43 @@ test("an upload in a test stays in the test's own home, never in the checkout", 
     expect(path.startsWith(resolve(ctx.env.HYPER_HOME) + "/")).toBe(true);
     expect(path).toMatch(/-note-[0-9a-f]{8}\.md$/);
     expect(await Bun.file(path).text()).toBe("note");
+});
+
+test("an attached file is found by its key after the Hyper home moves; a row from before the key still opens by its path", async () => {
+    const ctx: any = await mkTestCtx();
+    const agent = await ctx.fns.agent.start({ model: "mock:test", title: "notes" });
+    const uploads = await ctx.fns.attachments.saveUploads({ agentId: agent.id, files: [new File(["new one"], "new.md", { type: "text/markdown" }), new File(["old one"], "old.md", { type: "text/markdown" })] });
+    await ctx.fns.attachments.commitUploads({ agentId: agent.id, messageIdx: 0, uploads });
+    const [fresh, old] = uploads;
+    const rows = await ctx.fns.procs.db.select({ sql: "SELECT id, blob_key, storage_path FROM attachments WHERE agent_id = ?", params: [agent.id] }) as any[];
+    const row = rows.find(r => r.id === fresh.ref.attachmentId);
+    expect(String(row.blob_key)).toMatch(new RegExp(`^${agent.id}-notes/.*-new-[0-9a-f]{8}\\.md$`));
+    expect(await ctx.fns.blobs.path({ key: row.blob_key })).toBe(String(row.storage_path));
+    // The second row is as rows were before the key existed, and its file lies outside the blob folder.
+    const elsewhere = join(await mkdtemp(join(tmpdir(), "hyper-old-uploads-")), "0123abcd.bin");
+    await Bun.write(elsewhere, "old one");
+    await ctx.fns.procs.db.run({ sql: "UPDATE attachments SET blob_key = NULL, storage_path = ? WHERE id = ?", params: [elsewhere, old.ref.attachmentId] });
+
+    // The whole home moves: another folder, the same database.
+    const before = ctx.env.HYPER_HOME, moved = await mkdtemp(join(tmpdir(), "hyper-home-moved-"));
+    await rename(join(before, "blobs"), join(moved, "blobs"));
+    ctx.env.HYPER_HOME = moved;
+    const [sent] = await ctx.fns.attachments.resolveContent({ messages: [{ role: "user", content: [fresh.ref, old.ref] }] });
+    expect(sent.content[0].text).toContain(`Local path: ${join(moved, "blobs", String(row.blob_key))}]`);
+    expect(sent.content[0].text).toEndWith("new one");
+    expect(sent.content[1].text).toContain(`Local path: ${elsewhere}]`);
+    expect(sent.content[1].text).toEndWith("old one");
+    const served = await ctx.fns.attachments.response({ id: fresh.ref.attachmentId, agentId: agent.id });
+    expect(served.status).toBe(200);
+    expect(await served.text()).toBe("new one");
+    expect(await (await ctx.fns.attachments.response({ id: old.ref.attachmentId, agentId: agent.id })).text()).toBe("old one");
+});
+
+test("a blob key cannot lead out of the blob folder", async () => {
+    const ctx: any = await mkTestCtx();
+    for (const key of ["", "/etc/passwd", "../x", "a/../../x", "a//b", "a/./b", "a\\b"]) await expect(ctx.fns.blobs.path({ key })).rejects.toThrow("not a blob key");
+    expect(await ctx.fns.blobs.path({ key: "ab-chat/2026-12-23-1435-x-01234567.png" })).toBe(join(ctx.env.HYPER_HOME, "blobs", "ab-chat/2026-12-23-1435-x-01234567.png"));
+    await ctx.fns.procs.db.run({ sql: "INSERT INTO attachments(id,agent_id,message_idx,blob_hash,storage_path,blob_key,original_name,mime_type,size_bytes,kind,created_at) VALUES ('bad','ab',0,'h','/nowhere','../../etc/passwd','p','text/plain',1,'file',1)", params: [] });
+    const [sent] = await ctx.fns.attachments.resolveContent({ messages: [{ role: "user", content: [{ type: "document_ref", attachmentId: "bad", fileName: "p", mimeType: "text/plain", size: 1 }] }] });
+    expect(sent.content[0].text).toBe("[Attachment unavailable: p]");
 });

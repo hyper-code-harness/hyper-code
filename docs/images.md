@@ -12,8 +12,12 @@ Files people attach to a chat are stored by `blobs.put` in `~/.hyper/blobs`, one
 - The folder is named at the first file and keeps that name when the chat is renamed.
 - A file is never replaced: if the name is taken by other bytes, the new one gets the whole hash in its name. There is
   deliberately no function that deletes blobs.
-- The `attachments` table keeps the metadata and the path; the message keeps a small ref (`image_ref`, `document_ref`).
-- Files stored before 2026-12-24 stay where their row says (`.runtime/uploads/blobs`).
+- The `attachments` table keeps the metadata; the message keeps a small ref (`image_ref`, `document_ref`).
+- A row names its file by `blob_key`, the place inside the blob folder (`<agent folder>/<file name>`); `attachments.path`
+  turns a row into a path on this machine, so the folder can move with the Hyper home. `storage_path` is still written
+  beside it.
+- Rows from before 2026-12-24 have no key and are opened by the absolute `storage_path` they were stored at
+  (`.runtime/uploads/blobs`). They are not rewritten.
 - The database backup does not contain this folder.
 - Tests write under their own `HYPER_HOME`, never into the checkout.
 
@@ -61,6 +65,7 @@ lost the prompt cache, and the open tool call it ran inside reached the model as
 | File | Role |
 |---|---|
 | `src/blobs/put.ts` | stores a file under a readable name |
+| `src/blobs/path.ts`, `src/attachments/path.ts` | key or row → path on this machine |
 | `src/attachments/saveUploads.ts` | upload checks, blob, thumbnail, ref |
 | `src/attachments/resolveContent.ts` | refs → what the provider receives |
 | `src/images/describe.ts`, `thumb.ts` | description and thumbnail |

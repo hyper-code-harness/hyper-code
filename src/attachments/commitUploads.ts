@@ -25,8 +25,9 @@ export default async function (
         const pending: any = item.pending;
         if (!ref?.attachmentId || !pending?.storagePath) continue;
         await ctx.fns.procs.db.run({
-            sql: "INSERT INTO attachments(id,agent_id,message_idx,blob_hash,storage_path,original_name,mime_type,size_bytes,kind,extracted_text,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            params: [ref.attachmentId, opts.agentId, opts.messageIdx, pending.hash, pending.storagePath, ref.fileName, ref.mimeType, ref.size, pending.kind, pending.extractedText, Date.now()],
+            // blob_key is what readers use (attachments.path); the absolute path stays for rows read by older code.
+            sql: "INSERT INTO attachments(id,agent_id,message_idx,blob_hash,storage_path,blob_key,original_name,mime_type,size_bytes,kind,extracted_text,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            params: [ref.attachmentId, opts.agentId, opts.messageIdx, pending.hash, pending.storagePath, pending.blobKey ?? null, ref.fileName, ref.mimeType, ref.size, pending.kind, pending.extractedText, Date.now()],
         });
         count++;
     }

@@ -26,8 +26,9 @@ export default async function (ctx: Context, _session: Session | null, opts: { /
         visible = tasks.some(task => (Array.isArray(task?.attachments) ? task.attachments : []).some((file: any) => String(file?.attachmentId) === opts.id));
     }
     if (!visible) return new Response("not found", { status: 404 });
-    const file = Bun.file(String(row.storage_path));
-    if (!await file.exists()) return new Response("not found", { status: 404 });
+    const path = await ctx.fns.attachments.path({ row }).catch(() => "");
+    const file = Bun.file(path);
+    if (!path || !await file.exists()) return new Response("not found", { status: 404 });
     const inline = String(row.mime_type).startsWith("image/") || String(row.mime_type) === "application/pdf";
     const safe = String(row.original_name).replace(/[\r\n"\\/]/g, "_");
     return new Response(String(opts.method ?? "GET").toUpperCase() === "HEAD" ? null : file, { headers: {

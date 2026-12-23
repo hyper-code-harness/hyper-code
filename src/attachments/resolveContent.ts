@@ -28,8 +28,9 @@ export default async function (
             if (part?.type !== "image_ref" && part?.type !== "document_ref") { out.push(part); continue; }
             const row = rows.get(String(part.attachmentId));
             if (part.type === "image_ref") images++;
-            if (!row || !await Bun.file(String(row.storage_path)).exists()) { out.push({ type: "text", text: `[Attachment unavailable: ${part.fileName}]` }); continue; }
-            const path = String(row.storage_path), fileName = String(row.original_name ?? row.file_name);
+            const path = row ? await ctx.fns.attachments.path({ row }).catch(() => "") : "";
+            if (!path || !await Bun.file(path).exists()) { out.push({ type: "text", text: `[Attachment unavailable: ${part.fileName}]` }); continue; }
+            const fileName = String(row.original_name ?? row.file_name);
             const label = `[Attached file: ${fileName}\nMIME: ${row.mime_type}\nSize: ${row.size_bytes} bytes\nLocal path: ${path}]`;
             if (part.type === "image_ref" && part.view === "described") {
                 // A thumbnail that cannot be made must not fail the whole request: the agent still gets the path.

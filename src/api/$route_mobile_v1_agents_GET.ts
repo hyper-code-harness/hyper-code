@@ -1,9 +1,11 @@
 /**
  * Lists active Hyper agents for the native mobile client.
  *
- * Query: `q` (search text, as nav.agents), `limit` (default 50, max 500), `offset` (paging), `projectId` (only that
+ * Query: `q` (search text, as nav.agents), `limit` (default 300, max 500), `offset` (paging), `projectId` (only that
  * project's chats). The first page (offset 0) always includes the viewer's pinned chats matching q/projectId, even when
- * they fall outside the recent window; they are appended after the recent rows, de-duplicated.
+ * they fall outside the recent window, de-duplicated.
+ * Order is final, clients show it as is: pinned chats first (first page, no `q`), then by the latest message, newest first.
+ * With `q` the best matches come first.
  */
 export default async function (ctx: Context, _session: Session | null, opts: { req: Request; params: Record<string, string> }) {
     const query = new URL(opts.req.url).searchParams;
@@ -13,7 +15,7 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
         const value = Number.parseInt(query.get(name) ?? "", 10);
         return Number.isFinite(value) ? value : fallback;
     };
-    const limit = Math.max(1, Math.min(500, intParam("limit", 50)));
+    const limit = Math.max(1, Math.min(500, intParam("limit", 300)));
     const offset = Math.max(0, intParam("offset", 0));
     const [pins, mentions, projects] = await Promise.all([
         ctx.fns.auth.pinnedIds({}),
@@ -29,6 +31,10 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
     if (missingPins.length) {
         const pinned = await ctx.fns.nav.agents({ ids: missingPins, limit: 500, ...(q ? { q } : {}), ...(projectId ? { projectId } : {}) });
         for (const agent of pinned) if (!shown.has(String(agent.id))) { shown.add(String(agent.id)); agents.push(agent); }
+    }
+    if (offset === 0 && !q) {
+        agents.sort((a, b) => Number(pins.has(String(b.id))) - Number(pins.has(String(a.id)))
+            || Number(b.lastMessageAt ?? 0) - Number(a.lastMessageAt ?? 0));
     }
     const ids = agents.map(agent => agent.id);
     const projectRows = ids.length ? await ctx.fns.procs.db.select({

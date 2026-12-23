@@ -188,7 +188,7 @@ struct NativeChatView: View {
         .fullScreenCover(isPresented: $showingFiles) { FileBrowserView(baseURL: baseURL, workspacePath: agent.workspaceDir) }
         .sheet(item: $canvasSheet) { target in
             AgentCanvasView(baseURL: baseURL, agentID: agent.id, events: canvasEvents, initialItemID: target.itemID)
-                .presentationDetents([.fraction(0.9), .large])
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .presentationContentInteraction(.scrolls)
         }

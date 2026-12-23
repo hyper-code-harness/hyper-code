@@ -36,15 +36,11 @@ struct NativePadRootView: View {
 
     private var baseURL: URL? { servers.selectedURL }
     private var selectedWorkspace: ServerWorkspaceSnapshot { sessions.workspace(for: servers.selectedID) }
+    /// The server owns the order: pinned first, then by last message.
     private var filtered: [AgentSummary] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return selectedWorkspace.agents.filter { agent in
             needle.isEmpty || agent.title.lowercased().contains(needle) || agent.id.lowercased().contains(needle) || agent.workspaceDir.lowercased().contains(needle)
-        }.sorted {
-            if $0.pinned != $1.pinned { return $0.pinned }
-            if ($0.unread > 0) != ($1.unread > 0) { return $0.unread > 0 }
-            if $0.isRunning != $1.isRunning { return $0.isRunning }
-            return $0.updatedAt > $1.updatedAt
         }
     }
 

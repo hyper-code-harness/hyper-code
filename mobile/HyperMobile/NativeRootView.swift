@@ -45,15 +45,11 @@ struct NativeRootView: View {
         }
         return sections
     }
+    /// The server owns the order: pinned first, then by last message.
     private var filtered: [AgentSummary] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return selectedWorkspace.agents.filter {
             q.isEmpty || $0.title.lowercased().contains(q) || $0.id.lowercased().contains(q) || $0.workspaceDir.lowercased().contains(q)
-        }.sorted {
-            if $0.pinned != $1.pinned { return $0.pinned }
-            if ($0.unread > 0) != ($1.unread > 0) { return $0.unread > 0 }
-            if $0.isRunning != $1.isRunning { return $0.isRunning }
-            return $0.updatedAt > $1.updatedAt
         }
     }
 

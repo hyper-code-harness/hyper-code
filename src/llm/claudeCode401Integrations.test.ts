@@ -7,6 +7,7 @@ import fetchClaude from "./fetchClaude";
 import parseSSE from "./parseSSE";
 import toAnthropicMessages from "./toAnthropicMessages";
 import fitImages from "./fitImages";
+import limitImages from "./limitImages";
 
 type Route = "call" | "stream" | "compact" | "relay";
 const routes: Route[] = ["call", "stream", "compact", "relay"];
@@ -50,6 +51,7 @@ function fixture(route: Route, provider = "claude-code", retryStatus = 200) {
         parseSSE: (opts: Parameters<typeof parseSSE>[2]) => parseSSE(ctx, null, opts),
         toAnthropicMessages: (opts: Parameters<typeof toAnthropicMessages>[2]) => toAnthropicMessages(ctx, null, opts),
         fitImages: (opts: any) => fitImages(ctx, null, opts),
+            limitImages: (opts: any) => limitImages(ctx, null, opts),
         call: (opts: Parameters<typeof call>[2]) => call(ctx, null, opts),
         streamAnthropic: (opts: Parameters<typeof streamAnthropic>[2]) => streamAnthropic(ctx, null, opts),
         compactAnthropic: (opts: Parameters<typeof compactAnthropic>[2]) => compactAnthropic(ctx, null, opts),

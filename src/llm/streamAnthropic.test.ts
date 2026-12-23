@@ -4,6 +4,7 @@ import fetchClaude from "./fetchClaude";
 import parseSSE from "./parseSSE";
 import toAnthropicMessages from "./toAnthropicMessages";
 import fitImages from "./fitImages";
+import limitImages from "./limitImages";
 
 // Offline: drive streamAnthropic through the shared parseSSE with a mocked fetch.
 // Uses provider 'anthropic' so no OAuth refresh path is touched.
@@ -33,6 +34,7 @@ function mkCtx(): Context {
             connectFetch: (o: any) => fetch(o.url, o.init),
             toAnthropicMessages: (opts: any) => toAnthropicMessages(ctx, null, opts),
             fitImages: (opts: any) => fitImages(ctx, null, opts),
+            limitImages: (opts: any) => limitImages(ctx, null, opts),
         },
     };
     return ctx as unknown as Context;

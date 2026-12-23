@@ -36,7 +36,8 @@ export default async function (
     // One oversized image anywhere in the history 400s the whole request;
     // fit a copy (the transcript keeps the original).
     const { messages: fitted } = await ctx.fns.llm.fitImages({ messages: convo });
-    const messages = ctx.fns.llm.toAnthropicMessages({ messages: fitted, cacheableMessageCount: cacheableMessageCount ?? convo.length });
+    const { messages: limited } = ctx.fns.llm.limitImages({ messages: fitted, api: "anthropic" });
+    const messages = ctx.fns.llm.toAnthropicMessages({ messages: limited, cacheableMessageCount: cacheableMessageCount ?? convo.length });
     const mark = (message: any) => {
         const block = message?.content?.[message.content.length - 1];
         if (block && typeof block === "object") block.cache_control = { type: "ephemeral" };

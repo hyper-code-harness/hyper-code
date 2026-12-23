@@ -241,17 +241,36 @@ test("an image whose thumbnail cannot be made is still named with its path", asy
     expect(sent.content[0].text).toContain(String(up.pending.storagePath));
 });
 
-test("old images leave an Anthropic request ten at a time, so the ones before a new image stay as they were", () => {
-    const shown = (n: number) => JSON.stringify(c.fns.llm.toAnthropicMessages({ messages: Array.from({ length: n }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: [{ type: "image", data: `img${i}`, mimeType: "image/png" }] })) })).match(/"data":"img\d+"/g)!.length;
+test("old images leave a Claude request ten at a time, so the ones before a new image stay as they were", () => {
+    const history = (n: number) => Array.from({ length: n }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: [{ type: "image", data: `img${i}`, mimeType: "image/png" }] }));
+    const shown = (n: number) => JSON.stringify(c.fns.llm.toAnthropicMessages({ messages: c.fns.llm.limitImages({ messages: history(n), api: "anthropic" }).messages })).match(/"data":"img\d+"/g)!.length;
     expect([20, 21, 25, 30, 31].map(shown)).toEqual([20, 11, 15, 20, 11]);
 });
 
 test("old images never push out the ones being asked about", () => {
     const image = (n: string) => ({ type: "image", data: n, mimeType: "image/png" });
     const messages = [...Array.from({ length: 11 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: [image(`old${i}`)] })), { role: "user", content: Array.from({ length: 20 }, (_, i) => image(`new${i}`)) }];
-    const sent = JSON.stringify(c.fns.llm.toAnthropicMessages({ messages }));
+    const sent = JSON.stringify(c.fns.llm.toAnthropicMessages({ messages: c.fns.llm.limitImages({ messages, api: "anthropic" }).messages }));
     expect(sent.match(/"data":"new\d+"/g)).toHaveLength(20);
     expect(sent.match(/"data":"old\d+"/g)).toBeNull();
+});
+
+test("the number of images in a request is decided in one place, by the protocol it is sent with", () => {
+    const history = Array.from({ length: 25 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: [{ type: "text", text: `t${i}` }, { type: "image", data: `img${i}`, mimeType: "image/png" }] }));
+    const images = (messages: any[]) => messages.flatMap(m => m.content).filter((p: any) => p.type === "image").map((p: any) => p.data);
+    // A protocol without a limit of its own gets the history as it is, the very same array.
+    for (const api of ["responses", "openai", "interactions", undefined]) expect(c.fns.llm.limitImages({ messages: history, api }).messages).toBe(history);
+    const claude = c.fns.llm.limitImages({ messages: history, api: "anthropic" });
+    expect(claude.omitted).toBe(10);
+    expect(images(claude.messages)).toEqual(Array.from({ length: 15 }, (_, i) => `img${i + 10}`));
+    // The stored history is not touched, a message that keeps its image is the same object, and the text says what left.
+    expect(images(history)).toHaveLength(25);
+    expect(claude.messages[10]).toBe(history[10]);
+    expect(claude.messages[0].content).toEqual([{ type: "text", text: "t0" }, { type: "text", text: "[1 earlier image omitted from the model request]" }]);
+    // A caller with a limit of its own (a harness that sends images beside the prompt) names it: the newest stay.
+    const ten = c.fns.llm.limitImages({ messages: history, max: 10 });
+    expect(images(ten.messages)).toEqual(Array.from({ length: 10 }, (_, i) => `img${i + 15}`));
+    expect(c.fns.llm.limitImages({ messages: history, api: "anthropic", max: 30 }).messages).toBe(history);
 });
 
 test("an undecodable image is named by its path in every request, and token estimates follow what is shown", async () => {

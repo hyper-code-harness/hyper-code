@@ -1,6 +1,7 @@
 import fetchClaudeCode from "./fetchClaudeCode";
 import { test, expect, describe } from "bun:test";
 import convert from "./toAnthropicMessages";
+import limitImages from "./limitImages";
 import buildLlmRequest from "../agent/buildLlmRequest";
 import streamAnthropic from "./streamAnthropic";
 import fetchClaude from "./fetchClaude";
@@ -112,9 +113,12 @@ describe("llm.toAnthropicMessages", () => {
     });
 });
 
-test("keeps at most the newest twenty images in screenshot-heavy histories, dropping ten at a time", () => {
+test("a Claude request keeps at most the newest twenty images of a screenshot-heavy history, dropping ten at a time", () => {
     const image = (n: number) => ({ role: "tool", tool_call_id: `c${n}`, content: [{ type: "image", mimeType: "image/png", data: `image-${n}` }] });
-    const out = convert(ctx, null, { messages: Array.from({ length: 22 }, (_, n) => image(n)) });
+    const history = Array.from({ length: 22 }, (_, n) => image(n));
+    // The converter itself drops nothing: the number of images is decided by one step before it (llm.limitImages).
+    expect(convert(ctx, null, { messages: history }).flatMap(message => message.content).filter(block => block.type === "image")).toHaveLength(22);
+    const out = convert(ctx, null, { messages: limitImages(ctx, null, { messages: history, api: "anthropic" }).messages });
     const blocks = out.flatMap(message => message.content);
     const images = blocks.filter(block => block.type === "image");
     expect(images).toHaveLength(12);
@@ -162,6 +166,7 @@ test("stream caches history before the actual Continue nudge across sequential r
             resolveReasoningEffort: async () => ({ mode: "none" }),
             toAnthropicMessages: (opts: any) => convert(context as any, null, opts),
             fitImages: async ({ messages }: any) => ({ messages, resized: 0, omitted: 0 }),
+            limitImages: (opts: any) => limitImages(context as any, null, opts),
             fetchClaudeCode: (o: any) => fetchClaudeCode(context as any, null, o),
             connectFetch: async ({ init }: any) => {
                 bodies.push(JSON.parse(init.body));

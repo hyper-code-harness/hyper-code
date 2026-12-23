@@ -51,6 +51,15 @@ also when it is opened whole or already fits the thumbnail: the sizes in the cap
 `llm.streamCursor` sends the newest ten images beside its text prompt and numbers them in the text.
 
 An opened image stays in the chat and is sent with every later request; an answer from `images.ask` is only text.
+
+## How many images one request carries
+
+`llm.limitImages` is the one place that decides it, on the request messages right before the provider's converter.
+The limit belongs to the protocol: Claude gets at most 20 (past 20 it applies a stricter size limit to every image),
+and older ones leave ten at a time, so an old message does not change on every request and the prompt cache holds.
+The newest message with images always keeps them. Other protocols have no limit of their own. A caller with its own
+limit passes `max` (a harness that sends images beside its text prompt takes the newest ten). The stored history is
+never changed.
 The request does not see the chat: the question has to carry the context. A variant with the chat in front
 (`withChat`) was removed on 2026-12-24: in a chat that already had images it changed which old images were sent and
 lost the prompt cache, and the open tool call it ran inside reached the model as a made-up result.
@@ -71,4 +80,5 @@ lost the prompt cache, and the open tool call it ran inside reached the model as
 | `src/images/describe.ts`, `thumb.ts` | description and thumbnail |
 | `src/images/view.ts`, `crop.ts` | whole, smaller copy or part, with a caption |
 | `src/images/orientation.ts` | how a JPEG says it must be turned |
+| `src/llm/limitImages.ts`, `fitImages.ts` | how many images a request carries; each one within the provider's size |
 | `src/images/ask.ts` | separate request about images, without the chat |

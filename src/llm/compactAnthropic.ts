@@ -49,7 +49,7 @@ export default async function (
         const system: any[] = subscription ? [{ type: "text", text: "You are Claude Code, Anthropic's official CLI for Claude." }] : [];
         if (opts.instructions?.trim()) system.push({ type: "text", text: opts.instructions });
         const { messages: fitted } = await ctx.fns.llm.fitImages({ messages: opts.messages.filter((m: any) => m?.role !== "system") });
-        const messages = ctx.fns.llm.toAnthropicMessages({ messages: fitted });
+        const messages = ctx.fns.llm.toAnthropicMessages({ messages: ctx.fns.llm.limitImages({ messages: fitted, api: "anthropic" }).messages });
         // compaction.instructions REPLACES the server summarization prompt, so a focus
         // is wrapped into a full handoff prompt rather than sent alone.
         const focus = opts.focus?.trim();

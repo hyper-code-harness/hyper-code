@@ -33,13 +33,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     const out: { role: "user" | "assistant"; content: any[] }[] = [];
     const compactions: any[] = [];
 
-    // Screenshot-heavy histories trigger Anthropic's stricter many-image dimension limit: at most 20 images go out,
-    // older ones become text; the durable transcript remains unchanged. They leave ten at a time: dropping one per
-    // new image would change an old message, and with it the prompt cache, on every step.
-    const imageCount = opts.messages.reduce((count: number, message: any) => count + toParts(message?.content).filter((part: any) => part.type === "image").length, 0);
-    // The newest message with images is what the model is asked about now: only older ones may leave.
-    const newest = opts.messages.reduce((found: number, message: any) => toParts(message?.content).filter((part: any) => part.type === "image").length || found, 0);
-    let imagesToOmit = Math.min(imageCount - newest, Math.max(0, Math.ceil((imageCount - 20) / 10) * 10));
+    // How many images go out is decided before this converter, by llm.limitImages.
     const push = (role: "user" | "assistant", block: any) => {
         const prev = out.length > 0 ? out[out.length - 1] : undefined;
         if (prev && prev.role === role) {
@@ -66,15 +60,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     for (const [index, m] of opts.messages.entries()) {
         if (index === opts.cacheableMessageCount) markBoundary();
         const role = m?.role;
-        let parts = toParts(m?.content);
-        if (imagesToOmit > 0) {
-            let omitted = 0;
-            parts = parts.filter((part: any) => {
-                if (part.type !== "image" || imagesToOmit <= 0) return true;
-                imagesToOmit--; omitted++; return false;
-            });
-            if (omitted) parts.push({ type: "text", text: `[${omitted} earlier image${omitted === 1 ? "" : "s"} omitted from the model request]` });
-        }
+        const parts = toParts(m?.content);
         const text = parts.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n");
         const images = parts.filter((p): p is Extract<types.tools.Content, { type: "image" }> => p.type === "image");
         const documents = parts.filter((p): p is Extract<types.tools.Content, { type: "document" }> => p.type === "document");

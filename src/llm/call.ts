@@ -46,7 +46,9 @@ export default async function (
     const deadline=opts.timeoutMs===undefined ? undefined : Date.now()+opts.timeoutMs;
     const user = String(opts.user ?? "").trim();
     if (!user) throw new Error("llm.call: user is required");
-    const primary = String(opts.model ?? await ctx.fns.settings.modelDefault({})).trim();
+    let primary = String(opts.model ?? await ctx.fns.settings.modelDefault({})).trim();
+    // agy is a whole agent, never a bare model: its side calls go to an ordinary one.
+    if (primary.startsWith("agy:")) primary = String(await ctx.fns.settings.get({ module: "harness", scopeType: "global", key: "helperModel" }) || "claude-code:claude-sonnet-5-6");
     if (!primary) throw new Error("llm.call: model is required");
     // A logical call spans model fallback and transport retries; individual sends
     // are recorded below (Claude sends are owned by fetchClaude).

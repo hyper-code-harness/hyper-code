@@ -51,9 +51,9 @@ export default async function (
         if (!claude) throw new Error("A Claude subscription model is required to select a shared Claude account");
         await ctx.fns.llm.claudePoolSelect({ preferredAccount: opts.claudeAccount });
     }
-    // Fail here, loudly, instead of on the agent's next turn.
+    // Fail here, loudly, instead of on the agent's next turn. A harness agent (agy) keeps its own sign-in: no key here.
     const endpoint = await ctx.fns.llm.resolveEndpoint({ model });
-    if (!endpoint.apiKey && endpoint.kind !== "local" && endpoint.provider !== "claude-code" && endpoint.provider !== "anthropic-oauth") {
+    if (!endpoint.apiKey && endpoint.kind !== "local" && endpoint.api !== "harness" && endpoint.provider !== "claude-code" && endpoint.provider !== "anthropic-oauth") {
         // Subscriptions signed in through Hyper's own OAuth have no key at this point by design: the stream
         // decrypts and refreshes the token right before the request. For them a stored sign-in is the credential.
         const oauth = OAUTH_STORE[endpoint.provider];

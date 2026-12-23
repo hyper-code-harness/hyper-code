@@ -129,4 +129,10 @@ describe("agent.setModel", () => {
         await ctx.fns.agent.setModel({ id: a.id, model: "google-ultra:gemini-4-neon" });
         expect(String((await ctx.fns.procs.db.select({ sql: "SELECT model FROM agents WHERE id=?", params: [a.id] }))[0].model)).toBe("google-ultra:gemini-4-neon");
     });
+
+    test("a harness agent keeps its own sign-in: switching to it needs no key in Hyper", async () => {
+        const ctx: any = await mkTestCtx();
+        const a = await ctx.fns.agent.start({ model: "mock:test" });
+        expect((await ctx.fns.agent.setModel({ id: a.id, model: "agy:gemini-4-carbon-high" })).changed).toEqual([a.id]);
+    });
 });

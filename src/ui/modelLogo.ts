@@ -48,7 +48,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
                     ? grok
                     : key.startsWith('kimi:') || key.startsWith('kimi/') || key.startsWith('kimi-coding:') || key.startsWith('kimi-coding/') || key.startsWith('moonshot:') || key.includes('kimi')
                         ? kimi
-                        : key.startsWith('google-ultra:') || key.startsWith('google-ultra/') || key.startsWith('google:') || key.startsWith('google/') || key.startsWith('gemini:') || key.startsWith('gemini/') || key.includes('gemini')
+                        : key.startsWith('agy:') || key.startsWith('google-ultra:') || key.startsWith('google-ultra/') || key.startsWith('google:') || key.startsWith('google/') || key.startsWith('gemini:') || key.startsWith('gemini/') || key.includes('gemini')
                             ? gemini
                             : null;
 

@@ -1,0 +1,21 @@
+/**
+ * One foreign agent with its own loop and tools (agy, …): runs one whole turn, stops on `signal` and always cleans up
+ * after itself. An adapter only translates a protocol: it knows nothing of Postgres, plans or folds — harness.turn
+ * owns those. When the session to continue is gone it throws an error with `sessionMissing: true` before onSession.
+ */
+export type Adapter = (opts: {
+    /** Session to continue; null starts a new one. */
+    sessionId: string | null;
+    workspace: string;
+    model: string;
+    prompt: string;
+    /** Pictures the prompt refers to as [image 1], [image 2], … in this order; data is base64. */
+    images?: Array<{ data: string; mimeType: string }>;
+    /** Files outside the workspace it may read: what the person attached to this chat. */
+    readable?: string[];
+    tools: types.harness.HyperTool[];
+    signal: AbortSignal;
+    /** Awaited with the session id BEFORE the prompt is sent, so a crash cannot lose what was sent where. */
+    onSession: (id: string) => Promise<void>;
+    emit: (event: types.harness.AgentEvent) => Promise<void>;
+}) => Promise<{ text: string; usage: Record<string, number> | null }>;

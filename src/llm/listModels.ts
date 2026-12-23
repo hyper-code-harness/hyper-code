@@ -127,6 +127,14 @@ async function build(ctx: Context, accounts: Account[], opts?: { skipNodes?: boo
     } catch { /* no key / unreachable / timed out — omit */ }
 
 
+    // Antigravity CLI as a whole agent (harness.turn): offered where agy and tmux are installed.
+    try {
+        if (Bun.which("tmux") && (Bun.which("agy") || await Bun.file(`${ctx.env.HOME}/.local/bin/agy`).exists())) {
+            const ids = await ctx.fns.settings.get({ module: "harness", scopeType: "global", key: "agyModels" });
+            if (Array.isArray(ids) && ids.length) out.agy = ids.map(id => `agy:${id}`);
+        }
+    } catch { /* settings unavailable — omit */ }
+
     // Subscription catalogues: one group per provider, one set of routes per account llm.listAccounts reports.
     // An account is never guessed here (no "is there a default login?" probe), so a named login without a
     // default one shows like any other. SUBSCRIPTIONS says how each provider's models are found; a provider

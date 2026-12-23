@@ -74,6 +74,7 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
             "kimi-coding": "Kimi Coding",
             kimi: "Kimi API",
             cursor: "Cursor",
+            agy: "Antigravity (agent)",
             groq: "Groq",
             hyper: "Hyper nodes",
             lmstudio: "LM Studio",

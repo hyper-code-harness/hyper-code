@@ -19,7 +19,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     provider: string;
     account: string;
     kind: "subscription" | "api" | "local";
-    api: "openai" | "anthropic" | "responses" | "cursor" | "mock" | "interactions";
+    api: "openai" | "anthropic" | "responses" | "cursor" | "mock" | "interactions" | "harness";
     /** For hyper/<node> models: the provider the node uses upstream (e.g. claude-code). */
     upstream?: string;
     /** True when the shared Claude pool serves this call: llm.fetchClaude chooses the account and its bearer, so callers must not fetch a token first. */
@@ -70,7 +70,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
 }
 
 type ProviderConfig = {
-    api: "openai" | "anthropic" | "responses" | "cursor" | "mock" | "interactions";
+    api: "openai" | "anthropic" | "responses" | "cursor" | "mock" | "interactions" | "harness";
     // subscription = fixed quota per rolling window; a 429 means "wait until it
     // resets", money cannot fix it, so agents get parked. api = pay-per-token;
     // a 429 is short throttling and stays a normal retry. local = no limits.
@@ -160,6 +160,14 @@ const PROVIDERS: Record<string, ProviderConfig> = {
         kind: "subscription",
         resolveBaseUrl: () => "https://api.cursor.com",
         resolveApiKey: declaredSecret('cursorApiKey'),
+    },
+
+    agy: {
+        // Google's Antigravity CLI as a whole agent with its own loop and
+        // tools, run by harness.turn over ACP. It keeps its own sign-in.
+        api: "harness",
+        kind: "subscription",
+        resolveBaseUrl: () => "acp://local",
     },
 
     openai: {

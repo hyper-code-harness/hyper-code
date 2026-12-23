@@ -42,6 +42,8 @@ it shows the full image.
 | `images.ask({ images, question, model? })` | a separate request without this chat; returns text. Claude, Codex and OpenAI-compatible models; a chat on any other model asks Claude Sonnet 5.6 unless `model` is given |
 
 `read` returns a caption with the original size and the scale, so the agent can turn what it sees into a crop.
+A phone photo stored sideways (EXIF orientation, `images.orientation`) is always written upright before it is sent,
+also when it is opened whole or already fits the thumbnail: the sizes in the caption and crop count upright pixels.
 `llm.streamCursor` sends the newest ten images beside its text prompt and numbers them in the text.
 
 An opened image stays in the chat and is sent with every later request; an answer from `images.ask` is only text.
@@ -63,4 +65,5 @@ lost the prompt cache, and the open tool call it ran inside reached the model as
 | `src/attachments/resolveContent.ts` | refs → what the provider receives |
 | `src/images/describe.ts`, `thumb.ts` | description and thumbnail |
 | `src/images/view.ts`, `crop.ts` | whole, smaller copy or part, with a caption |
+| `src/images/orientation.ts` | how a JPEG says it must be turned |
 | `src/images/ask.ts` | separate request about images, without the chat |

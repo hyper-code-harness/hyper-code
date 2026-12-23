@@ -124,6 +124,62 @@ test("a small image is sent as it is, not as a thumbnail", async () => {
     expect(sent.content.map((p: any) => p.type)).toEqual(["text", "image"]);
 });
 
+// A JPEG with the note phones write: "turn me n" (EXIF orientation), in an APP1 segment right after the start marker.
+function turned(jpeg: Uint8Array, n: number): Uint8Array {
+    const body = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), Buffer.from([0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, n, 0, 0, 0, 0, 0, 0])]);
+    const head = Buffer.alloc(4); head.writeUInt16BE(0xffe1, 0); head.writeUInt16BE(body.length + 2, 2);
+    return new Uint8Array(Buffer.concat([jpeg.subarray(0, 2), head, body, jpeg.subarray(2)]));
+}
+
+test("a phone photo stored sideways is handed over upright, whole and as a small thumbnail", async () => {
+    // Stored 60 wide: the left half red, the right half blue.
+    const flat = async (width: number, height: number) => {
+        const raw = Buffer.alloc((width * 3 + 1) * height);
+        for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) raw.set(x < width / 2 ? [255, 0, 0] : [0, 0, 255], y * (width * 3 + 1) + 1 + x * 3);
+        const chunk = (type: string, body: Buffer) => { const b = Buffer.alloc(12 + body.length); b.writeUInt32BE(body.length, 0); b.write(type, 4, "latin1"); body.copy(b, 8); b.writeUInt32BE(Bun.hash.crc32(b.subarray(4, 8 + body.length)), 8 + body.length); return b; };
+        const head = Buffer.alloc(13); head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head[8] = 8; head[9] = 2;
+        return new Uint8Array(await new Image(new Uint8Array(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]))).jpeg({ quality: 95 }).bytes());
+    };
+    const jpeg = await flat(60, 40);
+    expect(c.fns.images.orientation({ bytes: jpeg })).toBe(1);
+    expect(c.fns.images.orientation({ bytes: await picture(10, 10) })).toBe(1);
+    // The stored pixels of what was handed over, read without the note: a reader that ignores it sees exactly these.
+    const stored = async (data: string) => {
+        const bytes = new Uint8Array(Buffer.from(data, "base64"));
+        expect(c.fns.images.orientation({ bytes })).toBe(1);
+        const png = new Uint8Array(await new Image(bytes).png().bytes()), meta = await new Image(png).metadata();
+        const one = async (x: number, y: number) => pixels(await c.fns.images.crop({ png, crop: { x, y, width: 1, height: 1 } })).at(0, 0);
+        return { width: meta.width, height: meta.height, topLeft: await one(2, 2), bottomRight: await one(meta.width - 3, meta.height - 3) };
+    };
+    const red = (p: number[]) => p[0]! > 200 && p[2]! < 60, blue = (p: number[]) => p[2]! > 200 && p[0]! < 60;
+
+    // 6 = turn a quarter clockwise: red goes to the top, blue to the bottom, and the picture becomes 40×60.
+    const quarter = join(dir, "quarter.jpg");
+    await Bun.write(quarter, turned(jpeg, 6));
+    const whole = await c.fns.images.view({ path: quarter });
+    expect(whole).toMatchObject({ width: 40, height: 60, original: { width: 40, height: 60 } });
+    const seen = await stored(whole.image.data);
+    expect(seen).toMatchObject({ width: 40, height: 60 });
+    expect(red(seen.topLeft) && blue(seen.bottomRight)).toBe(true);
+
+    // 3 = upside down: the size stays, red goes to the right.
+    const half = join(dir, "half.jpg");
+    await Bun.write(half, turned(jpeg, 3));
+    const flipped = await stored((await c.fns.images.view({ path: half })).image.data);
+    expect(flipped).toMatchObject({ width: 60, height: 40 });
+    expect(blue(flipped.topLeft) && red(flipped.bottomRight)).toBe(true);
+
+    // A photo that already fits the thumbnail is not sent as it is either.
+    const small = await stored((await c.fns.images.thumb({ path: quarter })).image.data);
+    expect(small).toMatchObject({ width: 40, height: 60 });
+    expect(red(small.topLeft) && blue(small.bottomRight)).toBe(true);
+
+    // An upright JPEG still goes out byte for byte.
+    const plain = join(dir, "plain.jpg");
+    await Bun.write(plain, jpeg);
+    expect((await c.fns.images.view({ path: plain })).image.data).toBe(Buffer.from(jpeg).toString("base64"));
+});
+
 test("images.ask sends the images to one request on the chosen model, with no fallback", async () => {
     const path = join(dir, "a.png");
     await Bun.write(path, await picture(1500, 1000));

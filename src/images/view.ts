@@ -3,8 +3,8 @@
  *
  * Returns the image part plus a caption that names the file, both sizes and the scale, so the agent can turn what it
  * sees into pixels of the original for the next crop. Without size and crop the original bytes are returned; only an
- * image over the 4.5 MB request limit is shrunk to 2000 px instead of failing. Phone photos are turned upright first,
- * so coordinates are those of the picture as people see it.
+ * image over the 4.5 MB request limit is shrunk to 2000 px instead of failing. A phone photo stored sideways is
+ * written upright in every case, so coordinates are those of the picture as people see it.
  * @param opts.path Absolute path of a local image.
  * @param opts.size Longest side of the returned copy in pixels; an image is never enlarged. @minimum 50 @maximum 4000
  * @param opts.crop Part to cut out, in pixels of the original, or of the copy whose longest side is crop.of; it is trimmed to the image borders.
@@ -65,6 +65,13 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         bytes = next;
         const made = await read(bytes);
         shown = { width: made.width, height: made.height };
+    }
+    else if (format === "jpeg" && !opts.crop && ctx.fns.images.orientation({ bytes }) !== 1) {
+        // A phone photo stores its pixels sideways with a note how to turn them. The caption and crop count upright
+        // pixels, so the bytes are written upright too: a reader that ignores the note would see another picture.
+        let next = new Uint8Array(await new Image(bytes).jpeg({ quality: 90 }).bytes());
+        if (encoded(next) > LIMIT) next = new Uint8Array(await new Image(bytes).jpeg({ quality: 80 }).bytes());
+        bytes = next;
     }
     if (encoded(bytes) > LIMIT) throw new Error("image exceeds the 4.5 MB inline limit; ask for a smaller size");
     const scale = whole.width / shown.width;

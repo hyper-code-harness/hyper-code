@@ -19,6 +19,9 @@ export default async function (
     if (!opts.path.trim() || opts.path.includes("\u0000")) throw new Error("write needs a valid file path");
     const at = ctx.fns.workspace.target({ host: opts.host, path: opts.path });
     const host = at.host ?? undefined;
+    if (!host && typeof ctx.fns.tools?.guardWrite === "function") {
+        await ctx.fns.tools.guardWrite({ path: opts.path, content: opts.content, workspace: at.dir });
+    }
     await ctx.fns.files.write({ path: host ? at.path : opts.path, host, content: opts.content });
     const lines = opts.content.split("\n").length;
     let output = `wrote ${host ? host + ":" + at.path : opts.path} (${opts.content.length} bytes, ${lines} lines)`;

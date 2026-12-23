@@ -1,0 +1,682 @@
+/* Scoped responsive layout for the Code Safety dashboard (/codeSafety).
+   Uses CSS container queries on the page root so layout adapts to the actual
+   main-pane width (including narrow split-pane widths beside the sidebar). */
+
+.w-page[data-page="code-safety"] {
+  container: code-safety / inline-size;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+}
+
+/* Top header & action bar: wrap cleanly without horizontal overflow or button clipping. */
+.w-page[data-page="code-safety"] .w-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  justify-content: space-between;
+  gap: var(--w-s3);
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-page-titles {
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-page-title {
+  text-wrap: balance;
+}
+
+.w-page[data-page="code-safety"] .w-page-lead {
+  text-wrap: pretty;
+}
+
+.w-page[data-page="code-safety"] .w-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  align-items: safe center;
+  justify-content: flex-end;
+  gap: var(--w-s2);
+}
+
+.w-page[data-page="code-safety"] .cs-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  flex-wrap: balance;
+  align-items: safe center;
+  gap: var(--w-s2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] #code-safety-guard-toggle {
+  flex: 0 0 auto;
+}
+
+.w-page[data-page="code-safety"] #code-safety-guard-toggle .w-switch {
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] #code-safety-running:not(.htmx-request),
+.w-page[data-page="code-safety"] #code-safety-map-busy:not(.htmx-request) {
+  display: none;
+}
+
+/* Primary view navigation strip (Overview | 3D Map).
+   Uses semantic navigation links with aria-current="page" (not role="tablist")
+   and draws the active indicator with a border pseudo-element so it survives
+   Forced Colors Mode without shifting link dimensions. */
+.w-page[data-page="code-safety"] .cs-view-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: var(--w-s4);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  border-block-end: var(--w-rule);
+}
+
+.w-page[data-page="code-safety"] .cs-view-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--w-s2);
+  flex: 0 0 auto;
+  min-block-size: 2.5rem;
+  padding-inline: var(--w-s1);
+  color: var(--w-ink-muted);
+  font-size: var(--w-text-ui);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] .cs-view-tab:hover {
+  color: var(--w-ink);
+}
+
+.w-page[data-page="code-safety"] .cs-view-tab:focus-visible {
+  outline: var(--w-focus-width, 2px) solid var(--w-focus, currentColor);
+  outline-offset: 2px;
+  border-radius: var(--w-radius-item);
+}
+
+.w-page[data-page="code-safety"] .cs-view-tab[aria-current="page"] {
+  color: var(--w-ink);
+}
+
+.w-page[data-page="code-safety"] .cs-view-tab[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  border-block-end: 2px solid currentColor;
+}
+
+@media (forced-colors: active) {
+  .w-page[data-page="code-safety"] .cs-view-tab[aria-current="page"]::after {
+    border-block-end-color: Highlight;
+  }
+}
+
+/* 3D Surfaces & Layers Map viewer: responsive full-width iframe without clipping zoom/scroll. */
+.w-page[data-page="code-safety"] .cs-map-toolbar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: var(--w-s2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] .cs-map-frame-wrap {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .cs-map-frame {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  block-size: clamp(26rem, 72dvh, 56rem);
+  border: var(--w-rule);
+  border-radius: var(--w-radius-item);
+  background: var(--w-surface-document);
+}
+
+@container code-safety (inline-size < 640px) {
+  .w-page[data-page="code-safety"] .cs-map-frame {
+    block-size: clamp(22rem, 65dvh, 42rem);
+  }
+}
+
+@container code-safety (inline-size < 760px) {
+  .w-page[data-page="code-safety"] .w-page-actions {
+    justify-content: flex-start;
+    inline-size: 100%;
+  }
+}
+
+/* KPI summary cards: 1 col (< 380px), 2 cols (380-759px), 4 cols (>= 760px). */
+.w-page[data-page="code-safety"] #code-safety-overview .w-stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--w-s3);
+}
+
+@container code-safety (inline-size >= 380px) {
+  .w-page[data-page="code-safety"] #code-safety-overview .w-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container code-safety (inline-size >= 760px) {
+  .w-page[data-page="code-safety"] #code-safety-overview .w-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.w-page[data-page="code-safety"] .w-stat {
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-stat-value,
+.w-page[data-page="code-safety"] .w-stat-sub {
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+/* Cards & section headers: keep title unwrapped, wrap status pills neatly. */
+.w-page[data-page="code-safety"] .w-card {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] .w-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: var(--w-s2);
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-card-head > span:not(.w-card-actions) {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.w-page[data-page="code-safety"] .w-card-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: var(--w-s1);
+  margin-inline-start: auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] .w-card-actions .w-badge {
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] .w-card-body {
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-code {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+/* Workspace & Runtime key-value grid: 1 col (< 760px), 2 cols (>= 760px). */
+.w-page[data-page="code-safety"] .w-kv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--w-s2) var(--w-s6);
+  min-inline-size: 0;
+}
+
+@container code-safety (inline-size >= 760px) {
+  .w-page[data-page="code-safety"] .w-kv[data-cols="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.w-page[data-page="code-safety"] .w-kv > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--w-s3);
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-kv dt {
+  flex: 0 0 auto;
+  inline-size: 5.5rem;
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] .w-kv dd {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+/* Single-line path truncation: preserves full DOM text for copy/search/AT, never breaks mid-word. */
+.w-page[data-page="code-safety"] .cs-path {
+  display: block;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--w-mono);
+}
+
+.w-page[data-page="code-safety"] .cs-stage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--w-s1);
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .cs-stage-row .cs-path {
+  flex: 1 1 12rem;
+}
+
+/* Impact & Callers Lookup form: wide target combobox, compact depth input, non-wrapping button. */
+.w-page[data-page="code-safety"] .cs-sr-only {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  inline-size: 1px !important;
+  block-size: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: var(--w-s2);
+  min-inline-size: 0;
+}
+
+.w-page[data-page="code-safety"] .w-card:has(.cs-target-combo) {
+  overflow: visible;
+}
+
+.w-page[data-page="code-safety"] .cs-target-combo {
+  position: relative;
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] .cs-target-combo .w-input[name="target"] {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
+}
+
+.w-page[data-page="code-safety"] .cs-target-listbox {
+  position: absolute;
+  inset-block-start: calc(100% + var(--w-s1));
+  inset-block-end: auto;
+  inset-inline: 0;
+  z-index: var(--w-layer-popup, 50);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-block-size: min(16rem, 45dvh);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: var(--w-s1);
+  background: var(--w-surface-raised, var(--w-surface-document));
+  border: var(--w-rule);
+  border-radius: var(--w-radius-item);
+  box-shadow: var(--w-shadow-popup, var(--w-shadow-raised));
+  box-sizing: border-box;
+}
+
+.w-page[data-page="code-safety"] .cs-target-listbox[data-placement="top"] {
+  inset-block-start: auto;
+  inset-block-end: calc(100% + var(--w-s1));
+}
+
+.w-page[data-page="code-safety"] .cs-target-listbox[hidden] {
+  display: none;
+}
+
+.w-page[data-page="code-safety"] .cs-target-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--w-s2);
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 2rem;
+  padding: var(--w-s1) var(--w-s2);
+  border: 0;
+  border-radius: calc(var(--w-radius-item) - 2px);
+  background: transparent;
+  color: var(--w-ink);
+  font-family: var(--w-mono);
+  font-size: var(--w-text-small);
+  line-height: var(--w-line-ui);
+  text-align: start;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.w-page[data-page="code-safety"] .cs-target-option:hover,
+.w-page[data-page="code-safety"] .cs-target-option[data-active] {
+  background: var(--w-hover);
+}
+
+.w-page[data-page="code-safety"] .cs-target-option[data-active] {
+  outline: var(--w-focus-width, 2px) solid var(--w-focus);
+  outline-offset: -2px;
+}
+
+.w-page[data-page="code-safety"] .cs-target-option-text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] .cs-target-option-meta {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 var(--w-s1);
+  border: var(--w-rule);
+  border-radius: var(--w-radius-round);
+  color: var(--w-ink-muted);
+  font-family: inherit;
+  font-size: var(--w-text-small);
+  line-height: 1.4;
+}
+
+.w-page[data-page="code-safety"] .cs-target-option-meta[data-kind="finding"] {
+  color: var(--w-warning);
+  border-color: color-mix(in oklab, var(--w-warning) 45%, var(--w-border));
+}
+
+.w-page[data-page="code-safety"] .cs-target-option-meta[data-kind="symbol"] {
+  color: var(--w-link);
+  border-color: color-mix(in oklab, var(--w-link) 35%, var(--w-border));
+}
+
+.w-page[data-page="code-safety"] .cs-target-empty {
+  padding: var(--w-s2);
+  color: var(--w-ink-muted);
+  font-size: var(--w-text-small);
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+@media (pointer: coarse) {
+  .w-page[data-page="code-safety"] .cs-target-option {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .w-page[data-page="code-safety"] .cs-target-option[data-active] {
+    background: Highlight;
+    color: HighlightText;
+    outline-color: Highlight;
+  }
+}
+
+.w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] .w-input[name="depth"] {
+  flex: 0 0 4.5rem;
+  inline-size: auto;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.w-page[data-page="code-safety"] .w-form[data-form="code-safety-impact"] .w-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.w-page[data-page="code-safety"] .cs-pick-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--w-s2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.w-page[data-page="code-safety"] .cs-pick-targets .w-btn {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  font-family: var(--w-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Tighter page gutter on very narrow viewports so content stays comfortable. */
+@media (max-width: 520px) {
+  :where(#main, .main) > .w-page[data-page="code-safety"] {
+    padding: var(--w-s4);
+  }
+}
+
+/* Chat panel Code Safety card: inline progress spinner, debounce feedback, and status dot. */
+@property --cs-arc-start {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --cs-arc-end {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --cs-progress-dash-animation {
+  syntax: "*";
+  inherits: false;
+  initial-value: , cs-progress-dash 3s ease-in-out infinite;
+}
+
+progress.cs-spinner:indeterminate::-webkit-progress-bar,
+progress.cs-spinner:indeterminate::-webkit-progress-value,
+progress.cs-spinner:indeterminate::-moz-progress-bar,
+progress.cs-spinner:indeterminate::slider-fill {
+  display: none;
+  background: none;
+}
+
+progress.cs-spinner:indeterminate {
+  --_from: calc(90deg + var(--cs-arc-start, 0deg));
+  --_to: calc(90deg + var(--cs-arc-end, 158deg));
+  --size: 14px;
+  --thickness: 2px;
+  --spinner-color: var(--w-live, var(--w-ink));
+  --track-color: var(--w-border);
+  --spinner-duration: 1.5s;
+  --_used-spinner-duration: var(--spinner-duration);
+
+  position: relative;
+  display: inline-block;
+  inline-size: var(--size);
+  block-size: var(--size);
+  border-radius: 50%;
+  appearance: none;
+  vertical-align: middle;
+  background: conic-gradient(
+      from var(--_from),
+      var(--spinner-color) calc(var(--_to) - var(--_from)),
+      transparent 0
+    )
+    var(--track-color);
+
+  @supports (background-clip: border-area) {
+    background-clip: border-area;
+    border: var(--thickness) solid transparent;
+    background-origin: border-box;
+  }
+
+  @supports not (background-clip: border-area) {
+    --clip-boundary: calc(100% - var(--thickness));
+    mask-image: radial-gradient(
+      farthest-side,
+      transparent var(--clip-boundary),
+      black var(--clip-boundary)
+    );
+    border: 0;
+  }
+
+  @media (forced-colors: active) {
+    forced-color-adjust: none;
+    --spinner-color: CanvasText;
+    --track-color: Canvas;
+  }
+
+  animation:
+    cs-progress-spin var(--_used-spinner-duration) linear infinite
+    var(--cs-progress-dash-animation, );
+}
+
+@keyframes cs-progress-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes cs-progress-dash {
+  from {
+    --cs-arc-start: 0deg;
+    --cs-arc-end: 3deg;
+  }
+  50% {
+    --cs-arc-start: 100deg;
+    --cs-arc-end: 358deg;
+  }
+  to {
+    --cs-arc-start: 360deg;
+    --cs-arc-end: 363deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.cs-spinner:indeterminate {
+    --_used-spinner-duration: 6s;
+    --cs-progress-dash-animation: ;
+    --cs-arc-end: 158deg;
+  }
+}
+
+.cs-card-run .cs-card-run-busy {
+  display: none;
+}
+
+.cs-card-run.htmx-request .cs-card-run-idle {
+  display: none;
+}
+
+.cs-card-run.htmx-request .cs-card-run-busy {
+  display: inline-flex;
+}
+
+.cs-card-run:disabled {
+  opacity: 0.78;
+  cursor: progress;
+}
+
+.cs-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-status-dot {
+  --cs-dot-color: var(--w-ink-faint);
+  display: inline-block;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 9999px;
+  flex: 0 0 auto;
+  background: var(--cs-dot-color);
+  border: 1px solid transparent;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--cs-dot-color) 18%, transparent);
+}
+
+.cs-status-dot[data-state="pass"] {
+  --cs-dot-color: var(--w-success);
+}
+
+.cs-status-dot[data-state="warn"] {
+  --cs-dot-color: var(--w-warning);
+}
+
+.cs-status-dot[data-state="fail"] {
+  --cs-dot-color: var(--w-danger);
+}
+
+.cs-status-dot[data-state="scanning"] {
+  --cs-dot-color: var(--w-live);
+  animation: cs-dot-pulse 1.4s ease-in-out infinite;
+}
+
+.cs-status-dot[data-state="idle"] {
+  background: transparent;
+  border-color: var(--w-ink-faint);
+  box-shadow: none;
+}
+
+@keyframes cs-dot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.cs-card-status[data-status="warn"] .cs-card-count {
+  color: var(--w-warning);
+}
+
+.cs-card-status[data-status="fail"] .cs-card-count {
+  color: var(--w-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-status-dot[data-state="scanning"] {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .cs-status-dot {
+    box-shadow: none;
+    border: 1.5px solid CanvasText;
+  }
+
+  .cs-status-dot[data-state="pass"],
+  .cs-status-dot[data-state="warn"],
+  .cs-status-dot[data-state="fail"],
+  .cs-status-dot[data-state="scanning"] {
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .cs-status-dot[data-state="idle"] {
+    background: Canvas;
+    border-color: GrayText;
+  }
+}

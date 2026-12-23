@@ -15,13 +15,18 @@ export default async function (
     const messages = JSON.parse(JSON.stringify(opts.messages));
     // The files are on this machine; a chat that works on another one has to be told, or read looks there.
     const remote = !!(session as any)?.agent?.workspaceHost;
+    // One query for the whole request: a chat with fifty attached files asked fifty times before.
+    const ids = [...new Set(messages.flatMap((message: any) => Array.isArray(message?.content) ? message.content : [])
+        .filter((part: any) => part?.type === "image_ref" || part?.type === "document_ref").map((part: any) => String(part.attachmentId)))];
+    const rows = new Map<string, any>();
+    if (ids.length) for (const row of await ctx.fns.procs.db.select({ sql: `SELECT * FROM attachments WHERE id IN (${ids.map(() => "?").join(",")})`, params: ids }) as any[]) rows.set(String(row.id), row);
     for (const message of messages) {
         if (!Array.isArray(message?.content)) continue;
         const out: any[] = [];
         let images = 0;
         for (const part of message.content) {
             if (part?.type !== "image_ref" && part?.type !== "document_ref") { out.push(part); continue; }
-            const row = (await ctx.fns.procs.db.select({ sql: "SELECT * FROM attachments WHERE id=?", params: [part.attachmentId] }) as any[])[0];
+            const row = rows.get(String(part.attachmentId));
             if (part.type === "image_ref") images++;
             if (!row || !await Bun.file(String(row.storage_path)).exists()) { out.push({ type: "text", text: `[Attachment unavailable: ${part.fileName}]` }); continue; }
             const path = String(row.storage_path), fileName = String(row.original_name ?? row.file_name);

@@ -23,6 +23,25 @@ describe("chat attachments", () => {
         expect(String(rows[0].storage_path)).toMatch(/-screen-[0-9a-f]{8}\.png$/);
     });
 
+    test("a request with many attached files reads their rows in one query, and a missing row is said so", async () => {
+        const ctx = await mkTestCtx();
+        const agent = await ctx.fns.agent.start({ model: "mock:test" });
+        const uploads = await ctx.fns.attachments.saveUploads({ agentId: agent.id, files: ["a", "b", "c"].map(name => new File([`text of ${name}`], `${name}.txt`, { type: "text/plain" })) });
+        await ctx.fns.attachments.commitUploads({ agentId: agent.id, messageIdx: 0, uploads });
+        const refs = uploads.map((up: any) => up.ref);
+        const gone = { type: "document_ref", attachmentId: "no-such-row", fileName: "gone.txt", mimeType: "text/plain", size: 1 };
+        const messages = [{ role: "user", content: [{ type: "text", text: "look" }, refs[0], refs[1]] }, { role: "assistant", content: "ok" }, { role: "user", content: [refs[2], refs[0], gone] }];
+        const select = ctx.state.registry.procs.db.select;
+        let queries = 0;
+        ctx.state.registry.procs.db.select = async (c: any, s: any, o: any) => { if (/\battachments\b/.test(String(o?.sql))) queries++; return await select(c, s, o); };
+        const sent = await ctx.fns.attachments.resolveContent({ messages });
+        ctx.state.registry.procs.db.select = select;
+        expect(queries).toBe(1);
+        expect(sent[0].content.map((part: any) => part.text.split("\n").at(-1))).toEqual(["look", "text of a", "text of b"]);
+        expect(sent[2].content.map((part: any) => part.text.split("\n").at(-1))).toEqual(["text of c", "text of a", "[Attachment unavailable: gone.txt]"]);
+        expect(messages[0]!.content[1]).toBe(refs[0]);
+    });
+
     test("Anthropic emits native PDF document; Codex uses extracted text", () => {
         const message = { role: "user", content: [{ type: "document", data: "JVBERg==", mimeType: "application/pdf", fileName: "a.pdf", extractedText: "hello", path: "/tmp/a.pdf" }] };
         const anthropic = toAnthropic({} as any, null, { messages: [message] });

@@ -6,6 +6,7 @@
  * the active tab's body is drawn by its kind (canvas catalog). A kind that fails to render shows its error
  * in the body instead of breaking the agent page.
  * @param opts.agentId Agent whose canvas to render.
+ * @param opts.itemId Draw this open tab instead of the shared active one, without switching it (a phone).
  */
 export default async function (
     ctx: Context,
@@ -13,6 +14,8 @@ export default async function (
     opts: {
         /** Agent whose canvas to render. */
         agentId: string;
+        /** Draw this open tab instead of the shared active one, without switching it (a phone). */
+        itemId?: number;
     },
 ): Promise<string> {
     const w = ctx.fns.w;
@@ -21,7 +24,7 @@ export default async function (
     const items = await ctx.fns.canvas.list({ agentId: opts.agentId }).catch(() => [] as types.canvas.Item[]);
     const kinds = ((ctx.state as any).canvas?.kinds ?? {}) as Record<string, types.canvas.Registered>;
     const iconOf = (item: types.canvas.Item) => kinds[item.kind]?.icon ?? "square";
-    const active = items.find(i => i.active) ?? null;
+    const active = items.find(i => opts.itemId === undefined ? i.active : i.id === opts.itemId) ?? null;
     const closed = await ctx.fns.canvas.list({ agentId: opts.agentId, closed: true, limit: 50 }).catch(() => [] as types.canvas.Item[]);
     const now = Date.now();
     const ago = (ms: number) => {
@@ -33,7 +36,7 @@ export default async function (
     };
     const stamp = (ms: number) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     const openUrl = `/canvas/${encodeURIComponent(opts.agentId)}`;
-    const rev = await ctx.fns.canvas.revision({ agentId: opts.agentId });
+    const rev = await ctx.fns.canvas.revision({ agentId: opts.agentId, itemId: opts.itemId });
 
     // Tabs: macOS Finder-style equal segments (w.tabs). canvas.js selects and closes them by these hooks.
     // Pinned tabs come first (canvas.list orders them), drawn as their icon; every tab can be dragged (canvas.js

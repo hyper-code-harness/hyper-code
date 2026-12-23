@@ -7,6 +7,7 @@
  * @param opts.file New target for a file tab: path (absolute or workspace-relative), host alias, and the Files view tab.
  * @param opts.history For a view or url tab: go to the previous or next address of its history instead of a new one.
  * @param opts.replace For a view tab: show the new address in place of the current one, without a history step — for a page changing its own filter, sort or selection. @default false
+ * @param opts.keepActive Move the tab without making it the active one. @default false
  * @param opts.agentId Agent whose canvas it is; defaults to the current agent.
  */
 export default async function (
@@ -23,6 +24,8 @@ export default async function (
         history?: "back" | "forward";
         /** For a view tab: show the new address in place of the current one, without a history step — for a page changing its own filter, sort or selection. @default false */
         replace?: boolean;
+        /** Move the tab without making it the active one (a phone reads it, the computer keeps its tab). @default false */
+        keepActive?: boolean;
         /** Agent whose canvas it is; defaults to the current agent. */
         agentId?: string;
     },
@@ -35,7 +38,7 @@ export default async function (
     if (opts.file && current.kind === "view") {
         const host = opts.file.host && opts.file.host !== "local" ? opts.file.host : undefined;
         const url = ctx.fns.rpc.url({ fn: "files.page", params: { path: opts.file.path, ...(host ? { host } : {}), ...(opts.file.tab ? { tab: opts.file.tab } : {}) } });
-        return ctx.fns.canvas.navigate({ agentId, itemId, url, ...(opts.replace ? { replace: true } : {}) });
+        return ctx.fns.canvas.navigate({ agentId, itemId, url, ...(opts.replace ? { replace: true } : {}), ...(opts.keepActive ? { keepActive: true } : {}) });
     }
     const target = opts.file ? "file" : current.kind === "view" ? "view" : "url";
     if (target !== current.kind) throw new Error(`canvas.navigate: tab ${itemId} is a ${current.kind} tab, not a ${target} tab`);
@@ -75,7 +78,7 @@ export default async function (
                 sql: `UPDATE canvas_items SET payload = ?::jsonb, title = ?, updated_at = ?${state ? ", state = ?::jsonb" : ""} WHERE id = ?`,
                 params: [JSON.stringify(prepared.args), String(prepared.title ?? "page").slice(0, 200), now, ...(state ? [state] : []), itemId],
             });
-            await ctx.fns.procs.db.run({ sql: "UPDATE canvas_state SET open = true, active_item_id = ?, updated_at = ? WHERE agent_id = ?", params: [itemId, now, agentId] });
+            if (!opts.keepActive) await ctx.fns.procs.db.run({ sql: "UPDATE canvas_state SET open = true, active_item_id = ?, updated_at = ? WHERE agent_id = ?", params: [itemId, now, agentId] });
         },
     });
     return (await ctx.fns.canvas.list({ agentId })).find(i => i.id === itemId)!;

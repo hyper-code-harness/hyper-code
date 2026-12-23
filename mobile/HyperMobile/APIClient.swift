@@ -144,7 +144,7 @@ struct APIClient {
 
     func events(agentID: String, after: Int? = nil, before: Int? = nil, aroundMessageIdx: Int? = nil, limit: Int = 100) async throws -> EventsResponse {
         var components = URLComponents(url: url("api/mobile/v1/agents/\(escaped(agentID))/events"), resolvingAgainstBaseURL: false)!
-        var items = [URLQueryItem(name: "limit", value: String(limit))]
+        var items = [URLQueryItem(name: "limit", value: String(limit)), URLQueryItem(name: "canvas", value: "1")]
         if let after { items.append(URLQueryItem(name: "after", value: String(after))) }
         if let before { items.append(URLQueryItem(name: "before", value: String(before))) }
         if let aroundMessageIdx { items.append(URLQueryItem(name: "aroundMessageIdx", value: String(aroundMessageIdx))) }

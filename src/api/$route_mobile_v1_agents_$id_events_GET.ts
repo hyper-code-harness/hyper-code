@@ -78,8 +78,10 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
     const renderSession = events.some((event: any) => event.type === "assistant" && !event.terminal) ? await ctx.fns.agent.renderSession({ agentId: id }) : undefined;
     const answerHtml = new Map<number, string>();
     for (const event of events as any[]) if (event.type === "assistant") answerHtml.set(Number(event.idx), await ctx.fns.agent.answerHtml({ event, agentId: id, renderSession }));
+    // Chips of shown canvas tabs, only for a client that asks (?canvas=1): an older app draws an unknown event as an empty row.
+    const withCanvas = url.searchParams.get("canvas") === "1";
     const mobileEvents = events
-        .filter((event: any) => ["user", "assistant", "error", "tool_call", "tool_result", "stop"].includes(String(event.type)))
+        .filter((event: any) => ["user", "assistant", "error", "tool_call", "tool_result", "stop"].includes(String(event.type)) || (withCanvas && event.type === "canvas_shown"))
         .map((event: any) => ({
             idx: Number(event.idx),
             ts: Number(event.ts),
@@ -93,6 +95,7 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
                 ? toolPreview(String(event.name || "Tool"), event.args)
                 : (typeof event.text === "string" ? event.text.slice(0, 180) : null),
             isError: event.isError === true,
+            ...(event.type === "canvas_shown" ? { canvas: { itemId: Number(event.itemId), kind: String(event.kind ?? ""), title: String(event.title ?? "Canvas") } } : {}),
             attachments: Array.isArray(event.attachments) ? event.attachments.map((attachment: any) => ({
                 id: attachment.id == null ? null : String(attachment.id),
                 name: attachment.name ?? attachment.fileName ?? null,

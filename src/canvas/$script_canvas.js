@@ -7,6 +7,10 @@
     const MIN_CHAT = 320, MIN_CANVAS = 360;
     const page = () => document.querySelector('[data-page="agent"][data-canvas-agent]');
     const agentOf = root => root?.getAttribute('data-canvas-agent') || '';
+    // A page kept on one tab (/canvas/:id/mobile?item=, a phone): it draws that tab and never switches the shared
+    // active one, so its requests name the tab.
+    const fixedItem = root => Number(root?.getAttribute('data-canvas-fixed-item')) || 0;
+    const panelUrl = root => `/canvas/${encodeURIComponent(agentOf(root))}/panel${fixedItem(root) ? `?item=${fixedItem(root)}` : ''}`;
     // The key is bound in src/canvas/$keymap_default.ts (Mod-\); the label comes from the keymap.
     const chatKeyLabel = () => window.hyperKeys?.label('canvas.toggleChat') || '';
 
@@ -160,7 +164,7 @@
         const ticket = ++refreshing;
         let html = given;
         if (html == null) {
-            const r = await fetch(`/canvas/${encodeURIComponent(agentOf(root))}/panel`, { headers: { accept: 'text/html' } }).catch(() => null);
+            const r = await fetch(panelUrl(root), { headers: { accept: 'text/html' } }).catch(() => null);
             if (!r?.ok || ticket !== refreshing) return;
             html = await r.text();
         }
@@ -337,7 +341,7 @@
                 if (--info.pending) return;
                 // Drained: what the server holds wins — a failed write or another page's change shows up here.
                 if (answer?.state) deliver(frame, answer.state);
-                else fetch(`/canvas/${encodeURIComponent(agentOf(root))}/panel`).then(r => r.ok ? r.text() : '').then(html => {
+                else fetch(panelUrl(root)).then(r => r.ok ? r.text() : '').then(html => {
                     const m = html.match(/data-canvas-state="([^"]*)"/);
                     if (!m || info.pending) return;
                     const t = document.createElement('textarea'); t.innerHTML = m[1];
@@ -376,7 +380,7 @@
         acting++;
         busy(root, true);
         return fetch(`/canvas/${encodeURIComponent(agentOf(root))}`, {
-            method: 'POST', headers: { 'content-type': 'application/json', 'x-canvas-panel': '1' }, body: JSON.stringify(body),
+            method: 'POST', headers: { 'content-type': 'application/json', 'x-canvas-panel': '1' }, body: JSON.stringify(fixedItem(root) ? { ...body, item: fixedItem(root) } : body),
         }).then(r => r.ok ? r.json() : null).then(state => {
             if (!state) return;
             apply(root, state);
@@ -561,7 +565,7 @@
             .then(state => {
                 if (!state || page() !== root) return;
                 apply(root, state);
-                if (state.rev && state.rev !== shownRev(root)) refreshPanel(root);
+                if (fixedItem(root) || (state.rev && state.rev !== shownRev(root))) refreshPanel(root);
             }).catch(() => {});
     };
     window.hyperLive.subscribe({
@@ -573,7 +577,8 @@
             apply(root, ev);
             // The event follows every committed change; our own tab actions bring their panel themselves.
             if (acting) { skippedRev = ev.rev || skippedRev; return; }
-            if (ev.rev && ev.rev !== shownRev(root)) refreshPanel(root);
+            // The event's rev is the shared tab's: a page kept on one tab compares the panel it fetches instead.
+            if (fixedItem(root) || (ev.rev && ev.rev !== shownRev(root))) refreshPanel(root);
         },
         resync: catchUp,
     });
@@ -614,6 +619,8 @@
     // A new canvas tab (or the open one with the same address). A site that forbids framing, in a browser
     // without the frames extension, would only show a notice: the server answers { browser } and it opens there.
     const showTab = (root, show, href) => {
+        // A page kept on one tab has no strip to put another one in.
+        if (fixedItem(root)) { openBrowser(href); return Promise.resolve(); }
         const ask = show.kind === 'url' && !document.documentElement.hasAttribute('data-hyper-frames') ? { ...show, fallback: 'browser' } : show;
         acting++;
         busy(root, true);

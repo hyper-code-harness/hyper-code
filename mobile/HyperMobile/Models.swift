@@ -132,7 +132,15 @@ struct MobileEvent: Codable, Identifiable, Hashable {
     let preview: String?
     let isError: Bool
     let attachments: [EventAttachment]
+    var canvas: EventCanvas? = nil
     var id: Int { idx }
+}
+
+/// The Canvas tab an agent showed at this point of the chat.
+struct EventCanvas: Codable, Hashable {
+    let itemId: Int
+    let kind: String
+    let title: String
 }
 
 struct EventAuthor: Codable, Hashable {

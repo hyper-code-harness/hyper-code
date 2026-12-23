@@ -67,4 +67,20 @@ describe("GET /api/mobile/v1/agents/:id/events", () => {
         expect(eventOpts).toMatchObject({ beforeIdx: 10 });
         expect(await res.json()).toMatchObject({ targetEventIdx: null, hasNewer: false, nextAfter: 10 });
     });
+
+    test("sends canvas chips only to a client that asks for them", async () => {
+        const ctx: any = { state: {}, fns: {
+            auth: { author: async () => null },
+            agent: { renderSession: async () => ({}), answerHtml: async () => "" },
+            mentions: { parse: async () => [] },
+            procs: { db: { select: async ({ sql }: any) => sql.includes("SELECT 1") ? [{ exists: 1 }] : [{ run_state: "idle", next_run_at: null, last_error: null }] } },
+            session: {
+                getEvents: async () => [{ idx: 1, ts: 10, type: "canvas_shown", itemId: 7, kind: "view", title: "Plan" }],
+                getMaxEventIdx: async () => 1,
+            },
+        } };
+        const ask = async (query: string) => (await (await route(ctx, null, { req: new Request(`http://localhost/api/mobile/v1/agents/ab/events${query}`), params: { id: "ab" } })).json()).events;
+        expect(await ask("")).toEqual([]);
+        expect(await ask("?canvas=1")).toMatchObject([{ idx: 1, type: "canvas_shown", canvas: { itemId: 7, kind: "view", title: "Plan" } }]);
+    });
 });

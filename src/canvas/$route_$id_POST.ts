@@ -5,6 +5,8 @@
 // resulting state with the panel fingerprint (rev). pin: { itemId, pinned } pins or unpins a tab (canvas.pin); move:
 // { itemId, before?, pinned? } puts it in front of another tab or at the end (canvas.move, drag and drop in canvas.js);
 // tabOp + itemId is a tab's right-click menu (pin, unpin, close, closeOthers, closeRight).
+// item: <id> comes from a page kept on one tab (/canvas/:id/mobile?item=): reopen and navigate leave the shared
+// active tab alone, and the answered panel is drawn for that tab.
 /** Changes an agent's canvas state from the browser (canvas.update). */
 export default async function (ctx: Context, _session: Session | null, opts: { req: Request; params: Record<string, string> }): Promise<Response> {
     const agentId = String(opts.params.id ?? "");
@@ -24,6 +26,8 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
         if (form?.has("reopenItemId")) body.reopenItemId = String(form.get("reopenItemId"));
         if (form?.has("tabOp")) { body.tabOp = String(form.get("tabOp")); body.itemId = String(form.get("itemId") ?? ""); }
     }
+    const fixedItem = Number.isInteger(body.item) ? Number(body.item) : undefined;
+    const keepActive = fixedItem !== undefined ? { keepActive: true } : {};
     // A tab's right-click menu (panelHtml): { tabOp: pin | unpin | close | closeOthers | closeRight, itemId }.
     // closeOthers and closeRight leave pinned tabs open, as Chrome does.
     if (body.tabOp) {
@@ -59,7 +63,7 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
         catch (error: any) { return new Response(String(error?.message ?? error), { status: 404 }); }
     }
     if (reopenItemId !== undefined) {
-        try { await ctx.fns.canvas.reopen({ agentId, itemId: reopenItemId }); }
+        try { await ctx.fns.canvas.reopen({ agentId, itemId: reopenItemId, ...keepActive }); }
         catch (error: any) { return new Response(String(error?.message ?? error), { status: 404 }); }
     }
     // A link clicked in the chat or opened as a new canvas tab from inside one (docs/canvas-links.md): only the
@@ -97,7 +101,7 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
         const file = f && typeof f === "object" ? { path: String(f.path ?? ""), host: f.host ? String(f.host) : undefined, tab: (["preview", "code", "edit"].includes(f.tab) ? f.tab : "") as "" | "preview" | "code" | "edit" } : undefined;
         const history = body.navigate.history === "back" || body.navigate.history === "forward" ? body.navigate.history : undefined;
         const replace = body.navigate.replace === true;
-        try { await ctx.fns.canvas.navigate({ agentId, itemId, ...(replace ? { replace } : {}), ...(file ? { file } : history ? { history } : { url: String(body.navigate.url ?? "") }) }); }
+        try { await ctx.fns.canvas.navigate({ agentId, itemId, ...keepActive, ...(replace ? { replace } : {}), ...(file ? { file } : history ? { history } : { url: String(body.navigate.url ?? "") }) }); }
         catch (error: any) { return new Response(String(error?.message ?? error), { status: 400 }); }
     }
     const open = typeof body.open === "boolean" ? body.open : body.open === "1" || body.open === "true" ? true : body.open === "0" || body.open === "false" ? false : undefined;
@@ -112,7 +116,7 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
         // A tab action from canvas.js asks for the new panel in the same answer (x-canvas-panel: 1): one round
         // trip instead of POST, then GET /panel, then the view's own fetch.
         const wantsPanel = opts.req.headers.get("x-canvas-panel") === "1";
-        const [rev, panel] = await Promise.all([ctx.fns.canvas.revision({ agentId }), wantsPanel ? ctx.fns.canvas.panelHtml({ agentId }) : Promise.resolve(undefined)]);
+        const [rev, panel] = await Promise.all([ctx.fns.canvas.revision({ agentId, itemId: fixedItem }), wantsPanel ? ctx.fns.canvas.panelHtml({ agentId, itemId: fixedItem }) : Promise.resolve(undefined)]);
         return Response.json({ ...view, rev: rev.panel, ...(panel !== undefined ? { panel } : {}) });
     } catch (error: any) {
         return new Response(String(error?.message ?? error), { status: 400 });

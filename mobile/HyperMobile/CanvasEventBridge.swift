@@ -3,13 +3,37 @@ import Foundation
 struct CanvasTab: Identifiable, Equatable {
     let id: Int
     let title: String
+    var kind: String = ""
+
+    var icon: String { Self.icon(for: kind) }
+
+    static func icon(for kind: String) -> String {
+        switch kind {
+        case "file": "doc.text"
+        case "url", "browser.live": "globe"
+        case "svg.drawing", "excalidraw.board", "wireframer.design": "scribble.variable"
+        default: "rectangle.on.rectangle"
+        }
+    }
+}
+
+/// GET canvas/:id/state. `tabs` is missing on servers older than the phone Canvas.
+private struct CanvasStateResponse: Decodable {
+    struct Tab: Decodable { let id: Int; let title: String; let kind: String }
+    let activeItemId: Int?
+    let rev: String
+    let tabs: [Tab]?
+    let closed: [Tab]?
 }
 
 @MainActor
 final class CanvasEventBridge: ObservableObject {
     @Published private(set) var revision = UUID()
     @Published private(set) var tabs: [CanvasTab] = []
+    @Published private(set) var closedTabs: [CanvasTab] = []
     @Published private(set) var activeTabID: Int?
+    /// The server can draw one tab by id without switching the tab shared with the computer.
+    @Published private(set) var opensTabsByID = false
 
     private var pollingTask: Task<Void, Never>?
     private var lastRevision: String?
@@ -52,21 +76,57 @@ final class CanvasEventBridge: ObservableObject {
     }
 
     private func select(_ itemID: Int, baseURL: URL, agentID: String) {
-        Task {
-            var request = URLRequest(url: baseURL.appending(path: "canvas/\(agentID)"))
-            request.httpMethod = "POST"
-            request.timeoutInterval = 10
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            request.httpBody = try? JSONSerialization.data(withJSONObject: ["activeItemId": itemID])
-            guard let (_, response) = try? await ServerSessionPool.shared.data(for: request, baseURL: baseURL),
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return }
-            activeTabID = itemID
-            await check(baseURL: baseURL, agentID: agentID)
-        }
+        Task { await open(itemID, sharing: true, baseURL: baseURL, agentID: agentID) }
+    }
+
+    /// Makes a tab ready to be shown, bringing it back when it was closed. `sharing` also makes it the active
+    /// tab on every screen (iPad side panel); a phone leaves the computer's tab alone.
+    @discardableResult
+    func open(_ itemID: Int, sharing: Bool, baseURL: URL, agentID: String) async -> Bool {
+        let isOpen = tabs.contains { $0.id == itemID }
+        if isOpen && !sharing && opensTabsByID { return true }
+        var body: [String: Int] = isOpen ? ["activeItemId": itemID] : ["reopenItemId": itemID]
+        if !sharing && opensTabsByID { body["item"] = itemID }
+        var request = URLRequest(url: baseURL.appending(path: "canvas/\(agentID)"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (_, response) = try? await ServerSessionPool.shared.data(for: request, baseURL: baseURL),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        await check(baseURL: baseURL, agentID: agentID)
+        return true
     }
 
     private func check(baseURL: URL, agentID: String) async {
+        var request = URLRequest(url: baseURL.appending(path: "canvas/\(agentID)/state"))
+        request.timeoutInterval = 10
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let (data, response) = try? await ServerSessionPool.shared.data(for: request, baseURL: baseURL),
+           (response as? HTTPURLResponse)?.statusCode == 200,
+           let state = try? JSONDecoder().decode(CanvasStateResponse.self, from: data),
+           let open = state.tabs {
+            let closed = (state.closed ?? []).map { CanvasTab(id: $0.id, title: $0.title, kind: $0.kind) }
+            if !opensTabsByID { opensTabsByID = true }
+            if closedTabs != closed { closedTabs = closed }
+            apply(tabs: open.map { CanvasTab(id: $0.id, title: $0.title, kind: $0.kind) }, active: state.activeItemId, rev: state.rev)
+            return
+        }
+        await checkPanel(baseURL: baseURL, agentID: agentID)
+    }
+
+    private func apply(tabs newTabs: [CanvasTab], active: Int?, rev: String) {
+        if tabs != newTabs { tabs = newTabs }
+        if activeTabID != active { activeTabID = active }
+        defer { lastRevision = rev }
+        guard let lastRevision, lastRevision != rev else { return }
+        revision = UUID()
+    }
+
+    /// Older servers: the tabs are read from the panel's markup.
+    private func checkPanel(baseURL: URL, agentID: String) async {
         var request = URLRequest(url: baseURL.appending(path: "canvas/\(agentID)/panel"))
         request.timeoutInterval = 10
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -75,15 +135,8 @@ final class CanvasEventBridge: ObservableObject {
               (response as? HTTPURLResponse)?.statusCode == 200,
               let html = String(data: data, encoding: .utf8),
               let current = html.firstMatch(of: /data-canvas-rev="([^"]+)"/)?.1 else { return }
-        let newTabs = Self.parseTabs(from: html)
-        if tabs != newTabs { tabs = newTabs }
-        let newActiveTabID = html.firstMatch(of: /data-canvas-item="([0-9]+)"/).flatMap { Int(String($0.1)) }
-        if activeTabID != newActiveTabID { activeTabID = newActiveTabID }
-        let value = String(current)
-        defer { lastRevision = value }
-        guard let lastRevision else { return }
-        guard lastRevision != value else { return }
-        revision = UUID()
+        let active = html.firstMatch(of: /data-canvas-item="([0-9]+)"/).flatMap { Int(String($0.1)) }
+        apply(tabs: Self.parseTabs(from: html), active: active, rev: String(current))
     }
 
     /// Reads the stable Canvas tab hooks emitted by both the legacy markup and the current w.tabs markup.

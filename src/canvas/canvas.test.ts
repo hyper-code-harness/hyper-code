@@ -346,3 +346,32 @@ test("the agent showing a tab leaves a chip in its chat that brings the tab back
     expect(html).toContain("Package");
     expect(html).toContain('href="/rpc/files.page?');
 });
+
+test("a phone page kept on one tab draws, reopens and moves it without switching the shared active tab", async () => {
+    const ctx: any = await mkTestCtx();
+    const r: any = reqCtx(ctx);
+    const a = await r.fns.agent.start({ model: "mock:echo" });
+    await r.fns.session.save({ agent: a });
+    const one = await ctx.fns.canvas.show({ agentId: a.id, kind: "file", args: { path: "package.json" } });
+    const two = await ctx.fns.canvas.show({ agentId: a.id, kind: "file", args: { path: "README.md" } });
+    const active = async () => (await ctx.fns.canvas.get({ agentId: a.id })).activeItemId;
+    const get = (path: string) => ctx.fns.procs.http.dispatch({ method: "GET", url: `http://localhost/canvas/${a.id}/${path}` });
+    const post = (body: any) => ctx.fns.procs.http.dispatch({ method: "POST", url: `http://localhost/canvas/${a.id}`, headers: { "content-type": "application/json", "x-canvas-panel": "1" }, body: JSON.stringify(body) });
+
+    const page = await (await get(`mobile?item=${one.id}`)).text();
+    expect(page).toContain(`data-canvas-fixed-item="${one.id}"`);
+    expect(page).toContain(`data-canvas-item="${one.id}"`);
+    expect(await (await get(`panel?item=${one.id}`)).text()).toContain(`data-canvas-item="${one.id}"`);
+    expect(await (await get("mobile")).text()).not.toContain("data-canvas-fixed-item=");
+    expect(await active()).toBe(two.id);
+
+    const moved = await (await post({ item: one.id, navigate: { itemId: one.id, file: { path: "tsconfig.json" } } })).json();
+    expect(moved.panel).toContain(`data-canvas-item="${one.id}"`);
+    expect(await active()).toBe(two.id);
+
+    await ctx.fns.canvas.close({ agentId: a.id, itemId: one.id });
+    expect(await (await get("state")).json()).toMatchObject({ activeItemId: two.id, tabs: [{ id: two.id }], closed: [{ id: one.id }] });
+    expect((await post({ item: one.id, reopenItemId: one.id })).status).toBe(200);
+    expect(await active()).toBe(two.id);
+    expect((await (await get("state")).json()).tabs.map((t: any) => t.id).sort()).toEqual([one.id, two.id].sort());
+});

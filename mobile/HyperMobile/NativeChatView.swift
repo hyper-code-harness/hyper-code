@@ -39,7 +39,7 @@ struct NativeChatView: View {
     @State private var currentModel: String
     @State private var showingInjectEditor = false
     @State private var showingFiles = false
-    @State private var showingCanvas = false
+    @State private var canvasSheet: CanvasSheetTarget?
     @State private var canvasVisible = false
     @State private var canvasDismissed = false
     @State private var injectText = ""
@@ -100,6 +100,8 @@ struct NativeChatView: View {
             ) { row in
                 Group {
                     switch row.kind {
+                    case .event(let event) where event.canvas != nil:
+                        if let canvas = event.canvas { CanvasChip(canvas: canvas) { openCanvas(canvas.itemId) } }
                     case .event(let event), .pending(let event): EventBubble(event: event, agentID: agent.id, baseURL: baseURL, workspacePath: agent.workspaceDir)
                     case .tools(let tools): ToolTray(events: tools) { selectedToolGroup = ToolGroupSelection(events: tools) }
                     case .partial(let partial): LiveAssistantBubble(partial: partial, agentID: agent.id, baseURL: baseURL, workspacePath: agent.workspaceDir)
@@ -181,7 +183,12 @@ struct NativeChatView: View {
         .sheet(isPresented: $showingModelPicker) { ModelPickerSheet(baseURL: baseURL, agentID: agent.id, selection: $currentModel) }
         .sheet(isPresented: $showingInjectEditor) { InjectEditorSheet(baseURL: baseURL, agentID: agent.id, text: $injectText, every: $injectEvery) }
         .fullScreenCover(isPresented: $showingFiles) { FileBrowserView(baseURL: baseURL, workspacePath: agent.workspaceDir) }
-        .fullScreenCover(isPresented: $showingCanvas) { AgentCanvasView(baseURL: baseURL, agentID: agent.id, title: agent.title) }
+        .sheet(item: $canvasSheet) { target in
+            AgentCanvasView(baseURL: baseURL, agentID: agent.id, events: canvasEvents, initialItemID: target.itemID)
+                .presentationDetents([.fraction(0.9), .large])
+                .presentationDragIndicator(.visible)
+                .presentationContentInteraction(.scrolls)
+        }
         .alert("Delete this chat?", isPresented: $showingDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { deleteChat() }
@@ -281,14 +288,23 @@ struct NativeChatView: View {
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
+            if horizontalSizeClass == .compact && !(canvasEvents.tabs.isEmpty && canvasEvents.closedTabs.isEmpty) {
+                Button { focused = false; canvasSheet = CanvasSheetTarget(itemID: nil) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "rectangle.on.rectangle")
+                        if !canvasEvents.tabs.isEmpty { Text("\(canvasEvents.tabs.count)").monospacedDigit() }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                }
+                .accessibilityLabel("Canvas, \(canvasEvents.tabs.count) open")
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
             if horizontalSizeClass == .compact {
                 Menu {
                     Button { showingModelPicker = true } label: { Label("Change model", systemImage: "cpu") }
                     Button { showingInjectEditor = true } label: { Label("Prompt inject", systemImage: "text.badge.plus") }
                     Button { showingFiles = true } label: { Label("Browse files", systemImage: "folder") }
-                    if !canvasEvents.tabs.isEmpty {
-                        Button { showingCanvas = true } label: { Label("Open Canvas", systemImage: "rectangle.split.2x1") }
-                    }
                     Button { compact() } label: { Label("Compact context", systemImage: "arrow.trianglehead.2.clockwise.rotate.90") }.disabled(store.isRunning || actionInFlight)
                     Divider()
                     Button(role: .destructive) { showingDeleteConfirmation = true } label: { Label("Delete chat", systemImage: "trash") }.disabled(actionInFlight)
@@ -298,6 +314,17 @@ struct NativeChatView: View {
         }
     }
 
+    /// A chip in the chat: a sheet over the chat on iPhone, the side panel on iPad.
+    private func openCanvas(_ itemID: Int) {
+        focused = false
+        guard horizontalSizeClass == .regular else { canvasSheet = CanvasSheetTarget(itemID: itemID); return }
+        Task {
+            guard await canvasEvents.open(itemID, sharing: true, baseURL: baseURL, agentID: agent.id) else { actionMessage = "This Canvas page is no longer available."; return }
+            canvasDismissed = false
+            MobileStateCache.shared.updateCanvasHidden(false, profileID: profileID ?? MobileStateCache.fallbackProfileID(for: baseURL), agentID: agent.id)
+            withAnimation(.snappy(duration: 0.2)) { canvasVisible = true }
+        }
+    }
     private var stopAction: () -> Void { { stop() } }
     private var modelDisplayName: String { currentModel.split(separator: ":", maxSplits: 1).last.map(String.init) ?? currentModel }
     private func saveDraft(_ value: String) {
@@ -659,17 +686,21 @@ private struct AgentCanvasWebView: View {
     let baseURL: URL
     let agentID: String
     let revision: UUID
+    /// One tab by id: the page follows its own changes, so it is not reloaded on every Canvas revision.
+    var itemID: Int? = nil
     @Binding var command: WebNavigationCommand?
     @Binding var isLoading: Bool
     @Binding var canGoBack: Bool
     @Binding var canGoForward: Bool
 
     private var urlString: String {
-        baseURL.appending(path: "canvas/\(agentID)/mobile").absoluteString
+        let page = baseURL.appending(path: "canvas/\(agentID)/mobile").absoluteString + "?presentation=sidebar"
+        if let itemID { return "\(page)&item=\(itemID)" }
+        return "\(page)&nativeRevision=\(revision.uuidString)"
     }
 
     var body: some View {
-        HyperWebView(urlString: "\(urlString)?presentation=sidebar&nativeRevision=\(revision.uuidString)", authenticatedBaseURL: baseURL, command: command, isLoading: $isLoading, canGoBack: $canGoBack, canGoForward: $canGoForward)
+        HyperWebView(urlString: urlString, authenticatedBaseURL: baseURL, command: command, isLoading: $isLoading, canGoBack: $canGoBack, canGoForward: $canGoForward)
     }
 }
 
@@ -725,36 +756,113 @@ private struct AgentCanvasSurface: View {
 }
 
 
+private struct CanvasSheetTarget: Identifiable {
+    let id = UUID()
+    /// Tab to open at once; nil starts from the list.
+    let itemID: Int?
+}
+
+/// "The agent showed this on the Canvas": one line in the chat that opens the page.
+private struct CanvasChip: View {
+    let canvas: EventCanvas
+    let open: () -> Void
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                Image(systemName: CanvasTab.icon(for: canvas.kind)).foregroundStyle(.tint)
+                Text(canvas.title).font(.subheadline.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Canvas: \(canvas.title)")
+        .accessibilityHint("Opens over the chat")
+    }
+}
+
+/// The Canvas on iPhone: a list of pages and one page at a time, in a sheet over the chat.
 private struct AgentCanvasView: View {
     let baseURL: URL
     let agentID: String
-    let title: String
-    @StateObject private var events = CanvasEventBridge()
+    @ObservedObject var events: CanvasEventBridge
+    let initialItemID: Int?
     @Environment(\.dismiss) private var dismiss
+    @State private var path: [Int]
+
+    init(baseURL: URL, agentID: String, events: CanvasEventBridge, initialItemID: Int?) {
+        self.baseURL = baseURL
+        self.agentID = agentID
+        self.events = events
+        self.initialItemID = initialItemID
+        _path = State(initialValue: initialItemID.map { [$0] } ?? [])
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                if !events.tabs.isEmpty { Section("Open") { rows(events.tabs) } }
+                if !events.closedTabs.isEmpty { Section("Recently closed") { rows(events.closedTabs) } }
+            }
+            .overlay { if events.tabs.isEmpty && events.closedTabs.isEmpty { ContentUnavailableView("Canvas is empty", systemImage: "rectangle.on.rectangle") } }
+            .navigationTitle("Canvas")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .navigationDestination(for: Int.self) { itemID in
+                AgentCanvasPage(baseURL: baseURL, agentID: agentID, events: events, itemID: itemID) { dismiss() }
+            }
+        }
+    }
+
+    private func rows(_ tabs: [CanvasTab]) -> some View {
+        ForEach(tabs) { tab in
+            NavigationLink(value: tab.id) { Label(tab.title, systemImage: tab.icon).lineLimit(2) }
+        }
+    }
+}
+
+private struct AgentCanvasPage: View {
+    let baseURL: URL
+    let agentID: String
+    @ObservedObject var events: CanvasEventBridge
+    let itemID: Int
+    let onDone: () -> Void
+    @State private var isReady = false
+    @State private var failed = false
     @State private var isLoading = true
     @State private var canGoBack = false
     @State private var canGoForward = false
     @State private var command: WebNavigationCommand?
 
+    private var title: String { (events.tabs + events.closedTabs).first { $0.id == itemID }?.title ?? "Canvas" }
 
     var body: some View {
-        NavigationStack {
-            AgentCanvasWebView(baseURL: baseURL, agentID: agentID, revision: events.revision, command: $command, isLoading: $isLoading, canGoBack: $canGoBack, canGoForward: $canGoForward)
-                .navigationTitle("Canvas · \(title)")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        Button { command = .init(action: .back) } label: { Image(systemName: "chevron.backward") }.disabled(!canGoBack)
-                        Button { command = .init(action: .forward) } label: { Image(systemName: "chevron.forward") }.disabled(!canGoForward)
-                        Spacer()
-                        if isLoading { ProgressView().controlSize(.small) }
-                        Button { command = .init(action: .reload) } label: { Image(systemName: "arrow.clockwise") }
-                    }
-                }
+        Group {
+            if failed {
+                ContentUnavailableView("Page unavailable", systemImage: "rectangle.on.rectangle.slash", description: Text("It was removed from the Canvas or the server did not answer."))
+            } else if isReady {
+                AgentCanvasWebView(baseURL: baseURL, agentID: agentID, revision: events.revision, itemID: events.opensTabsByID ? itemID : nil, command: $command, isLoading: $isLoading, canGoBack: $canGoBack, canGoForward: $canGoForward)
+                    .ignoresSafeArea(edges: .bottom)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
-        .task { events.start(baseURL: baseURL, agentID: agentID) }
-        .onDisappear { events.stop() }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if isReady && isLoading { ProgressView().controlSize(.small) }
+                else if isReady { Button { command = .init(action: .reload) } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reload") }
+                Button("Done", action: onDone)
+            }
+        }
+        .task {
+            guard !isReady else { return }
+            if await events.open(itemID, sharing: false, baseURL: baseURL, agentID: agentID) { isReady = true } else { failed = true }
+        }
     }
 }
 

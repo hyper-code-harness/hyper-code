@@ -5,13 +5,16 @@
  * active tab's kind, args and state — when it is unchanged a page keeps its live body (the framed file keeps
  * its scroll and unsaved edits) and swaps just the strip.
  * @param opts.agentId Agent whose canvas to fingerprint.
+ * @param opts.itemId Fingerprint the panel as drawn for this open tab instead of the shared active one.
  */
 export default async function (ctx: Context, _session: Session | null, opts: {
     /** Agent whose canvas to fingerprint. */
     agentId: string;
+    /** Fingerprint the panel as drawn for this open tab instead of the shared active one. */
+    itemId?: number;
 }): Promise<{ panel: string; body: string; activeItemId: number | null; tabs: number[] }> {
     const [items, closed] = await Promise.all([ctx.fns.canvas.list({ agentId: opts.agentId }), ctx.fns.canvas.list({ agentId: opts.agentId, closed: true, limit: 50 })]);
-    const active = items.find(i => i.active) ?? null;
+    const active = items.find(i => opts.itemId === undefined ? i.active : i.id === opts.itemId) ?? null;
     const hash = (value: unknown) => Bun.hash(JSON.stringify(value)).toString(36);
     // A live-state kind gets its state posted in, so a state change must not replace its body.
     const live = !!active && !!((ctx.state as any).canvas?.kinds?.[active.kind] as types.canvas.Registered | undefined)?.liveState;

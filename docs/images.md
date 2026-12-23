@@ -20,9 +20,14 @@ Files people attach to a chat are stored by `blobs.put` in `~/.hyper/blobs`, one
 ## What the model gets
 
 A new image ref is marked `view: "described"`. Instead of the image, `attachments.resolveContent` sends
-`images.describe`: the name, the path, the size, what opening it costs, and a 400 px thumbnail. After the last image
-of a message comes the list of things the agent can do. The rule is the same for one image and for twenty. An image
-that already fits into 400 px is shown in full, without the list.
+`images.describe`: the name, the size, the path and a 400 px thumbnail. Nothing else: no prices, no list of ways to
+open it. The rule is the same for one image and for twenty. An image that already fits into 400 px is sent as it is.
+In a chat that works on another machine the path is marked `(host: local)`.
+
+Why so little: on 2026-12-23 six models (Opus 5.6, Sonnet 5.6, Haiku 4.5, Astra 6.3, Luna, Kimi k3) read rows of a
+2600×1700 table and compared two pictures with this text, with a line about the thumbnail, and with prices plus a
+hint about `size`, `crop` and `images.ask`. The longer texts gave no more right answers. How to open an image is in
+the description of `read`.
 
 The description depends only on the stored file, so its bytes are the same in every request and the prompt cache
 holds. An image that cannot be decoded is marked `view: "file"` and only its path is sent. Refs written before the mark existed are still sent whole for the same reason. The person's feed is unchanged:
@@ -38,9 +43,7 @@ it shows the full image.
 | `images.ask({ images, question, withChat: true })` | one request with this chat in front; returns text |
 
 `read` returns a caption with the original size and the scale, so the agent can turn what it sees into a crop.
-Only the ways that work are offered: `attachments.resolveContent` takes `ways` (`read`, `ask`, `withChat`). A Cursor chat
-gets no `withChat`, because every Cursor request is a new session without a cache. `llm.streamCursor` sends the newest
-ten images beside its text prompt and numbers them in the text.
+`llm.streamCursor` sends the newest ten images beside its text prompt and numbers them in the text.
 
 An opened image stays in the chat and is sent with every later request; an answer from `images.ask` is only text.
 `withChat` always runs on the chat's own model: another model would have to read the whole history without the cache.
@@ -50,8 +53,8 @@ calling tool stops the request.
 
 ## Cost
 
-`images.tokens` follows Claude's rule: one token per 28×28 px patch, at most 4784 for an image. 1200×750 is about
-1160 tokens, 2000×1250 about 3240. The same rule is used by `compaction.estimateTokens`.
+`compaction.estimateTokens` follows Claude's rule: one token per 28×28 px patch, at most 4784 for an image. 1200×750 is about
+1160 tokens, 2000×1250 about 3240.
 
 ## Files
 
@@ -63,4 +66,3 @@ calling tool stops the request.
 | `src/images/describe.ts`, `thumb.ts` | description and thumbnail |
 | `src/images/view.ts`, `crop.ts` | whole, smaller copy or part, with a caption |
 | `src/images/ask.ts` | separate request, alone or with the chat |
-| `src/images/tokens.ts` | price of a size |

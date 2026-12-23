@@ -2,7 +2,7 @@
  * Estimates the token size of transcript messages, counting images by provider rules instead of base64 length
  *
  * Text and tool calls are chars/4. An image part (image, image_url, input_image) counts by 28×28 px patches when
- * its size is known, at most 4784 (images.tokens has the same rule); unknown size counts 1600. Base64 payloads never count as
+ * its size is known, at most 4784; unknown size counts 1600. Base64 payloads never count as
  * text — counted as text, one screenshot looked like 150–330K tokens. Use wherever the context size is estimated
  * (auto-compaction, compaction, self-compaction); the provider's own usage is authoritative when present.
  * @param opts.messages Messages with string or part-array content and optional tool_calls.

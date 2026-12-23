@@ -67,26 +67,18 @@ test("a crop can be given in pixels of the thumbnail or of any smaller copy", as
     await expect(c.fns.images.view({ path, crop: { x: 0, y: 0, width: 5, height: 5, of: 0 } })).rejects.toThrow("crop.of");
 });
 
-test("only the ways that work for the model are offered", async () => {
+test("a chat on another machine is told that the image is local", async () => {
     const agent = await c.fns.agent.start({ model: "mock:test" });
     const [up] = await c.fns.attachments.saveUploads({ agentId: agent.id, files: [new File([await picture(900, 600)], "a.png", { type: "image/png" })] });
     await c.fns.attachments.commitUploads({ agentId: agent.id, messageIdx: 0, uploads: [up] });
-    const offered = async (ways?: string[]) => {
-        const [sent] = await c.fns.attachments.resolveContent({ messages: [{ role: "user", content: [up.ref] }], ways });
-        const text = sent.content.slice(2).map((p: any) => p.text).join("");
-        return [text.includes("read({"), text.includes("images.ask({ images: [{ path"), text.includes("withChat: true")];
+    const told = async (workspaceHost: string | null) => {
+        const chat = Object.create(c);
+        chat.session = { agent: { ...agent, workspaceHost } };
+        const [sent] = await chat.fns.attachments.resolveContent({ messages: [{ role: "user", content: [up.ref] }] });
+        return sent.content[0].text.split("\n")[1];
     };
-    expect(await offered()).toEqual([true, true, true]);
-    expect(await offered(["read", "ask"])).toEqual([true, true, false]);
-    expect(await offered([])).toEqual([false, false, false]);
-    // A Cursor chat gets the short list through the real request builder.
-    await c.fns.session.appendMessage({ id: agent.id, message: { role: "user", content: [{ type: "text", text: "look" }, up.ref] } });
-    await c.fns.session.syncAgentState({ agent });
-    const listed = async () => JSON.stringify((await c.fns.agent.buildLlmRequest({ agent })).messages).includes("withChat: true");
-    expect(await listed()).toBe(true);
-    const real = c.state.registry.llm.resolveEndpoint;
-    c.state.registry.llm.resolveEndpoint = async (...a: any[]) => ({ ...await real(...a), api: "cursor" });
-    expect(await listed()).toBe(false);
+    expect(await told(null)).toBe(`Path: ${up.pending.storagePath}`);
+    expect(await told("dojo")).toBe(`Path: ${up.pending.storagePath} (host: local)`);
 });
 
 test("images.ask without a model leaves a chat model that cannot take images for one that can", async () => {
@@ -112,11 +104,9 @@ test("an attached image reaches the model as a description and a thumbnail, the 
     await c.fns.attachments.commitUploads({ agentId: agent.id, messageIdx: 0, uploads: [up] });
     const messages = [{ role: "user", content: [{ type: "text", text: "what is wrong here?" }, up.ref] }];
     const [sent] = await c.fns.attachments.resolveContent({ messages });
-    expect(sent.content.map((p: any) => p.type)).toEqual(["text", "text", "image", "text"]);
+    expect(sent.content.map((p: any) => p.type)).toEqual(["text", "text", "image"]);
     expect(sent.content[1].text).toContain("[Image 1] schema.png · 1500×1000");
     expect(sent.content[1].text).toContain(`Path: ${up.pending.storagePath}`);
-    expect(sent.content[1].text).toContain("size 1200 ≈ 1247 tokens");
-    expect(sent.content[3].text).toContain("read({ host: \"local\", path, crop: { x, y, width, height, of: 400 }");
     const thumb = await new Image(Buffer.from(sent.content[2].data, "base64")).metadata();
     expect([thumb.width, thumb.height]).toEqual([400, 267]);
     expect(await c.fns.attachments.resolveContent({ messages })).toEqual([sent]);
@@ -126,13 +116,12 @@ test("an attached image reaches the model as a description and a thumbnail, the 
     expect(before.content).toEqual([{ type: "image", data: Buffer.from(await file.arrayBuffer()).toString("base64"), mimeType: "image/png" }]);
 });
 
-test("a small image is shown in full, without the list of ways to open it", async () => {
+test("a small image is sent as it is, not as a thumbnail", async () => {
     const agent = await c.fns.agent.start({ model: "mock:test" });
     const [up] = await c.fns.attachments.saveUploads({ agentId: agent.id, files: [new File([await picture(120, 80)], "icon.png", { type: "image/png" })] });
     await c.fns.attachments.commitUploads({ agentId: agent.id, messageIdx: 0, uploads: [up] });
     const [sent] = await c.fns.attachments.resolveContent({ messages: [{ role: "user", content: [up.ref] }] });
     expect(sent.content.map((p: any) => p.type)).toEqual(["text", "image"]);
-    expect(sent.content[0].text).toContain("Shown below in full.");
 });
 
 test("images.ask sends the images to one request on the chosen model, with no fallback", async () => {

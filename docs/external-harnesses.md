@@ -111,7 +111,7 @@ Equivalent roots reached through symlinks are deduplicated. A typical mounted na
 
 ## Security model
 
-Hyper uses two separate bearer tokens stored with mode `0600` in the runtime directory:
+Hyper uses two separate bearer tokens stored with mode `0600` in the runtime directory. They are minted at start and do not expire in practice (100 years), so a long-running Hyper stays reachable:
 
 ```text
 .runtime/external-token       capability discovery and declared tools

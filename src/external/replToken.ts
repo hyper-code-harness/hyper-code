@@ -10,7 +10,7 @@ export default async function (
 ): Promise<string> {
     const state = ((ctx.state as any).external ??= {});
         if (state.replToken) return state.replToken;
-        state.replToken = await ctx.fns.procs.auth.sign({ sub: "external-repl", name: "external-repl", kind: "external-repl", days: 7 });
+        state.replToken = await ctx.fns.procs.auth.sign({ sub: "external-repl", name: "external-repl", kind: "external-repl", days: 36500 });
         const file = `${ctx.fns.procs.project.runtimeDir({})}/external-repl-token`;
         await Bun.write(file, state.replToken);
         const { chmod } = await import("node:fs/promises");

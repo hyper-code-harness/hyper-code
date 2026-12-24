@@ -1,7 +1,7 @@
 /**
  * Refreshes cached subscription quota for one or all configured LLM accounts
  *
- * Fetch live quota windows and read-only reset availability from provider-specific subscription usage endpoints for Codex, Claude and xAI/SuperGrok, then persist them through llm.recordUsage. Claude reset grants come from its CLI usage query and OAuth beta header; unavailable counts are not zero. No reset is redeemed. Managed Claude OAuth always uses api.anthropic.com and rejects redirects. Use before rendering /llms or the sidebar; requests are cached briefly and individual account failures are returned without failing the whole refresh. Claude Code may retry one rejected 401 bearer with a different refreshed token; managed OAuth, 403 and network failures do not use that recovery.
+ * Fetch live quota windows and read-only reset availability from provider-specific subscription usage endpoints for Codex, Claude, Google AI Ultra and xAI/SuperGrok, then persist them through llm.recordUsage. Claude reset grants come from its CLI usage query and OAuth beta header; unavailable counts are not zero. No reset is redeemed. Managed Claude OAuth always uses api.anthropic.com and rejects redirects. Use before rendering /llms or the sidebar; requests are cached briefly and individual account failures are returned without failing the whole refresh. Claude Code may retry one rejected 401 bearer with a different refreshed token; managed OAuth, 403 and network failures do not use that recovery.
  * @param opts.provider Only refresh this provider.
  * @param opts.account Only refresh this credential account.
  * @param opts.maxAgeMs Reuse a recent successful refresh for this many milliseconds. @default 60000 @minimum 0 @maximum 3600000
@@ -38,12 +38,13 @@ export default async function (
     const results = await Promise.all(accounts.map(async (item: any) => {
         const provider = String(item.provider);
         const account = String(item.account || "default");
-        if (!["codex", "claude-code", "anthropic-oauth", "xai"].includes(provider)) return { provider, account, status: "unsupported" as const, error: null };
+        if (!["codex", "claude-code", "anthropic-oauth", "xai", "google-ultra"].includes(provider)) return { provider, account, status: "unsupported" as const, error: null };
         const cacheKey = `llm:usage-refresh:${provider}:${account}`;
         const cached = ((await ctx.fns.procs.db.select({ sql: "SELECT value FROM kv WHERE key = ?", params: [cacheKey] })) as any[])[0];
         if (cached && now - Number(cached.value ?? 0) < maxAgeMs) return { provider, account, status: "cached" as const, error: null };
         try {
             if (provider === "codex") await refreshCodex(ctx, account, timeoutMs, now);
+            else if (provider === "google-ultra") await refreshGoogleUltra(ctx, account, timeoutMs, now);
             else if (provider === "xai") await refreshXai(ctx, account, timeoutMs, now);
             else await refreshClaude(ctx, provider as "claude-code" | "anthropic-oauth", account, timeoutMs, now);
             await ctx.fns.llm.accountAuthHealth({ action: "clear", provider, account });
@@ -65,6 +66,27 @@ export default async function (
     }));
     return results;
     
+    async function refreshGoogleUltra(ctx: Context, account: string, timeoutMs: number, now: number): Promise<void> {
+        const token = await ctx.fns.llm.getGoogleUltraOAuthToken({ account });
+        const res = await ctx.fns.llm.connectFetch({
+            url: "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota",
+            ms: timeoutMs,
+            init: { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs), headers: { authorization: `Bearer ${token}`, accept: "application/json" } },
+        });
+        if (!res.ok) {
+            await res.body?.cancel().catch(() => undefined);
+            if (res.status === 401) await ctx.fns.llm.accountAuthHealth({ action: "mark", provider: "google-ultra", account });
+            throw new Error(`Google AI Ultra usage: HTTP ${res.status}`);
+        }
+        const data = await res.json() as { remainingPercentage?: number; resetTime?: string };
+        // All models draw from one monthly allowance. An absent meter is not zero.
+        const remaining = data?.remainingPercentage;
+        if (typeof remaining !== "number" || !Number.isFinite(remaining) || remaining < 0 || remaining > 100) throw new Error("Invalid Google AI Ultra remaining percentage");
+        const reset = Date.parse(data.resetTime ?? "");
+        await ctx.fns.llm.recordUsage({ provider: "google-ultra", account, now, authoritative: true, planType: "Ultra",
+            rateLimits: { primary: { used_percent: 100 - remaining, window_minutes: 43200, resets_at: Number.isFinite(reset) ? reset / 1000 : null } } });
+    }
+
     async function refreshCodex(ctx: Context, account: string, timeoutMs: number, now: number): Promise<void> {
         const token = await ctx.fns.llm.refreshCodex({ account });
         if (!token) throw new Error("credential is unavailable");

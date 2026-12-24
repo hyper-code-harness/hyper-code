@@ -9,6 +9,27 @@ function jwt(payload: any): string {
 }
 
 describe("llm.refreshUsage", () => {
+    test("Google Ultra shares one monthly window, including zero remaining, and caches the read", async () => {
+        const ctx: any = await mkTestCtx();
+        const provider = "google-ultra", account = "work";
+        const resetsAt = NOW + 86400000;
+        let reads = 0;
+        ctx.state.registry.llm.getGoogleUltraOAuthToken = async (_c: any, _s: any, o: any) => `test-${o.account}`;
+        ctx.state.registry.llm.connectFetch = async (_c: any, _s: any, o: any) => {
+            expect(o.url).toBe("https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota");
+            expect(o.init).toMatchObject({ method: "GET", redirect: "error", headers: { authorization: "Bearer test-work" } });
+            return Response.json({ remainingPercentage: [25, 0, undefined][reads++], resetTime: new Date(resetsAt).toISOString() });
+        };
+        const opts = { accounts: [{ provider, account }], now: NOW };
+        const read = async () => (await ctx.fns.llm.usageOverview({ now: NOW })).find((a: any) => a.provider === provider);
+        await ctx.fns.llm.refreshUsage(opts);
+        expect(await read()).toMatchObject({ usedPercent: 75, resetsAt });
+        expect((await ctx.fns.llm.refreshUsage(opts))[0].status).toBe("cached");
+        await ctx.fns.llm.refreshUsage({ ...opts, maxAgeMs: 0 });
+        expect(await read()).toMatchObject({ usedPercent: 100, resetsAt });
+        expect((await ctx.fns.llm.refreshUsage({ ...opts, maxAgeMs: 0 }))[0].status).toBe("failed");
+        expect(reads).toBe(3);
+    });
     test("fetches Codex /wham/usage and persists both quota windows", async () => {
         const ctx: any = await mkTestCtx();
         ctx.state.registry.llm.refreshCodex = async () => jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" } });

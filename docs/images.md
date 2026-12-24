@@ -136,16 +136,46 @@ lost the prompt cache, and the open tool call it ran inside reached the model as
 
 ## Moving old pictures
 
-A Hyper updated from a version before 2026-12-24 still has the pictures of old tool calls inside its messages. It works
-with them as they are; moving them makes the database and its backups smaller. Nothing is moved by itself:
+A Hyper updated from a version before 2026-12-24 still has the pictures of old tool calls inside its messages, as
+base64. It works with them as they are; moving them to files makes the database, its backups and the memory of open
+chats smaller. Nothing is moved by itself. No restart is needed, and chats keep working during the move.
 
-1. Set up a backup of `~/.hyper/blobs` first. After the move the pictures are only there; the database backups keep the
-   old copies only as long as those backups live.
-2. Start: `bun script/repl.ts 'ctx.fns.attachments.moveAllInlineImages({})'`. It answers at once and works in the
-   background; the same call again shows the progress and then the result: `moved`, `busy` (chats that were at work,
-   call again later), `kept` (with the reason) and `files` (every picture file compared with its hash).
-3. Optional, to give the space back to the disk: `VACUUM (FULL, ANALYZE) public.messages` from `psql`. The table is
-   locked meanwhile and all chats wait: 21 s for 765 thousand messages on a Mac Studio, 4.3 GB became 1.4 GB. A plain
-   `VACUUM` locks nothing, but only makes the space free for new messages.
+1. **Back up `~/.hyper/blobs`.** After the move the pictures are only there; database backups keep the old copies only
+   as long as those backups live.
+2. **Start the move.** It answers at once and works in the background, archived chats first:
 
-A restart in the middle loses nothing: a message is changed only after its file was read back equal. Call it again.
+   ```bash
+   bun script/repl.ts 'ctx.fns.attachments.moveAllInlineImages({})'
+   ```
+
+3. **Look at the progress and the result.** `start: false` only reports; without it a call after the end starts a new
+   move, which is harmless and finds only what is left:
+
+   ```bash
+   bun script/repl.ts 'ctx.fns.attachments.moveAllInlineImages({ start: false })'
+   ```
+
+   | Field | Good result | Otherwise |
+   |---|---|---|
+   | `state` | `done` | `failed`: read `error`, fix the cause, start again |
+   | `files` | `missing: 0, wrong: 0` | a picture file is gone or damaged: restore `~/.hyper/blobs` from its backup |
+   | `busy` | empty | these chats were at work every time: start again later |
+   | `kept` | empty | these messages were left as they were, `why` says the reason |
+   | `failed` | empty | these chats threw an error; the move stops after five |
+
+4. **Give the space back to the disk (optional).** The table file does not shrink by itself. In `psql`:
+
+   ```sql
+   VACUUM (FULL, ANALYZE) public.messages;
+   ```
+
+   The table is locked meanwhile and all chats wait, so do it when agents are idle; it also needs free disk space for a
+   new copy of the table. A plain `VACUUM` locks nothing, but only makes the space free for new messages. If `psql`
+   answers `invalid URI query parameter: "path"`, the `DATABASE_URL` points at a socket: pass `PGHOST` (the folder of
+   the socket), `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` instead of the URL.
+
+A message is changed only after its file was written, read back and found equal, so a restart in the middle loses
+nothing. The report lives in memory: after a restart it is empty, start the move again and it goes on with what is left.
+
+For scale, on a Mac Studio with 765 thousand messages: 4260 messages with pictures moved, 1.2 GB of files, `VACUUM FULL`
+took 21 s, and the table went from 4.3 GB to 1.4 GB.

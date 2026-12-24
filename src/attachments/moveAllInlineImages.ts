@@ -2,7 +2,8 @@
  * Moves the pictures of all chats from the messages table to files in the background, and reports how far it is
  *
  * Use once on a Hyper that was updated from a version keeping tool pictures as base64 in its messages. The first call
- * starts the move inside the server and returns at once; every later call returns the progress, then the result.
+ * starts the move inside the server and returns at once; a call while it runs returns the progress. Read the result
+ * with start: false: without it a call after the end starts a new move, which finds only what is left.
  * Archived chats go first; a chat at work is tried again after a pause. Each message is moved by
  * attachments.moveInlineImages, which changes it only after the file was read back equal, so an interrupted move
  * loses nothing: after a restart call it again and it goes on with what is left. At the end every tool picture is

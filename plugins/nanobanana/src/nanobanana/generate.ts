@@ -72,7 +72,7 @@ export default async function (ctx: Context, session: Session | null, opts: {
   const dot = requested.lastIndexOf(".");
   const base = dot > requested.lastIndexOf("/") ? requested.slice(0, dot) : requested;
   const fallbackExt = dot > requested.lastIndexOf("/") ? requested.slice(dot) : ".png";
-  const keep = !opts.out && !!session?.agent?.id;
+  const keep = !opts.out && !!(session?.agent?.id ?? session?.agentId);
   if (!keep) await ctx.fns.files.mkdir({ path: requested.slice(0, requested.lastIndexOf("/")) });
   const files: string[] = [];
   const text: string[] = [];

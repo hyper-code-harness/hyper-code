@@ -12,7 +12,7 @@ await ctx.fns.hyperchats.peers({});                                         // e
 await ctx.fns.hyperchats.chats({ peer: "zlata", query: "мульт" });          // chats by title
 await ctx.fns.hyperchats.search({ peer: "zlata", query: "морж" });          // messages and files, all chats of one Hyper
 await ctx.fns.hyperchats.searchAll({ query: "морж" });                      // every Hyper you can enter, merged
-await ctx.fns.hyperchats.file({ peer: "zlata", chat: "aw", id: hit.file.id }); // download a file → local path
+await ctx.fns.hyperchats.file({ peer: "zlata", chat: "aw", id: hit.file.id }); // download a file → local path, kept with your chat
 await ctx.fns.hyperchats.read({ peer: "zlata", chat: "aw" });               // newest page; after/before/around cursors
 const s = await ctx.fns.hyperchats.send({ peer: "zlata", chat: "aw", text: "…", key: "stable-key", files: ["/abs/report.pdf"] });
 await ctx.fns.hyperchats.newChat({ peer: "zlata", title: "…", text: "…" }); // new chat, first message

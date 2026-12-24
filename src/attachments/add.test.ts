@@ -5,18 +5,21 @@ import { mkTestCtx } from "../_testCtx.entry";
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 let c: any, agent: any, asAgent: any;
 beforeEach(async () => {
-    c = await mkTestCtx({ env: { PROCS_PLUGINS: "./plugins" } });
+    c = await mkTestCtx();
     agent = await c.fns.agent.start({ model: "mock:test", title: "made files" });
     asAgent = Object.create(c);
     asAgent.session = { agent };
 });
 const rows = () => c.fns.procs.db.select({ sql: "SELECT * FROM attachments WHERE agent_id = ?", params: [agent.id] });
+const keptDir = () => join(c.env.HYPER_HOME, "blobs", `${agent.id}-made-files/`);
+// Plugins are optional and not mounted in a fast test: the real function is put into the registry by hand.
+const plugin = async (path: string) => (await import(`../../plugins/${path}`)).default;
 
 test("a file given by the agent stays in the chat's folder, is served and is shown by its markdown", async () => {
     const source = join(c.env.HYPER_HOME, "report.csv");
     await Bun.write(source, "a,b\n1,2\n");
     const kept = await asAgent.fns.attachments.add({ path: source });
-    expect(kept.path).toStartWith(join(c.env.HYPER_HOME, "blobs", `${agent.id}-made-files/`));
+    expect(kept.path).toStartWith(keptDir());
     expect(kept.markdown).toBe(`[report.csv](/attachments/${agent.id}/${kept.id})`);
     await Bun.file(source).delete();
     const served = await c.fns.attachments.response({ id: kept.id, agentId: agent.id });
@@ -32,6 +35,9 @@ test("the same file twice is one record; another chat cannot open it", async () 
     const a = await asAgent.fns.attachments.add({ bytes: png, name: "shot.png" });
     const b = await asAgent.fns.attachments.add({ bytes: png, name: "shot.png" });
     expect(b).toEqual(a);
+    const source = join(c.env.HYPER_HOME, "shot.png");
+    await Bun.write(source, png);
+    expect(await asAgent.fns.attachments.add({ path: source })).toEqual(a);
     expect(await rows()).toHaveLength(1);
     const other = await c.fns.agent.start({ model: "mock:test", title: "other" });
     expect((await c.fns.attachments.response({ id: a.id, agentId: other.id })).status).toBe(404);
@@ -49,29 +55,44 @@ test("wrong calls say what is missing and store nothing", async () => {
     await expect(asAgent.fns.attachments.add({ bytes: png })).rejects.toThrow("need a name");
     await expect(asAgent.fns.attachments.add({ path: "/no/such/file.png" })).rejects.toThrow("no such file");
     await expect(c.fns.attachments.add({ bytes: png, name: "a.png" })).rejects.toThrow("agentId is required");
+    // Bytes that went through JSON (a background eval) are a plain object, not the file.
+    await expect(asAgent.fns.attachments.add({ bytes: JSON.parse(JSON.stringify(new Uint8Array(png))), name: "a.png" })).rejects.toThrow("pass path");
     expect(await rows()).toHaveLength(0);
 });
 
+test("a folder is not a file to keep", async () => {
+    await expect(asAgent.fns.attachments.add({ path: c.env.HYPER_HOME })).rejects.toThrow("not a file");
+    expect(await rows()).toHaveLength(0);
+});
+
+test("a file cannot be kept for a chat that does not exist", async () => {
+    await expect(c.fns.attachments.add({ bytes: png, name: "a.png", agentId: "nosuch" })).rejects.toThrow("no such chat: nosuch");
+    expect((await c.fns.procs.db.select({ sql: "SELECT id FROM attachments", params: [] })).length).toBe(0);
+    expect(await Bun.file(join(c.env.HYPER_HOME, "blobs", "nosuch")).exists()).toBe(false);
+});
+
+test("a call that knows only the agent's id (a background eval) keeps the file in that chat", async () => {
+    const byId = Object.create(c);
+    byId.session = { kind: "agent", agentId: agent.id };
+    expect((await byId.fns.attachments.add({ bytes: png, name: "shot.png" })).path).toStartWith(keptDir());
+});
+
 test("a browser screenshot without a destination is kept with the chat; with one it goes there", async () => {
-    c.state.registry.cdp.send = async () => ({ data: png.toString("base64") });
-    const kept = await asAgent.fns.browser.screenshot({});
-    expect(kept).toStartWith(join(c.env.HYPER_HOME, "blobs", `${agent.id}-made-files/`));
+    c.state.registry.cdp = { send: async () => ({ data: png.toString("base64") }) };
+    c.state.registry.browser = { screenshot: await plugin("browser/src/browser/screenshot.ts") };
+    expect(await asAgent.fns.browser.screenshot({})).toStartWith(keptDir());
     const wanted = join(c.env.HYPER_HOME, "mine.png");
     expect(await asAgent.fns.browser.screenshot({ path: wanted })).toBe(wanted);
     expect(await rows()).toHaveLength(1);
 });
 
 test("generated images without a destination are kept with the chat", async () => {
-    // The plugin is optional and not mounted here: its real function is put into the registry by hand.
-    c.state.registry.nanobanana = {
-        generate: (await import("../../plugins/nanobanana/src/nanobanana/generate.ts")).default,
-        project: async () => "p", accessToken: async () => "t",
-    };
+    c.state.registry.nanobanana = { generate: await plugin("nanobanana/src/nanobanana/generate.ts"), project: async () => "p", accessToken: async () => "t" };
     const real = globalThis.fetch;
     globalThis.fetch = (async () => Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: png.toString("base64") } }] } }] })) as any;
     try {
         const made = await asAgent.fns.nanobanana.generate({ prompt: "a dot" });
         expect(made.files).toHaveLength(1);
-        expect(made.files[0]).toStartWith(join(c.env.HYPER_HOME, "blobs", `${agent.id}-made-files/`));
+        expect(made.files[0]).toStartWith(keptDir());
     } finally { globalThis.fetch = real; }
 });

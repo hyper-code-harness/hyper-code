@@ -61,6 +61,9 @@ An opened image stays in the chat and is sent with every later request; an answe
 in `attachments` has kind `made` and no message index. The same content under the same name is one file per chat; the
 limit is 500 MB. The model does not see the file by this call, it opens `path` with `read`.
 
+A file given by `path` is copied and hashed as a stream, so its size does not land in the server's memory; `bytes`
+that went through JSON (a background eval) are refused, pass `path` there. The chat must exist.
+
 `browser.screenshot`, desktop pictures, `nanobanana.generate` and `hyperchats.file` keep their files this way when
 they run in a chat and no destination was given; an explicit destination is respected. Only raster images, PDF, audio
 and video open in the browser; HTML, SVG and everything else is downloaded, because it could run a script as the

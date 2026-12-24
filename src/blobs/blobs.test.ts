@@ -93,3 +93,16 @@ test("a blob key cannot lead out of the blob folder", async () => {
     const [sent] = await ctx.fns.attachments.resolveContent({ messages: [{ role: "user", content: [{ type: "document_ref", attachmentId: "bad", fileName: "p", mimeType: "text/plain", size: 1 }] }] });
     expect(sent.content[0].text).toBe("[Attachment unavailable: p]");
 });
+
+test("a file given by path is copied, not read into memory by the caller, and the original stays", async () => {
+    const ctx: any = await mkTestCtx();
+    const source = join(ctx.env.HYPER_HOME, "big.bin");
+    await Bun.write(source, "hello");
+    const a = await ctx.fns.blobs.put({ path: source, name: "big.bin", now });
+    expect(a).toMatchObject({ key: `shared/2026-12-23-1435-big-${a.hash.slice(0, 8)}.bin`, size: 5 });
+    expect(a.hash).toBe((await ctx.fns.blobs.put({ bytes, name: "big.bin", now })).hash);
+    expect(await Bun.file(a.path).text()).toBe("hello");
+    expect(await Bun.file(source).text()).toBe("hello");
+    await expect(ctx.fns.blobs.put({ path: ctx.env.HYPER_HOME, name: "x" })).rejects.toThrow("not a file");
+    await expect(ctx.fns.blobs.put({ name: "x" })).rejects.toThrow("either bytes or path");
+});

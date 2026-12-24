@@ -5,8 +5,9 @@
  * `next` until it is null. A message is changed only after its new content, read back from the disk through
  * attachments.resolveContent, equals the old one, so every later request to the model stays the same and its prompt
  * cache holds. The update applies only if the row still holds what was read. Pictures that cannot be kept as files
- * stay inline. A chat that runs, is queued or is being compacted is left alone (`busy`). The chat's update time does
- * not change.
+ * stay inline. A chat that runs, is queued or is being compacted is left alone (`busy`); the queue does not count for
+ * an archived chat, the worker never starts it. The chat's update time does not change. For all chats at once use
+ * attachments.moveAllInlineImages.
  * @param opts.agentId Chat whose messages are moved.
  * @param opts.after Look only at messages above this index. @default -1
  * @param opts.limit How many messages with pictures to look at in this call. @default 10 @minimum 1 @maximum 100
@@ -24,7 +25,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     const limit = Math.max(1, Math.min(100, Math.floor(opts.limit ?? 10)));
     const result = { busy: false, moved: 0, kept: [] as Array<{ idx: number; why: string }>, freedChars: 0, next: null as number | null };
     const isBusy = async () => !(await ctx.fns.procs.db.select({
-        sql: `SELECT 1 FROM agents a WHERE a.id = ? AND a.run_state = 'idle' AND a.next_run_at IS NULL
+        sql: `SELECT 1 FROM agents a WHERE a.id = ? AND a.run_state = 'idle' AND (a.next_run_at IS NULL OR a.archived_at IS NOT NULL)
               AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.agent_id = a.id AND j.runner IN ('compaction', 'sleep') AND j.status = 'running')`,
         params: [opts.agentId],
     })).length;

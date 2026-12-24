@@ -19,6 +19,8 @@ Files people attach to a chat are stored by `blobs.put` in `~/.hyper/blobs`, one
 - Rows from before 2026-12-24 have no key and are opened by the absolute `storage_path` they were stored at
   (`.runtime/uploads/blobs`). They are not rewritten.
 - The database backup does not contain this folder.
+- Pictures from tool results are stored the same way (`attachments.keepToolImages`). Before 2026-12-24 they lay as
+  base64 inside the messages; see "Moving old pictures" below.
 - Tests write under their own `HYPER_HOME`, never into the checkout.
 
 ## What the model gets
@@ -94,3 +96,19 @@ lost the prompt cache, and the open tool call it ran inside reached the model as
 | `src/images/orientation.ts` | how a JPEG says it must be turned |
 | `src/llm/limitImages.ts`, `fitImages.ts` | how many images a request carries; each one within the provider's size |
 | `src/images/ask.ts` | separate request about images, without the chat |
+
+## Moving old pictures
+
+A Hyper updated from a version before 2026-12-24 still has the pictures of old tool calls inside its messages. It works
+with them as they are; moving them makes the database and its backups smaller. Nothing is moved by itself:
+
+1. Set up a backup of `~/.hyper/blobs` first. After the move the pictures are only there; the database backups keep the
+   old copies only as long as those backups live.
+2. Start: `bun script/repl.ts 'ctx.fns.attachments.moveAllInlineImages({})'`. It answers at once and works in the
+   background; the same call again shows the progress and then the result: `moved`, `busy` (chats that were at work,
+   call again later), `kept` (with the reason) and `files` (every picture file compared with its hash).
+3. Optional, to give the space back to the disk: `VACUUM (FULL, ANALYZE) public.messages` from `psql`. The table is
+   locked meanwhile and all chats wait: 21 s for 765 thousand messages on a Mac Studio, 4.3 GB became 1.4 GB. A plain
+   `VACUUM` locks nothing, but only makes the space free for new messages.
+
+A restart in the middle loses nothing: a message is changed only after its file was read back equal. Call it again.

@@ -4,7 +4,7 @@ Generate and edit marketing images with Gemini Nano Banana 2.1 through Vertex AI
 
 ## Use it
 
-- Generate: `nanobanana.generate({ prompt: "...", out: "artifacts/ad.png" })`
+- Generate: `nanobanana.generate({ prompt: "..." })` keeps the images with the chat; `out: "artifacts/ad.png"` writes them to the project
 - Edit: pass one or more local reference images in `images`. Describe the exact change and what must remain unchanged.
 - Choose `aspectRatio` for the placement and `resolution` for cost/quality. Default is 1K.
 - The function returns paths and actual response metadata; it never returns large base64 payloads.

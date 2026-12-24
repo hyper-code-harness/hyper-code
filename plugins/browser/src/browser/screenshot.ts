@@ -1,7 +1,9 @@
 import { resolve } from "node:path";
 
 /**
- * Captures a screenshot of the current page.
+ * Captures a screenshot of the current page and returns the path of the file.
+ *
+ * Without path the file is kept in the chat's blob folder (attachments.add).
  */
 export default async function (
     ctx: Context,
@@ -9,7 +11,7 @@ export default async function (
     opts: {
         /** Logical browser session name. */
         session?: string;
-        /** Destination file path. */
+        /** Destination file path; omit to keep the file with the chat. */
         path?: string;
         /** Whether to capture the entire scrollable page. */
         fullPage?: boolean;
@@ -21,8 +23,11 @@ export default async function (
         params: { format: "png", captureBeyondViewport: opts.fullPage === true },
     });
     if (!result?.data) throw new Error("screenshot: Chrome returned no image data");
+    const bytes = Buffer.from(result.data, "base64");
+    // No destination: the screenshot belongs to the chat and stays in its blob folder.
+    if (!opts.path && session?.agent?.id) return (await ctx.fns.attachments.add({ bytes, name: "browser-screenshot.png" })).path;
     const base = session?.agent?.workspaceDir || process.cwd();
-    const path = opts.path ? resolve(base, opts.path) : resolve(base, `.hyper/browser-${Date.now()}.png`);
-    await Bun.write(path, Buffer.from(result.data, "base64"));
+    const path = resolve(base, opts.path || `.hyper/browser-${Date.now()}.png`);
+    await Bun.write(path, bytes);
     return path;
 }

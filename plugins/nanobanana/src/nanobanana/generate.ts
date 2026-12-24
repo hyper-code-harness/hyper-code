@@ -7,10 +7,10 @@ const MIME: Record<string, string> = {
  * Use reference images for product, character, layout, or iterative edits; the
  * generated binary data is written to disk rather than returned through chat.
  */
-export default async function (ctx: Context, _session: Session | null, opts: {
+export default async function (ctx: Context, session: Session | null, opts: {
   /** Detailed generation or editing instruction, including exact copy and constraints. */
   prompt: string;
-  /** Output file path; multiple images get -2, -3 suffixes. @default "artifacts/nano-banana.png" */
+  /** Output file path; multiple images get -2, -3 suffixes. Omit to keep the images with the chat (attachments.add). */
   out?: string;
   /** Local reference images to include before the prompt. @maximum 14 */
   images?: string[];
@@ -72,7 +72,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
   const dot = requested.lastIndexOf(".");
   const base = dot > requested.lastIndexOf("/") ? requested.slice(0, dot) : requested;
   const fallbackExt = dot > requested.lastIndexOf("/") ? requested.slice(dot) : ".png";
-  await ctx.fns.files.mkdir({ path: requested.slice(0, requested.lastIndexOf("/")) });
+  const keep = !opts.out && !!session?.agent?.id;
+  if (!keep) await ctx.fns.files.mkdir({ path: requested.slice(0, requested.lastIndexOf("/")) });
   const files: string[] = [];
   const text: string[] = [];
   let imageNo = 0;
@@ -86,6 +87,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     seen.add(digest);
     imageNo++;
     const ext = part.inlineData?.mimeType === "image/jpeg" ? ".jpg" : part.inlineData?.mimeType === "image/webp" ? ".webp" : fallbackExt;
+    if (keep) { files.push((await ctx.fns.attachments.add({ bytes: Buffer.from(data, "base64"), name: `nano-banana${ext}` })).path); continue; }
     const path = `${base}${imageNo === 1 ? "" : `-${imageNo}`}${ext}`;
     await Bun.write(path, Buffer.from(data, "base64"));
     files.push(path);

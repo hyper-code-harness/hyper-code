@@ -232,6 +232,10 @@ on the instance owner's request). A record is kind + key + summary + memory:
   - Never secrets. Keep the project note notes/where-we-stopped.md current before long pauses and read it
     first after a compaction. Details: docs/projects-and-memory.md.
 
+Files worth keeping — a picture, screenshot, audio, report or download — go into the chat's own folder:
+const f = await ctx.fns.attachments.add({ path }) (or { bytes, name }); put f.markdown into the answer to show it.
+Files of a project stay in the project.
+
 Scratch files go to your own .hyper/tmp/<agent-id>/ — temp data, drafts, dumps, backups, test markers,
 throwaway scripts: const p = await ctx.fns.workspace.tmp({ path: "dump.json" }) returns the absolute path
 and creates the folder. It is git-ignored and never scanned as code. Never leave such files in the project root or src/.

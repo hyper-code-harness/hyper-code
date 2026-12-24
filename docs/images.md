@@ -54,6 +54,18 @@ also when it is opened whole or already fits the thumbnail: the sizes in the cap
 
 An opened image stays in the chat and is sent with every later request; an answer from `images.ask` is only text.
 
+## Files an agent makes
+
+`attachments.add({ path })` or `attachments.add({ bytes, name })` keeps a file in the chat's blob folder and returns
+`{ id, path, url, markdown, name, mimeType, size }`. `markdown` in the answer shows a picture or links a file. The row
+in `attachments` has kind `made` and no message index. The same content under the same name is one file per chat; the
+limit is 500 MB. The model does not see the file by this call, it opens `path` with `read`.
+
+`browser.screenshot`, desktop pictures, `nanobanana.generate` and `hyperchats.file` keep their files this way when
+they run in a chat and no destination was given; an explicit destination is respected. Only raster images, PDF, audio
+and video open in the browser; HTML, SVG and everything else is downloaded, because it could run a script as the
+signed-in person.
+
 ## Images a tool returned
 
 `read` of a picture, a screenshot, an `eval` that returns an image: `agent.run` hands the parts of every tool result

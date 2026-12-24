@@ -11,6 +11,7 @@
  * @param opts.tool Name of the tool; it starts the file name.
  * @param opts.source Path or name of what the tool looked at, for a readable file name.
  * @param opts.content Content parts the tool returned.
+ * @param opts.now Time that names the file, in epoch milliseconds; an older message keeps its own date. Defaults to now.
  */
 export default async function (ctx: Context, _session: Session | null, opts: {
     /** Chat the tool ran in. */
@@ -23,6 +24,8 @@ export default async function (ctx: Context, _session: Session | null, opts: {
     source?: string;
     /** Content parts the tool returned. */
     content: types.tools.Content[];
+    /** Time that names the file, in epoch milliseconds; defaults to now. */
+    now?: number;
 }): Promise<types.tools.Content[]> {
     const { basename, extname } = await import("node:path");
     const { createHash } = await import("node:crypto");
@@ -42,7 +45,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
             const known = await ctx.fns.procs.db.select({ sql: "SELECT blob_key FROM attachments WHERE agent_id = ? AND blob_hash = ? AND blob_key IS NOT NULL LIMIT 1", params: [opts.agentId, hash] }) as any[];
             let blobKey = known[0]?.blob_key ? String(known[0].blob_key) : "";
             let storagePath = blobKey ? await ctx.fns.blobs.path({ key: blobKey }).catch(() => "") : "";
-            if (!storagePath || !await Bun.file(storagePath).exists()) ({ key: blobKey, path: storagePath } = await ctx.fns.blobs.put({ bytes, name: fileName, ext, agentId: opts.agentId }));
+            if (!storagePath || !await Bun.file(storagePath).exists()) ({ key: blobKey, path: storagePath } = await ctx.fns.blobs.put({ bytes, name: fileName, ext, agentId: opts.agentId, now: opts.now }));
             const ref: types.tools.Content = {
                 type: "image_ref", attachmentId: crypto.randomUUID(), fileName, mimeType: part.mimeType, size: bytes.length,
                 ...(Number(part.width) > 0 && Number(part.height) > 0 ? { width: Number(part.width), height: Number(part.height) } : {}), view: "shown",

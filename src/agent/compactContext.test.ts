@@ -39,6 +39,19 @@ describe("agent.compactContext", () => {
     expect(await ctx.fns.agent.team({ agent })).toHaveLength(0);
   });
 
+  test("an image kept as a file is left out of the summary request, like an inline one", async () => {
+    const ctx = await mkTestCtx();
+    const agent = await seeded(ctx);
+    const parts = [{ type: "text", text: "caption" }, { type: "image_ref", attachmentId: "ref-1", fileName: "read-shot.png", mimeType: "image/png", size: 10, view: "shown" }];
+    await ctx.fns.procs.db.run({ sql: "UPDATE messages SET content = ? WHERE agent_id = ? AND idx = 0", params: [JSON.stringify(parts), agent.id] });
+    let sent = "";
+    ctx.state.registry.llm.call = (_ctx: any, _session: any, opts: any) => { sent = JSON.stringify(opts); return { text: "summary", finishReason: "stop", usage: {}, raw: {} }; };
+    expect((await ctx.fns.agent.compactContext({ agent })).status).toBe("compacted");
+    expect(sent).toContain("caption");
+    expect(sent).toContain("[image omitted]");
+    expect(sent).not.toContain("ref-1");
+  });
+
   test("a running turn compacts itself with its run token; any other token is refused", async () => {
     const ctx = await mkTestCtx();
     const agent = await seeded(ctx);

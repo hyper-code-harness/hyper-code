@@ -8,6 +8,8 @@ export type Adapter = (opts: {
     sessionId: string | null;
     workspace: string;
     model: string;
+    /** Account of the provider, "default" when the model names none. */
+    account: string;
     prompt: string;
     /** Pictures the prompt refers to as [image 1], [image 2], … in this order; data is base64. */
     images?: Array<{ data: string; mimeType: string }>;
@@ -17,5 +19,6 @@ export type Adapter = (opts: {
     signal: AbortSignal;
     /** Awaited with the session id BEFORE the prompt is sent, so a crash cannot lose what was sent where. */
     onSession: (id: string) => Promise<void>;
-    emit: (event: types.harness.AgentEvent) => Promise<void>;
+    /** For a result: the text as the chat keeps it, a long one shortened with a reference to the whole. */
+    emit: (event: types.harness.AgentEvent) => Promise<string | void>;
 }) => Promise<{ text: string; usage: Record<string, number> | null }>;

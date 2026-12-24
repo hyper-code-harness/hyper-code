@@ -263,6 +263,17 @@ describe("harness.turn", () => {
         expect(c.runs[0]!.prompt).not.toContain("/blobs/x.png");
     });
 
+    test("a picture a tool returned before the switch to this agent is still available", async () => {
+        let readable: string[] | undefined;
+        const c = await chat([async o => { readable = o.readable; return await says("ok")(o); }]);
+        await c.ctx.fns.session.appendMessage({ id: c.agent.id, message: { role: "assistant", content: "", tool_calls: [{ id: "t1", name: "read", args: { path: "p.png" } }] } });
+        const { idx } = await c.ctx.fns.session.appendMessage({ id: c.agent.id, message: { role: "tool", tool_call_id: "t1", content: [{ type: "image_ref", attachmentId: "T1", fileName: "p.png", view: "shown" }] } });
+        await c.ctx.fns.procs.db.run({ sql: UPLOAD, params: ["T1", c.agent.id, idx] });
+        await c.say("what was in the picture?");
+        expect(readable).toEqual(["/blobs/p.png"]);
+        expect(c.runs[0]!.prompt).not.toContain("[attachment unavailable]");
+    });
+
     test("a fork opens files of the messages it inherited, not those its parent got after the fork point", async () => {
         const seenFiles: string[][] = [];
         const look = async (o: Run) => { seenFiles.push(o.readable ?? []); return await says("ok")(o); };

@@ -154,9 +154,9 @@ const PROVIDERS: Record<string, ProviderConfig> = {
     cursor: {
         // Cursor subscription through the official @cursor/sdk local runtime.
         // Not an HTTP endpoint at all: the SDK speaks its own protocol from
-        // inside this process, so the URL is informational and streamCursor
-        // ignores it. See src/llm/streamCursor.ts.
-        api: "cursor",
+        // inside this process, so the URL is informational. harness.turn runs
+        // it as a whole agent, see src/harness/cursor.ts.
+        api: "harness",
         kind: "subscription",
         resolveBaseUrl: () => "https://api.cursor.com",
         resolveApiKey: declaredSecret('cursorApiKey'),

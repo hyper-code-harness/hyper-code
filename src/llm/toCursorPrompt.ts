@@ -52,7 +52,7 @@ export default function (
     return out.join("\n\n");
 }
 
-// Content is a string or an array of parts. streamCursor sends images beside the
+// Content is a string or an array of parts. harness.turn sends images beside the
 // prompt and puts their numbers here; one that still arrives is named, not dropped silently.
 function asText(content: any): string {
     if (typeof content === "string") return content;

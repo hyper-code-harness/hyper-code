@@ -4,5 +4,5 @@ export type HyperTool = {
     description: string;
     input_schema: Record<string, any>;
     /** `signal` lets an adapter end a call nobody waits for any more; Stop ends it in any case. */
-    call: (args: any, signal?: AbortSignal) => Promise<{ output: string; isError: boolean }>;
+    call: (args: any, signal?: AbortSignal) => Promise<{ output: string; isError: boolean; /** Pictures the tool returned, for an adapter that can pass them on. */ content?: types.tools.Content[]; inlineLimit?: number }>;
 };

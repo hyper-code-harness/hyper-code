@@ -2,4 +2,4 @@
 export type AgentEvent =
     | { type: "text" | "thinking"; delta: string }
     | { type: "action"; id: string; name: string; args: any }
-    | { type: "result"; id: string; output: string; isError: boolean };
+    | { type: "result"; id: string; output: string; isError: boolean; inlineLimit?: number };

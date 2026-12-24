@@ -22,6 +22,10 @@ const NOT_SHOWN = "Hyper went down before your last answer reached the person. I
 /** Goal checks that end the work: nothing for the agent to answer. */
 const GOAL_CLOSED = /^Goal (achieved|check limit reached):/;
 const MAX_IMAGES = 10;
+/** Agents without tools of their own: they get every Hyper tool of the chat and the ordinary Hyper prompt. */
+const FULL = new Set(["cursor"]);
+/** Its HTML is published by agent.run, which does not see the calls of a foreign loop. */
+const NOT_OFFERED = "respondHtml";
 const INTERRUPTED = "Your previous turn was stopped before it finished. Check what is already done before acting and do not repeat actions blindly. The messages below may include ones you have already seen.";
 
 /**
@@ -77,13 +81,14 @@ type Reply = { text: string; thinking: string; finishReason: string; usage: Reco
 
 async function runTurn(ctx: Context, opts: { agent: types.agent.Agent; signal?: AbortSignal; onEvent?: (ev: any) => void }): Promise<Reply> {
     const { agent } = opts;
-    const { provider, modelId } = await ctx.fns.llm.resolveEndpoint({ model: agent.model });
-    const adapter = ({ agy: ctx.fns.harness.agy } as Record<string, types.harness.Adapter | undefined>)[provider];
+    const { provider, modelId, account } = await ctx.fns.llm.resolveEndpoint({ model: agent.model });
+    const adapter = ({ agy: ctx.fns.harness.agy, cursor: ctx.fns.harness.cursor } as Record<string, types.harness.Adapter | undefined>)[provider];
     if (!adapter) throw new Error(`no harness adapter for ${provider}`);
-    if ((agent as any).workspaceHost) throw fatal(provider, `${provider} works only in a local folder for now`);
+    const full = FULL.has(provider);
+    if ((agent as any).workspaceHost && !full) throw fatal(provider, `${provider} works only in a local folder for now`);
     const workspace = String((agent as any).workspaceDir || process.cwd());
 
-    const offered = offeredTools(ctx, agent);
+    const offered = full ? allTools(ctx, agent) : offeredTools(ctx, agent);
     const instructions = await chatInstructions(ctx, agent);
     const rows = await ctx.fns.session.getMessages({ id: agent.id });
     const lastIdx = Number(rows.at(-1)?.idx ?? -1);
@@ -93,9 +98,9 @@ async function runTurn(ctx: Context, opts: { agent: types.agent.Agent; signal?: 
     const viewHash = (upTo: number) => hashOf([agent.model, workspace, instructions, offered.map(t => t.name), cuts, ancestors, inherited.map(seen), rows.filter(m => Number(m.idx) <= upTo).map(seen)]);
     const sentIdx = Number(last?.sent_idx ?? -1);
     const stored = typeof last?.answer === "string" ? JSON.parse(last.answer) : last?.answer;
-    const said = rows.filter(m => m.role === "user" && m.message_type !== "world_state"); // that one describes tools this agent does not have
+    const said = rows.filter(m => m.role === "user" && (full || m.message_type !== "world_state")); // that one describes tools agy does not have
     const fresh = said.filter(m => Number(m.idx) > sentIdx);
-    const asked = fresh.some(m => m.message_type !== "status_line" && !(m.message_type === "goal_feedback" && GOAL_CLOSED.test(plain(m.content))));
+    const asked = fresh.some(m => m.message_type !== "status_line" && m.message_type !== "world_state" && !(m.message_type === "goal_feedback" && GOAL_CLOSED.test(plain(m.content))));
     /** What the session said last, as the chat shows it now: missing after a crash or when the person deleted it. */
     const shownAnswer = rows.find(m => Number(m.idx) > sentIdx && m.role === "assistant" && !m.tool_calls?.length);
     // The raw text: getMessages turns an answer like "[]" into an array.
@@ -132,8 +137,9 @@ async function runTurn(ctx: Context, opts: { agent: types.agent.Agent; signal?: 
     };
     const restarted = async () => {
         const projection = await ctx.fns.agent.contextProjection({ agentId: agent.id, model: agent.model, sleepContext: agent.sleepContext });
-        const { messages } = ctx.fns.session.repairToolPairs({ messages: upTo(projection.messages, lastIdx).filter((m: any) => m.message_type !== "world_state") });
-        const system = intro(offered.map(t => t.name)) + (instructions ? `\n\nInstructions of this chat, follow them:\n${instructions}\n` : "") + (last?.open ? `\n${INTERRUPTED}` : "") + (messages.some((m: any) => m.role === "assistant") ? "\nActions shown in the history below are already done." : "");
+        const { messages } = ctx.fns.session.repairToolPairs({ messages: upTo(projection.messages, lastIdx).filter((m: any) => full || m.message_type !== "world_state") });
+        const system = (full ? `${await ctx.fns.agent.fullSystemPrompt({ agent })}\n\n${NOT_OFFERED} is not available here: answer with ordinary text.\n`
+            : intro(offered.map(t => t.name)) + (instructions ? `\n\nInstructions of this chat, follow them:\n${instructions}\n` : "")) + (last?.open ? `\n${INTERRUPTED}` : "") + (messages.some((m: any) => m.role === "assistant") ? "\nActions shown in the history below are already done." : "");
         const { messages: shown, images } = await withImages(ctx, messages, files);
         return { prompt: ctx.fns.llm.toCursorPrompt({ system, messages: shown }), images };
     };
@@ -143,7 +149,9 @@ async function runTurn(ctx: Context, opts: { agent: types.agent.Agent; signal?: 
     const expire = (why: string) => () => { limit = why; stop.abort(new Error(why)); };
     const total = setTimeout(expire(`${provider} worked longer than ${TURN_LIMIT_MS / 60_000} minutes and was stopped`), TURN_LIMIT_MS);
     let silence: ReturnType<typeof setTimeout> | undefined;
-    const heard = () => { clearTimeout(silence); silence = setTimeout(expire(`${provider} was silent for ${SILENCE_LIMIT_MS / 60_000} minutes and was stopped`), SILENCE_LIMIT_MS); };
+    /** Our own tools may work long without a word; that is not the silence of the agent. */
+    let working = 0;
+    const heard = () => { clearTimeout(silence); if (!working) silence = setTimeout(expire(`${provider} was silent for ${SILENCE_LIMIT_MS / 60_000} minutes and was stopped`), SILENCE_LIMIT_MS); };
     const signal = opts.signal ? AbortSignal.any([opts.signal, stop.signal]) : stop.signal;
 
     let sent = false;
@@ -166,9 +174,10 @@ async function runTurn(ctx: Context, opts: { agent: types.agent.Agent; signal?: 
             const action = open.get(ev.id);
             if (!action) return;
             open.delete(ev.id);
-            const { content, result_ref } = await ctx.fns.agent.stashResult({ agent, output: ev.output, kind: action.name });
+            const { content, result_ref } = await ctx.fns.agent.stashResult({ agent, output: ev.output, kind: action.name, inlineLimit: ev.inlineLimit });
             await ctx.fns.session.updateMessageContent({ id: agent.id, idx: action.resultIdx, content, result_ref });
             await ctx.fns.session.appendToolCallEvent({ id: agent.id, payload: { name: action.name, args: action.args, result: content, result_ref, isError: ev.isError, messageIdx: action.callIdx } });
+            return content;
         }
     };
     /** Actions of this turn as the chat keeps them, to notice later that the person changed them. */
@@ -176,8 +185,12 @@ async function runTurn(ctx: Context, opts: { agent: types.agent.Agent; signal?: 
     const run = async (sessionId: string | null) => {
         const { prompt, images } = sessionId ? await continued() : await restarted();
         return await adapter({
-            sessionId, workspace, model: modelId, prompt, images, readable: [...files.values()], signal, emit,
-            tools: offered.map(t => ({ ...t, call: (args: any, ended?: AbortSignal) => t.call(args, ended ? AbortSignal.any([signal, ended]) : signal) })),
+            sessionId, workspace, model: modelId, account, prompt, images, readable: [...files.values()], signal, emit,
+            tools: offered.map(t => ({ ...t, call: async (args: any, ended?: AbortSignal) => {
+                working++; heard();
+                try { return await t.call(args, ended ? AbortSignal.any([signal, ended]) : signal); }
+                finally { working--; heard(); }
+            } })),
             onSession: async (id) => {
                 await ctx.fns.procs.db.run({
                     sql: `INSERT INTO harness_sessions (agent_id, adapter, session_id, sent_idx, view_hash, open, answer, updated_at) VALUES (?, ?, ?, ?, ?, true, ?::jsonb, ?)
@@ -262,12 +275,12 @@ async function ownersOf(ctx: Context, id: string): Promise<string[]> {
 const isFileRef = (p: any) => p?.type === "image_ref" || p?.type === "document_ref";
 
 /**
- * Files this chat may open, by attachment id: each was uploaded with a message the chat sees. Typed text can look like
+ * Files this chat may open, by attachment id: each came with a message the chat sees, from the person or from a tool. Typed text can look like
  * a reference, so the upload must belong to the very message that names it.
  */
 async function attachedFiles(ctx: Context, messages: Array<{ owner: string; m: any }>): Promise<Map<string, string>> {
     const key = (owner: string, idx: unknown, id: unknown) => JSON.stringify([owner, Number(idx), String(id)]);
-    const refs = messages.flatMap(({ owner, m }) => m.role === "user" && Array.isArray(m.content)
+    const refs = messages.flatMap(({ owner, m }) => (m.role === "user" || m.role === "tool") && Array.isArray(m.content)
         ? m.content.filter(isFileRef).map((p: any) => ({ id: String(p.attachmentId), key: key(owner, m.idx, p.attachmentId) })) : []);
     if (!refs.length) return new Map();
     const ids = [...new Set(refs.map(r => r.id))], named = new Set(refs.map(r => r.key));
@@ -341,6 +354,20 @@ function offeredTools(ctx: Context, agent: types.agent.Agent) {
             if (t.name === "eval") return await ctx.fns.harness.runEval({ agent, args, signal });
             const r = await ctx.fns.tools.call({ name: t.name, args, agent });
             return { output: r.output, isError: r.isError };
+        },
+    }));
+}
+
+/** Every tool of the chat, run exactly as agent.run runs it. The end of the turn ends the calls still going. */
+function allTools(ctx: Context, agent: types.agent.Agent) {
+    return ctx.fns.tools.schemas({ api: "anthropic", only: agent.tools }).filter((t: any) => t.name !== NOT_OFFERED).map((t: any) => ({
+        name: String(t.name), description: String(t.description), input_schema: t.input_schema,
+        call: async (args: any, signal: AbortSignal) => {
+            signal.throwIfAborted();
+            const end = () => { for (const run of ctx.fns.tools.runs({ agentId: agent.id })) ctx.fns.tools.abortRun({ id: run.id }); };
+            signal.addEventListener("abort", end, { once: true });
+            try { return await ctx.fns.tools.call({ name: t.name, args, agent }); }
+            finally { signal.removeEventListener("abort", end); }
         },
     }));
 }

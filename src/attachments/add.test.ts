@@ -12,6 +12,7 @@ beforeEach(async () => {
 });
 const rows = () => c.fns.procs.db.select({ sql: "SELECT * FROM attachments WHERE agent_id = ?", params: [agent.id] });
 const keptDir = () => join(c.env.HYPER_HOME, "blobs", `${agent.id}-made-files/`);
+const tempDir = () => join(c.env.HYPER_HOME, "tmp", "blobs", `${agent.id}-made-files/`);
 // Plugins are optional and not mounted in a fast test: the real function is put into the registry by hand.
 const plugin = async (path: string) => (await import(`../../plugins/${path}`)).default;
 
@@ -62,6 +63,7 @@ test("wrong calls say what is missing and store nothing", async () => {
 
 test("a folder is not a file to keep", async () => {
     await expect(asAgent.fns.attachments.add({ path: c.env.HYPER_HOME })).rejects.toThrow("not a file");
+    await expect(asAgent.fns.attachments.add({ path: c.env.HYPER_HOME, temp: true })).rejects.toThrow("not a file");
     expect(await rows()).toHaveLength(0);
 });
 
@@ -77,13 +79,42 @@ test("a call that knows only the agent's id (a background eval) keeps the file i
     expect((await byId.fns.attachments.add({ bytes: png, name: "shot.png" })).path).toStartWith(keptDir());
 });
 
-test("a browser screenshot without a destination is kept with the chat; with one it goes there", async () => {
+test("a temporary file has a path but no record and no link; given again without temp it is kept", async () => {
+    const shot = await asAgent.fns.attachments.add({ bytes: png, name: "shot.png", temp: true });
+    expect(shot).toEqual({ path: shot.path, name: "shot.png", mimeType: "image/png", size: png.length, temp: true });
+    expect(shot.path).toStartWith(tempDir());
+    expect(new Uint8Array(await Bun.file(shot.path).arrayBuffer())).toEqual(new Uint8Array(png));
+    expect(await rows()).toHaveLength(0);
+    const kept = await asAgent.fns.attachments.add({ path: shot.path, name: "shot.png" });
+    expect(kept.path).toStartWith(keptDir());
+    expect(kept.markdown).toBe(`![shot.png](${kept.url})`);
+    expect(await rows()).toHaveLength(1);
+    // Outside a chat a temporary file still has a place; a kept one does not.
+    expect((await c.fns.attachments.add({ bytes: png, name: "shot.png", temp: true })).path).toStartWith(join(c.env.HYPER_HOME, "tmp", "blobs", "shared/"));
+});
+
+test("a browser screenshot without a destination is temporary; with one it goes there", async () => {
     c.state.registry.cdp = { send: async () => ({ data: png.toString("base64") }) };
     c.state.registry.browser = { screenshot: await plugin("browser/src/browser/screenshot.ts") };
-    expect(await asAgent.fns.browser.screenshot({})).toStartWith(keptDir());
+    expect(await asAgent.fns.browser.screenshot({})).toStartWith(tempDir());
+    expect(await c.fns.browser.screenshot({})).toStartWith(join(c.env.HYPER_HOME, "tmp", "blobs", "shared/"));
     const wanted = join(c.env.HYPER_HOME, "mine.png");
     expect(await asAgent.fns.browser.screenshot({ path: wanted })).toBe(wanted);
-    expect(await rows()).toHaveLength(1);
+    expect(await rows()).toHaveLength(0);
+});
+
+test("a picture of the desktop is temporary", async () => {
+    c.state.registry.desktop = { call: await plugin("desktop/src/desktop/call.ts") };
+    const pool: Map<string, any> = ((globalThis as any).__desktopCuaPool ??= new Map());
+    const host = `test-${crypto.randomUUID()}`;
+    // A connection that is already open: no cua-driver is started.
+    pool.set(host, { dead: false, ready: Promise.resolve(), pending: new Map(), idleMs: 0, send: async () => ({ content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] }) });
+    try {
+        const seen = await asAgent.fns.desktop.call({ host, tool: "screenshot" });
+        expect(seen.images).toHaveLength(1);
+        expect(seen.images[0]).toStartWith(tempDir());
+        expect(await rows()).toHaveLength(0);
+    } finally { pool.delete(host); }
 });
 
 test("generated images without a destination are kept with the chat", async () => {

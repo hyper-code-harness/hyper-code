@@ -7,11 +7,15 @@
  * a stored key never goes stale. A file is never replaced: if the name is taken by other bytes, the new file gets the
  * whole hash in its name. There is deliberately no function that deletes blobs. A file given by `path` is copied
  * and hashed as a stream, so its size does not land in memory.
+ *
+ * With `temp` the file goes to the temporary folder instead (blobs.tempRoot, same naming) and is deleted a week
+ * later by blobs.sweepTemp, which this call starts at most once in six hours. Such a file has no key: use its path.
  * @param opts.bytes File content; or pass path.
  * @param opts.path Local file to copy, instead of bytes; the original is not touched.
  * @param opts.name Original file name; its extension is kept unless ext is given. @default file
  * @param opts.ext Extension without the dot when the content says more than the name (a PNG called photo.jpg).
  * @param opts.agentId Agent the file belongs to; without it the file goes to the folder `shared`.
+ * @param opts.temp Store as a temporary file that is deleted a week later; the returned key is empty. @default false
  * @param opts.now Time of storing in epoch milliseconds, for tests.
  */
 export default async function (
@@ -28,6 +32,8 @@ export default async function (
         ext?: string;
         /** Agent the file belongs to; without it the file goes to the folder `shared`. */
         agentId?: string;
+        /** Store as a temporary file that is deleted a week later; the returned key is empty. @default false */
+        temp?: boolean;
         /** Time of storing in epoch milliseconds, for tests. */
         now?: number;
     },
@@ -36,7 +42,15 @@ export default async function (
     const { join } = await import("node:path");
     if ((opts.bytes === undefined) === (opts.path === undefined)) throw new Error("blobs.put: pass either bytes or path");
     if (opts.path !== undefined && !(await stat(opts.path)).isFile()) throw new Error("blobs.put: not a file");
-    const root = join(await ctx.fns.memory.home({}), "blobs");
+    const root = opts.temp ? await ctx.fns.blobs.tempRoot({}) : join(await ctx.fns.memory.home({}), "blobs");
+    if (opts.temp) {
+        const state: { sweptAt?: number } = ((ctx.state as any).blobs ??= {});
+        if (Date.now() - (state.sweptAt ?? 0) > 6 * 3600_000) {
+            state.sweptAt = Date.now();
+            // A failed cleanup must not cost the caller its file; the next one tries again.
+            await ctx.fns.blobs.sweepTemp({}).catch((error: any) => ctx.fns.procs.log.warn({ event: "blobs.sweep-failed", msg: String(error?.message ?? error).slice(0, 200) }));
+        }
+    }
     const [, stem = "", tail = ""] = /^(.*?)(?:\.([A-Za-z0-9]{1,10}))?$/s.exec(String(opts.name ?? "")) ?? [];
     const wanted = String(opts.ext ?? tail).toLowerCase();
     const ext = /^[a-z0-9]{1,10}$/.test(wanted) ? wanted : "bin";
@@ -60,9 +74,9 @@ export default async function (
         // Written beside and linked: the final name appears with the whole file or not at all, and link never replaces.
         for (const key of [`${base}-${hash.slice(0, 8)}.${ext}`, `${base}-${hash}.${ext}`]) {
             const path = join(root, key);
-            try { await link(temp, path); return { hash, key, path, size }; }
+            try { await link(temp, path); return { hash, key: opts.temp ? "" : key, path, size }; }
             catch (error: any) { if (error?.code !== "EEXIST") throw error; }
-            if (await sha256(path) === hash) return { hash, key, path, size };
+            if (await sha256(path) === hash) return { hash, key: opts.temp ? "" : key, path, size };
         }
         throw new Error("blobs.put: the stored file with this hash is damaged");
     } finally {

@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 /**
  * Captures a screenshot of the current page and returns the path of the file.
  *
- * Without path the file is kept in the chat's blob folder (attachments.add).
+ * Without path the file is temporary: it lies in the temporary blob folder and is deleted 7 days later. To keep
+ * it, pass the returned path to attachments.add({ path }).
  */
 export default async function (
     ctx: Context,
@@ -11,7 +12,7 @@ export default async function (
     opts: {
         /** Logical browser session name. */
         session?: string;
-        /** Destination file path; omit to keep the file with the chat. */
+        /** Destination file path; omit for a temporary file that is deleted 7 days later. */
         path?: string;
         /** Whether to capture the entire scrollable page. */
         fullPage?: boolean;
@@ -24,10 +25,9 @@ export default async function (
     });
     if (!result?.data) throw new Error("screenshot: Chrome returned no image data");
     const bytes = Buffer.from(result.data, "base64");
-    // No destination: the screenshot belongs to the chat and stays in its blob folder.
-    if (!opts.path && session?.agent?.id) return (await ctx.fns.attachments.add({ bytes, name: "browser-screenshot.png" })).path;
-    const base = session?.agent?.workspaceDir || process.cwd();
-    const path = resolve(base, opts.path || `.hyper/browser-${Date.now()}.png`);
+    // No destination: a screenshot is looked at and forgotten, so it is a temporary file — also outside a chat.
+    if (!opts.path) return (await ctx.fns.attachments.add({ bytes, name: "browser-screenshot.png", temp: true })).path;
+    const path = resolve(session?.agent?.workspaceDir || process.cwd(), opts.path);
     await Bun.write(path, bytes);
     return path;
 }

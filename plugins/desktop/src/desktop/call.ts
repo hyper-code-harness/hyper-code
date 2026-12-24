@@ -73,7 +73,7 @@ function connect(host: string, keepAwake: boolean, idleMs: number): Conn {
  */
 export default async function (
     ctx: Context,
-    session: Session | null,
+    _session: Session | null,
     opts: {
         /** Cua Driver tool name, e.g. get_window_state, click, type_text, hotkey. */
         tool: string;
@@ -118,11 +118,8 @@ export default async function (
         if (c.type !== "image" || !c.data) continue;
         const ext = c.mimeType?.includes("jpeg") ? "jpg" : "png";
         const bytes = Buffer.from(c.data, "base64");
-        // In a chat the picture stays in its blob folder; a call from outside a chat has nowhere to keep it.
-        if (session?.agent?.id) { images.push((await ctx.fns.attachments.add({ bytes, name: `desktop-${host}.${ext}` })).path); continue; }
-        const file = path.join(os.tmpdir(), `desktop-${host}-${Date.now()}-${images.length}.${ext}`);
-        await Bun.write(file, bytes);
-        images.push(file);
+        // A picture of the screen is looked at and forgotten: a temporary file, deleted 7 days later.
+        images.push((await ctx.fns.attachments.add({ bytes, name: `desktop-${host}.${ext}`, temp: true })).path);
     }
     const text = content.filter(c => c.type === "text").map(c => c.text ?? "").join("\n");
     const isError = !!result?.isError;

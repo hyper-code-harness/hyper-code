@@ -10,7 +10,7 @@ Backend: [Cua Driver](https://github.com/trycua/cua) — `/Applications/CuaDrive
 ## Loop: look → act → look
 
 1. `desktop.windows({ host })` / `desktop.apps({ host })` — what is open. `desktop.open({ host, app })` launches or un-hides a window (needed for minimized/hidden ones).
-2. `desktop.look({ host, app, ocr? , query? })` → `outline` (`[index] Role "label" [actions]`), `image` (read the path to see it), `ocr` lines with `x,y` in screenshot pixels.
+2. `desktop.look({ host, app, ocr? , query? })` → `outline` (`[index] Role "label" [actions]`), `image` (read the path to see it; a temporary file, deleted 7 days later — `attachments.add({ path })` keeps one), `ocr` lines with `x,y` in screenshot pixels.
 3. Act — each accepts **element** (index from the last look), **text** (label, resolved via Accessibility, then OCR) or **x/y** (screenshot pixels):
    - `desktop.click({ host, app, text: "Send" })` (button right, count 2, foreground for stubborn apps)
    - `desktop.type({ host, app, value, text?: "Message" })`, `desktop.key({ host, app, key: "return" | "cmd+k" })`

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readdir, rename } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, rename, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { mkTestCtx } from "../_testCtx.entry";
@@ -105,4 +105,70 @@ test("a file given by path is copied, not read into memory by the caller, and th
     expect(await Bun.file(source).text()).toBe("hello");
     await expect(ctx.fns.blobs.put({ path: ctx.env.HYPER_HOME, name: "x" })).rejects.toThrow("not a file");
     await expect(ctx.fns.blobs.put({ name: "x" })).rejects.toThrow("either bytes or path");
+});
+
+const week = 7 * 24 * 3600_000;
+const aged = async (path: string, ms: number) => { const at = new Date(Date.now() - ms); await utimes(path, at, at); };
+
+test("a temporary file lies in the test's own temporary folder, has no key, and a test without its own home gets none", async () => {
+    const ctx: any = await mkTestCtx();
+    const agent = await ctx.fns.agent.start({ model: "mock:test", title: "shots" });
+    const a = await ctx.fns.blobs.put({ bytes, name: "shot.png", agentId: agent.id, temp: true, now });
+    expect(a.key).toBe("");
+    expect(a.path).toBe(join(ctx.env.HYPER_HOME, "tmp", "blobs", `${agent.id}-shots`, `2026-12-23-1435-shot-${a.hash.slice(0, 8)}.png`));
+    expect(await readdir(join(ctx.env.HYPER_HOME, "blobs")).catch(() => [])).toEqual([]);
+    // The instance root of a test is the checkout the live server runs from: its .hyper/tmp/blobs must stay out of reach.
+    delete ctx.env.HYPER_HOME;
+    await expect(ctx.fns.blobs.tempRoot({})).rejects.toThrow("needs its own HYPER_HOME");
+    await expect(ctx.fns.blobs.sweepTemp({})).rejects.toThrow("needs its own HYPER_HOME");
+    await expect(ctx.fns.blobs.put({ bytes, name: "shot.png", temp: true })).rejects.toThrow("needs its own HYPER_HOME");
+});
+
+test("the cleanup deletes temporary files older than a week and nothing else", async () => {
+    const ctx: any = await mkTestCtx();
+    const home = ctx.env.HYPER_HOME, root = join(home, "tmp", "blobs");
+    expect(await ctx.fns.blobs.sweepTemp({})).toEqual({ root, removed: 0, bytes: 0, kept: 0 });
+    const put = (name: string, temp = true, text = name) => ctx.fns.blobs.put({ bytes: new TextEncoder().encode(text), name, agentId: "ab", temp });
+    const old = await put("old.png"), young = await put("young.png"), almost = await put("almost.png"), kept = await put("kept.png", false);
+    const dir = join(root, "ab");
+    // What must survive although it is old: a kept blob, a file with a name blobs.put does not give, a file one
+    // folder deeper, a file in another .hyper/tmp-like folder, and whatever a link points at.
+    const foreign = join(dir, "notes.txt"), deep = join(dir, "sub", old.path.split("/").pop()!), scratch = join(home, "tmp", "cbuy", "work.txt");
+    const outside = join(home, "outside"), target = join(outside, "2026-12-01-1200-target-01234567.png");
+    for (const path of [foreign, deep, scratch, target]) await Bun.write(path, "keep me");
+    await symlink(target, join(dir, "2026-12-01-1200-link-01234567.png"));
+    await symlink(outside, join(root, "linked"));
+    await mkdir(join(root, "empty"));
+    for (const path of [old.path, kept.path, foreign, deep, scratch, target, join(root, "empty")]) await aged(path, week + 60_000);
+    await aged(almost.path, week - 60_000);
+
+    expect(await ctx.fns.blobs.sweepTemp({})).toEqual({ root, removed: 1, bytes: 7, kept: 5 });
+    expect(await Bun.file(old.path).exists()).toBe(false);
+    for (const path of [young.path, almost.path, kept.path, foreign, deep, scratch, target]) expect(await Bun.file(path).exists()).toBe(true);
+    expect((await lstat(join(dir, "2026-12-01-1200-link-01234567.png"))).isSymbolicLink()).toBe(true);
+    expect((await readdir(root)).sort()).toEqual(["ab", "linked"]);
+});
+
+test("the cleanup refuses a temporary folder that is a link to somewhere else", async () => {
+    const ctx: any = await mkTestCtx();
+    const home = ctx.env.HYPER_HOME, elsewhere = join(home, "elsewhere", "ab"), victim = join(elsewhere, "2026-12-01-1200-victim-01234567.png");
+    await Bun.write(victim, "keep me");
+    await aged(victim, week + 60_000);
+    await mkdir(join(home, "tmp"), { recursive: true });
+    await symlink(join(home, "elsewhere"), join(home, "tmp", "blobs"));
+    await expect(ctx.fns.blobs.sweepTemp({})).rejects.toThrow("not a plain folder");
+    expect(await Bun.file(victim).exists()).toBe(true);
+});
+
+test("storing a temporary file starts the cleanup, at most once in six hours", async () => {
+    const ctx: any = await mkTestCtx();
+    const put = (name: string) => ctx.fns.blobs.put({ bytes, name, agentId: "ab", temp: true });
+    const first = await put("first.png");
+    await aged(first.path, week + 60_000);
+    const second = await put("second.png");
+    expect(await Bun.file(first.path).exists()).toBe(true);
+    ctx.state.blobs.sweptAt -= 6 * 3600_000 + 1;
+    await put("third.png");
+    expect(await Bun.file(first.path).exists()).toBe(false);
+    expect(await Bun.file(second.path).exists()).toBe(true);
 });

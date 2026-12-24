@@ -157,6 +157,8 @@ Use `browser.snapshot` as the observation primitive:
 - `a11y` returns the broader accessibility tree.
 - `sinceRevision` requests an explicit change summary against an earlier snapshot from the same session.
 
+`browser.screenshot({})` returns the path of a temporary PNG that is deleted 7 days later; `attachments.add({ path })` keeps one with the chat, `path` writes it where you say.
+
 Snapshot refs are scoped to one logical session and document revision. Capture a new interactive snapshot after navigation or when an action reports `STALE_REF`. Prefer refs when available; CSS and visible-text targets are strict fallbacks and fail on multiple visible matches instead of choosing the first.
 
 ## Choose the precise interaction

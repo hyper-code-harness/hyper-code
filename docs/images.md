@@ -64,10 +64,30 @@ limit is 500 MB. The model does not see the file by this call, it opens `path` w
 A file given by `path` is copied and hashed as a stream, so its size does not land in the server's memory; `bytes`
 that went through JSON (a background eval) are refused, pass `path` there. The chat must exist.
 
-`browser.screenshot`, desktop pictures, `nanobanana.generate` and `hyperchats.file` keep their files this way when
-they run in a chat and no destination was given; an explicit destination is respected. Only raster images, PDF, audio
-and video open in the browser; HTML, SVG and everything else is downloaded, because it could run a script as the
-signed-in person.
+`nanobanana.generate` and `hyperchats.file` keep their files this way when they run in a chat and no destination was
+given; an explicit destination is respected. Only raster images, PDF, audio and video open in the browser; HTML, SVG
+and everything else is downloaded, because it could run a script as the signed-in person.
+
+### Temporary files
+
+Not every file is worth keeping forever, and the agent decides which is which: `attachments.add({ ..., temp: true })`
+stores the file for 7 days and returns `{ path, name, mimeType, size, temp: true }`. There is no row in `attachments`
+and no link or markdown, because a link would die with the file. To keep such a file after all, give its path to
+`attachments.add` again without `temp`. `browser.screenshot` and the pictures of `desktop.*` are temporary; outside a
+chat they go to the folder `shared`.
+
+```
+<instance root>/.hyper/tmp/blobs/<agent id>-<chat title>/2026-12-24-1210-browser-screenshot-9f2c01ab.png
+```
+
+- The folder is `blobs.tempRoot`: beside the scratch folders of `workspace.tmp`, or `<HYPER_HOME>/tmp/blobs` when the
+  instance runs with its own `HYPER_HOME`. A test without its own `HYPER_HOME` gets an error instead of the folder of
+  the checkout, which the live server uses.
+- `blobs.sweepTemp` deletes what is older than 7 days by modification time. `blobs.put` starts it after a temporary
+  file, at most once in six hours; there is no timer.
+- It has no options — no folder, no age, no clock — so no call can do more than the server does by itself. It deletes
+  only plain files with a name `blobs.put` gives, lying directly in an agent's folder; it follows no link and enters no
+  deeper folder. Nothing in `~/.hyper/blobs` is ever deleted.
 
 ## Images a tool returned
 
@@ -101,7 +121,9 @@ lost the prompt cache, and the open tool call it ran inside reached the model as
 
 | File | Role |
 |---|---|
-| `src/blobs/put.ts` | stores a file under a readable name |
+| `src/blobs/put.ts` | stores a file under a readable name, kept or temporary |
+| `src/blobs/tempRoot.ts`, `sweepTemp.ts` | folder of temporary files; deletes those older than 7 days |
+| `src/attachments/add.ts` | a file an agent made: kept with a link, or temporary |
 | `src/blobs/path.ts`, `src/attachments/path.ts` | key or row → path on this machine |
 | `src/attachments/saveUploads.ts` | upload checks, blob, thumbnail, ref |
 | `src/attachments/resolveContent.ts` | refs → what the provider receives |

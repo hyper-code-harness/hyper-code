@@ -22,8 +22,8 @@ export default async function (
     const reasoningEffort = opts.reasoningEffort ?? opts.parent.reasoningEffort ?? "auto";
     if (typeof requestedModel !== "string" || !requestedModel.trim()) throw new Error("delegation: model must be a non-empty model route");
     const model = requestedModel.trim();
-    const allowed: types.llm.ReasoningEffort[] = ["auto", "off", "minimal", "low", "medium", "high", "xhigh"];
-    if (!allowed.includes(reasoningEffort)) throw new Error("delegation: invalid reasoningEffort; expected auto, off, minimal, low, medium, high or xhigh");
+    const allowed: types.llm.ReasoningEffort[] = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
+    if (!allowed.includes(reasoningEffort)) throw new Error("delegation: invalid reasoningEffort; expected auto, off, minimal, low, medium, high, xhigh or max");
     try {
         await ctx.fns.llm.resolveEndpoint({ model });
     } catch (cause) {

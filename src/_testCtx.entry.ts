@@ -52,6 +52,8 @@ export async function mkTestCtx(opts: { db?: string | false; env?: Record<string
         String(o?.code ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     reg.markdown.render = async (_c: any, _s: any, o: { source: string }) => o.source;
     reg.repl.eval = async (_c: any, _s: any, o: { code: string }) => (o.code === "2+2" ? 4 : "ok");
+    // Would ask Anthropic's Models API with the developer's own Claude login; null means the built-in level rules.
+    reg.llm.claudeModelCapabilities = async () => null;
 
     return ctx;
 }

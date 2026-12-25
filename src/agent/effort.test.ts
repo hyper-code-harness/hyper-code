@@ -46,8 +46,18 @@ describe("agent reasoning effort", () => {
     test("Claude 5 offers low…max without off; auto keeps the model's own thinking", async () => {
         const ctx:any = await mkTestCtx();
         const caps = await ctx.fns.llm.reasoningCapabilities({ model: "claude-code:claude-opus-5-5" });
-        expect(caps.supported).toEqual(["auto", "low", "medium", "high", "xhigh"]);
+        expect(caps.supported).toEqual(["auto", "low", "medium", "high", "xhigh", "max"]);
         expect((await ctx.fns.llm.resolveReasoningEffort({ model: "claude-code:claude-opus-5-5", effort: "auto" })).applied).toBe("off");
         expect((await ctx.fns.llm.reasoningCapabilities({ model: "claude-code:claude-sonnet-5" })).supported).not.toContain("xhigh");
+    });
+
+    test("a Claude 5 picker names xHigh and Max separately and does not repeat the chosen level under Auto", async () => {
+        const ctx:any = await mkTestCtx();
+        const agent = await ctx.fns.agent.start({ model: "claude-code:claude-opus-5-6" });
+        await ctx.fns.agent.setReasoningEffort({ id: agent.id, effort: "max" });
+        const { levels } = await ctx.fns.agent.effortPicker({ agentId: agent.id, onlyModel: true });
+        expect(levels.map((l: any) => l.label)).toEqual(["Auto", "Low", "Medium", "High", "xHigh", "Max"]);
+        expect(levels.find((l: any) => l.current).effort).toBe("max");
+        expect(levels[0].detail).toBe("The model's own default");
     });
 });

@@ -10,10 +10,11 @@ describe("reasoning effort policy", () => {
         expect(caps).toMatchObject({ defaultEffort: "medium", mode: "openai-effort" });
         expect(caps.supported).toContain("xhigh");
     });
-    test("Opus 4.6 maps xhigh through adaptive thinking", async () => {
+    test("Opus 4.6 has max but no xhigh", async () => {
         const caps = await capabilities(ctx, null, { model: "anthropic-oauth/pro:claude-opus-4-6" });
         expect(caps).toMatchObject({ defaultEffort: "medium", mode: "anthropic-adaptive" });
-        expect((await resolve(ctx, null, { model: "anthropic-oauth/pro:claude-opus-4-6", effort: "xhigh" })).applied).toBe("xhigh");
+        expect((await resolve(ctx, null, { model: "anthropic-oauth/pro:claude-opus-4-6", effort: "max" })).applied).toBe("max");
+        expect((await resolve(ctx, null, { model: "anthropic-oauth/pro:claude-opus-4-6", effort: "xhigh" })).applied).toBe("high");
     });
     test("unsupported xhigh safely downgrades without changing preference", async () => {
         const value = await resolve(ctx, null, { model: "anthropic-oauth/pro:claude-sonnet-4-6", effort: "xhigh" });

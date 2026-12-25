@@ -32,13 +32,14 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         const caps = await ctx.fns.llm.reasoningCapabilities({ model: target.model });
         const resolved = await ctx.fns.llm.resolveReasoningEffort({ model: target.model, effort: requested });
         const copy: Record<string, { label: string; detail: string; icon: string }> = {
-            auto: { label: "Auto", detail: `Model recommendation · ${resolved.applied}`, icon: "magic-wand" },
+            auto: { label: "Auto", detail: caps.defaultEffort === "off" && caps.mode === "anthropic-adaptive" ? "The model's own default" : `Model recommendation · ${caps.defaultEffort}`, icon: "magic-wand" },
             off: { label: "Off", detail: "Fastest; no deliberate reasoning", icon: "lightning" },
             minimal: { label: "Minimal", detail: "Very quick checks", icon: "gauge" },
             low: { label: "Low", detail: "Fast and quota-conscious", icon: "leaf" },
             medium: { label: "Medium", detail: "Balanced for most work", icon: "scales" },
             high: { label: "High", detail: "Hard debugging and planning", icon: "brain" },
-            xhigh: { label: "Max", detail: "Deepest supported reasoning", icon: "sparkle" },
+            xhigh: { label: "xHigh", detail: "Long agentic and coding work", icon: "rocket" },
+            max: { label: "Max", detail: "Deepest supported reasoning", icon: "sparkle" },
         };
         return {
             agentId: id,

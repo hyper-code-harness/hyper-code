@@ -15,12 +15,12 @@ export default async function (
         effort?: types.llm.ReasoningEffort;
     },
 ): Promise<{ requested: types.llm.ReasoningEffort; applied: Exclude<types.llm.ReasoningEffort, "auto">; mode: types.llm.ReasoningProfile["mode"]; downgraded: boolean; reason: string | null }> {
-    const allowed: types.llm.ReasoningEffort[] = ["auto", "off", "minimal", "low", "medium", "high", "xhigh"];
+    const allowed: types.llm.ReasoningEffort[] = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
     const requested = allowed.includes(opts.effort ?? "auto") ? (opts.effort ?? "auto") : "auto";
     const caps = await ctx.fns.llm.reasoningCapabilities({ model: opts.model });
     if (requested === "auto") return { requested, applied: caps.defaultEffort, mode: caps.mode, downgraded: false, reason: null };
     if (caps.supported.includes(requested)) return { requested, applied: requested as Exclude<types.llm.ReasoningEffort, "auto">, mode: caps.mode, downgraded: false, reason: null };
-    const order: Array<Exclude<types.llm.ReasoningEffort, "auto">> = ["off", "minimal", "low", "medium", "high", "xhigh"];
+    const order: Array<Exclude<types.llm.ReasoningEffort, "auto">> = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
     const start = order.indexOf(requested as any);
     let applied: Exclude<types.llm.ReasoningEffort, "auto"> = caps.defaultEffort;
     let found = false;

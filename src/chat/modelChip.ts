@@ -32,7 +32,7 @@ export default async function (ctx: Context, _session: Session | null, opts: Opt
         const caps = await ctx.fns.llm.reasoningCapabilities({ model: route }).catch(() => null);
         const r = await ctx.fns.llm.resolveReasoningEffort({ model: route, effort: requested as any }).catch(() => null);
         const applied = String(r?.applied ?? "");
-        const names: Record<string, string> = { auto: "Auto", off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Max" };
+        const names: Record<string, string> = { auto: "Auto", off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "xHigh", max: "Max" };
         const hasLevels = !!caps && caps.supported.filter((e: string) => e !== "off" && e !== "auto").length > 0;
         return {
             agentId: id,

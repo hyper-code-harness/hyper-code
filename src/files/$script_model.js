@@ -1,6 +1,6 @@
 // Interactive 3D preview for the Files viewer (files.view): every [data-file-model] element gets a three.js
 // scene with the glTF/GLB file at its data-src, orbit controls (drag rotates, wheel zooms, right-drag pans,
-// double click resets the view) and on-demand rendering. Bundled locally from the `three` package by the
+// double click resets the view), a play/scrub bar when the file has animation, and on-demand rendering. Bundled locally from the `three` package by the
 // $script_ loader, so nothing is fetched from a CDN. The script may run several times (a canvas tab
 // re-creates body scripts on refresh): an element is set up once, and a viewer whose element left the page
 // releases its WebGL context.
@@ -68,9 +68,11 @@ function mount(el) {
     gone.observe(document.body, { childList: true, subtree: true });
 
     let disposed = false;
+    let stopAnimation = () => {};
     function dispose() {
         if (disposed) return;
         disposed = true;
+        stopAnimation();
         ro.disconnect();
         gone.disconnect();
         controls.dispose();
@@ -126,6 +128,7 @@ function mount(el) {
         el.setAttribute("data-meshes", String(meshes));
         el.setAttribute("data-triangles", String(Math.round(triangles)));
         status(el, "");
+        if (gltf.animations?.length) stopAnimation = animate(el, root, gltf.animations, render);
         const info = el.querySelector("[data-file-model-info]");
         if (info) {
             info.textContent = `${meshes} mesh${meshes === 1 ? "" : "es"} · ${Math.round(triangles).toLocaleString()} triangles · drag to rotate, scroll to zoom, double-click to reset`;
@@ -136,6 +139,49 @@ function mount(el) {
         status(el, `Could not load the model: ${error?.message ?? error}`, "danger");
         el.setAttribute("data-error", "");
     });
+}
+
+// Plays one clip at a time in a loop; the bar is server markup (files.view), hidden until a file has clips.
+function animate(el, root, clips, render) {
+    const bar = el.querySelector("[data-file-model-player]");
+    if (!bar) return () => {};
+    const button = bar.querySelector("button"), range = bar.querySelector("input"), select = bar.querySelector("select"), time = bar.querySelector("output");
+    const mixer = new THREE.AnimationMixer(root);
+    let clip, last = 0, raf = 0;
+    const show = () => {
+        range.value = String(clip.duration ? mixer.time / clip.duration : 0);
+        time.textContent = `${mixer.time.toFixed(1)} / ${clip.duration.toFixed(1)} s`;
+        render();
+    };
+    const seek = t => { mixer.setTime(t); show(); };
+    const tick = now => {
+        if (!el.isConnected) { stop(); return; }
+        const t = mixer.time + Math.min((now - last) / 1000, 0.1);
+        last = now;
+        seek(clip.duration ? t % clip.duration : 0);
+        raf = requestAnimationFrame(tick);
+    };
+    const label = () => {
+        button.textContent = raf ? "Pause" : "Play";
+        el.toggleAttribute("data-playing", !!raf);
+    };
+    const stop = () => { cancelAnimationFrame(raf); raf = 0; label(); };
+    const play = () => { last = performance.now(); raf = requestAnimationFrame(tick); label(); };
+    const choose = i => {
+        mixer.stopAllAction();
+        clip = clips[i];
+        mixer.clipAction(clip).play();
+        seek(0);
+    };
+    button.addEventListener("click", () => raf ? stop() : play());
+    range.addEventListener("input", () => { stop(); seek(Number(range.value) * clip.duration * 0.9999); });
+    select.replaceChildren(...clips.map((c, i) => new Option(c.name || `Clip ${i + 1}`, String(i))));
+    select.hidden = clips.length < 2;
+    select.addEventListener("change", () => choose(Number(select.value)));
+    choose(0);
+    bar.hidden = false;
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) play(); else label();
+    return () => { stop(); mixer.stopAllAction(); };
 }
 
 document.querySelectorAll("[data-file-model]").forEach(mount);

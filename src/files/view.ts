@@ -126,7 +126,8 @@ async function renderFile(ctx: Context, path: string, tabParam: string, wide = f
     } else if (tab === "preview" && isModel) {
         // three.js bundled locally (/files/model.js from $script_model.js); ?raw=1 so the loader always gets bytes.
         contentEl = `<div data-file-model data-src="${esc(`${rawUrl}?raw=1`)}"><canvas aria-label="${esc(`3D preview of ${name}`)}"></canvas>`
-            + `<div data-file-model-status role="status">Loading model…</div><div data-file-model-info hidden></div></div>`
+            + `<div data-file-model-status role="status">Loading model…</div><div data-file-model-info hidden></div>`
+            + `<div data-file-model-player hidden><button type="button">Play</button><input type="range" min="0" max="1" step="any" value="0" aria-label="Animation time"><output></output><select aria-label="Animation clip" hidden></select></div></div>`
             + `<script src="/files/model.js"></script>`;
     } else if (tab === "preview" && !isText) {
         contentEl = `<div data-file-media="binary">${w.empty({ icon: "file", title: name, hint: `${fileKind(name)} · ${formatSize(size)}. There is no preview for this type; it is not shown as text so its bytes stay intact.`, action: download("Download", "md") })}</div>`;

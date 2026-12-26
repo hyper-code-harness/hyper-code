@@ -36,4 +36,28 @@ describe.skipIf(!installed)("with Blender", () => {
         expect(mp4.frames).toBe(3);
         expect(await Bun.file(mp4.path).slice(4, 8).text()).toBe("ftyp");
     }, 120_000);
+
+    test("export writes one clip and bakes a procedural colour, leaving the .blend alone", async () => {
+        const ctx = await mk();
+        const blend = `${dir}/anim.blend`, out = `${dir}/anim.glb`;
+        await ctx.fns.blender.run({ save: blend, script: `
+import bpy
+c = bpy.data.objects['Cube']; bpy.ops.mesh.primitive_uv_sphere_add(); b = bpy.context.object
+bpy.ops.mesh.primitive_plane_add(size=200)
+for o in (c, b):
+    for f in (1, 24): o.location.x = f; o.keyframe_insert('location', frame=f)
+m = bpy.data.materials.new('checks'); m.use_nodes = True; t = m.node_tree
+t.links.new(t.nodes.new('ShaderNodeTexChecker').outputs[0], next(n for n in t.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Base Color'])
+c.data.materials.clear(); c.data.materials.append(m)` });
+        const before = Bun.file(blend).lastModified;
+        const r = await ctx.fns.blender.exportModel({ blend, out, exclude: ["Plane"], textureSize: 64 });
+        expect(r).toMatchObject({ meshes: 2, baked: ["Cube"] });
+        expect(Bun.file(blend).lastModified).toBe(before);
+        const b = await Bun.file(out).arrayBuffer();
+        const gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 20, new DataView(b).getUint32(12, true))));
+        expect(gltf.animations).toHaveLength(1);
+        expect(gltf.animations[0].channels).toHaveLength(2);
+        expect(gltf.materials.find((x: any) => x.name.startsWith("checks")).pbrMetallicRoughness.baseColorTexture).toBeDefined();
+        expect(ctx.fns.blender.exportModel({ blend, out, exclude: ["Nope"] })).rejects.toThrow("no object named Nope");
+    }, 120_000);
 });

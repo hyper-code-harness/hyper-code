@@ -15,6 +15,10 @@ Drives the locally installed Blender without a window. Nothing is uploaded. Inst
 3. `blender.render({ blend, out: "/abs/still.png", frame })` — look at several frames before paying for a video.
 4. `blender.render({ blend, out: "/abs/film.mp4" })`, then `canvas.show({ args: { path } })`.
 
+To turn the scene around by hand: `blender.exportModel({ blend, out: "/abs/scene.glb", exclude: ["Plane"] })`, then
+`canvas.show({ args: { path: "/abs/scene.glb" } })` — a 3D viewer with rotate, zoom, play and scrub. Exclude huge floors.
+Its light is the viewer's own; the final look is only in a render.
+
 `blender.importModel({ model, save, height })` puts a model on the floor under one empty; move that empty, not the meshes.
 Long renders go to `eval({ background: true })`. Sound is added afterwards with ffmpeg.
 

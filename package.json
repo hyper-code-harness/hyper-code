@@ -122,6 +122,9 @@
       "marker": {
         "path": "plugins/marker"
       },
+      "blender": {
+        "path": "plugins/blender"
+      },
       "mineru": {
         "path": "plugins/mineru"
       },

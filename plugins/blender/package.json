@@ -1,0 +1,12 @@
+{
+  "name": "blender",
+  "private": true,
+  "type": "module",
+  "procs": {
+    "src": "src",
+    "label": "Blender",
+    "icon": "ph-cube",
+    "optional": true,
+    "description": "Build 3D scenes with Python in headless Blender, import glb, fbx, obj and stl models, and render stills and video."
+  }
+}

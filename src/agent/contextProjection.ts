@@ -37,7 +37,9 @@ export default async function (
             const folded = await Promise.resolve().then(() => ctx.fns.agent.applyFolds?.({ agentId: opts.agentId, messages: p.messages })).catch(() => null);
             return folded?.applied ? { ...p, messages: folded.messages } : p;
         };
-        if (!generation && parent) {
+        // Forked at 0 (a delegated agent): nothing is inherited. The parent's checkpoint and folds have no place in its
+        // history, so the cut below would let them through.
+        if (!generation && parent && h.inherited > 0) {
             // A fork sees what its parent's model sees, up to the fork point: the parent's own projection (its folds,
             // its compaction checkpoint — recursively for a fork of a fork), cut where the fork was made, then the
             // fork's own rows with the fork's own folds. One assembly for the main chat and every fork.

@@ -13,8 +13,11 @@ const ABOUT: Record<string, string> = {
     eval: `"eval" runs TypeScript with ctx.fns of the live Hyper server (ctx.state is not there). Every function takes one object: await ctx.fns.<module>.<fn>({ ... }). Print results with console.log(JSON.stringify(x)). Look functions up, do not guess: ctx.fns.plugins.search({ query }) and ctx.fns.plugins.read({ name }) for plugins, ctx.fns.runtime.docs.search({ query }) and ctx.fns.runtime.docs.get({ name }) for functions. Search in English. Database: ctx.fns.procs.db.select({ sql, params }).
   eval has real effects. Change files, data or anything outside only when the person asked for exactly that; never use it to repeat an action that was refused, never print secrets.`,
 };
-const intro = (tools: string[]) => `You are working in a Hyper chat. Hyper shows your answer and your actions to the person and keeps the history.
-Your own file edits and shell commands are refused here, even ls, cat, grep or find. Read files with your own file viewer.
+/** agy cuts a prompt at about 190 KB and drops its end, which is the question itself. */
+const MAX_PROMPT_BYTES = 150_000;
+const intro = (tools: string[], own: boolean) => `You are working in a Hyper chat. Hyper shows your answer and your actions to the person and keeps the history.
+${own ? `Your own tools work here: read files anywhere on this machine, edit files, run shell commands. They have real effects: change only what the task asks for, never print secrets. A command left in the background dies when your turn ends.`
+    : `The tools of this chat are limited, so some of your own actions may be refused. Read files with your own file viewer.`}
 ${tools.length ? `Use the tools of the "hyper" MCP server, always through call_mcp_tool with ServerName "hyper":\n${tools.map(t => `- ${ABOUT[t] ?? t}`).join("\n")}` : "This chat gives you no other tools."}
 Files the person attached to this chat are outside its folder; open them with your own file viewer by the path given in the message.
 If something is refused, finish what can be done without it and say what was left out.`;
@@ -139,9 +142,9 @@ async function runTurn(ctx: Context, opts: { agent: types.agent.Agent; signal?: 
         const projection = await ctx.fns.agent.contextProjection({ agentId: agent.id, model: agent.model, sleepContext: agent.sleepContext });
         const { messages } = ctx.fns.session.repairToolPairs({ messages: upTo(projection.messages, lastIdx).filter((m: any) => full || m.message_type !== "world_state") });
         const system = (full ? `${await ctx.fns.agent.fullSystemPrompt({ agent })}\n\n${NOT_OFFERED} is not available here: answer with ordinary text.\n`
-            : intro(offered.map(t => t.name)) + (instructions ? `\n\nInstructions of this chat, follow them:\n${instructions}\n` : "")) + (last?.open ? `\n${INTERRUPTED}` : "") + (messages.some((m: any) => m.role === "assistant") ? "\nActions shown in the history below are already done." : "");
+            : intro(offered.map(t => t.name), !agent.tools?.length) + (instructions ? `\n\nInstructions of this chat, follow them:\n${instructions}\n` : "")) + (last?.open ? `\n${INTERRUPTED}` : "") + (messages.some((m: any) => m.role === "assistant") ? "\nActions shown in the history below are already done." : "");
         const { messages: shown, images } = await withImages(ctx, messages, files);
-        return { prompt: ctx.fns.llm.toCursorPrompt({ system, messages: shown }), images };
+        return { prompt: ctx.fns.llm.toCursorPrompt({ system, messages: full ? shown : newest(ctx, shown, MAX_PROMPT_BYTES - Buffer.byteLength(system), agent.id) }), images };
     };
 
     const stop = new AbortController();
@@ -185,7 +188,7 @@ async function runTurn(ctx: Context, opts: { agent: types.agent.Agent; signal?: 
     const run = async (sessionId: string | null) => {
         const { prompt, images } = sessionId ? await continued() : await restarted();
         return await adapter({
-            sessionId, workspace, model: modelId, account, prompt, images, readable: [...files.values()], signal, emit,
+            sessionId, workspace, model: modelId, account, prompt, images, readable: [...files.values()], allows: kind => allows(agent.tools, kind), signal, emit,
             tools: offered.map(t => ({ ...t, call: async (args: any, ended?: AbortSignal) => {
                 working++; heard();
                 try { return await t.call(args, ended ? AbortSignal.any([signal, ended]) : signal); }
@@ -341,6 +344,26 @@ async function withImages(ctx: Context, messages: any[], files: Map<string, stri
 async function chatInstructions(ctx: Context, agent: types.agent.Agent): Promise<string> {
     const base = await ctx.fns.agent.systemPromptBase({ agent });
     return [base.source === "builtin" ? "" : base.text, agent.systemPrompt ?? ""].map(s => s.trim()).filter(Boolean).join("\n\n");
+}
+
+/** A chat with a limited set of tools limits the agent's own tools in the same way. */
+function allows(tools: string[] | null | undefined, kind: string): boolean {
+    if (!tools?.length) return true;
+    if (kind === "execute") return tools.includes("bash");
+    if (["edit", "delete", "move"].includes(kind)) return tools.includes("edit") || tools.includes("write");
+    return ["read", "search"].includes(kind) && tools.includes("read");
+}
+
+/** The newest messages that fit; what was left out is named, not dropped silently. The last one always stays. */
+function newest(ctx: Context, messages: any[], bytes: number, id: string): any[] {
+    let from = messages.length, size = 0;
+    while (from > 0) {
+        size += Buffer.byteLength(ctx.fns.llm.toCursorPrompt({ messages: [messages[from - 1]] })) + 2;
+        if (size > bytes && from < messages.length) break;
+        from--;
+    }
+    if (!from) return messages;
+    return [{ role: "user", content: `[${from} older messages of this chat are left out for length. Read them when needed: eval with ctx.fns.agent.historySql({ agentId: "${id}", sql }), tables messages(agent_id, idx, role, content, tool_calls).]` }, ...messages.slice(from)];
 }
 
 function offeredTools(ctx: Context, agent: types.agent.Agent) {

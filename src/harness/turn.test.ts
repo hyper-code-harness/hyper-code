@@ -263,6 +263,28 @@ describe("harness.turn", () => {
         expect(c.runs[0]!.prompt).not.toContain("/blobs/x.png");
     });
 
+    test("a long history loses its oldest part, never the question", async () => {
+        const c = await chat([says("ok")]);
+        for (let i = 0; i < 6; i++) await c.ctx.fns.session.appendMessage({ id: c.agent.id, message: { role: i % 2 ? "assistant" : "user", content: `part ${i} ` + "я".repeat(25_000) } });
+        await c.say("THE QUESTION");
+        const { prompt } = c.runs[0]!;
+        expect(Buffer.byteLength(prompt)).toBeLessThan(152_000);
+        expect(prompt).toContain("THE QUESTION");
+        expect(prompt).toContain("part 5");
+        expect(prompt).not.toContain("part 0");
+        expect(prompt).toContain("older messages of this chat are left out");
+    });
+
+    test("its own tools follow the tools of the chat", async () => {
+        const got: boolean[][] = [];
+        const look = async (o: Run) => { got.push(["read", "edit", "execute", "other"].map(k => o.allows!(k))); return await says("ok")(o); };
+        const c = await chat([look, look]);
+        await c.say("one");
+        c.agent.tools = ["read", "find"];
+        await c.say("two");
+        expect(got).toEqual([[true, true, true, true], [true, false, false, false]]);
+    });
+
     test("a picture a tool returned before the switch to this agent is still available", async () => {
         let readable: string[] | undefined;
         const c = await chat([async o => { readable = o.readable; return await says("ok")(o); }]);

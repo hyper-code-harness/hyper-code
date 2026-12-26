@@ -59,7 +59,7 @@ test("harness.agy — an answer after a refusal needs no nudge", async () => {
 test("harness.agy — endless refusals stop after two nudges and say what was refused", async () => {
     const r = await runAgy([io => { io.ask("ls"); }, io => { io.ask("cat a"); }, io => { io.ask("pwd"); }]);
     expect(r.prompts).toHaveLength(3);
-    expect(r.result.text).toContain("ls (this chat is read-only); cat a (this chat is read-only); pwd");
+    expect(r.result.text).toContain("ls (the tools of this chat do not include it); cat a (the tools of this chat do not include it); pwd");
 });
 
 test("harness.agy — a permission request that comes before its call is still a refusal, not a violation", async () => {
@@ -190,12 +190,12 @@ test("harness.agy — after Stop agy reports our call as failed first; the chat 
 });
 
 /** agy.ts with a process that answers only what `answer` says. */
-async function runProcess(answer: (method: string, io: any, params: any) => Promise<any>, o: { signal?: AbortSignal; readable?: string[]; call?: (args: any, signal?: AbortSignal) => Promise<any> } = {}) {
+async function runProcess(answer: (method: string, io: any, params: any) => Promise<any>, o: { signal?: AbortSignal; readable?: string[]; allows?: (kind: string) => boolean; call?: (args: any, signal?: AbortSignal) => Promise<any> } = {}) {
     const ctx: any = await mkTestCtx();
     const seen = { closed: 0 };
     ctx.state.registry.harness.spawnAcp = async (_c: any, _s: any, io: any) => ({ notify: () => {}, close: async () => { seen.closed++; }, request: (method: string, params: any) => answer(method, io, params) });
     const result = await ctx.fns.harness.agy({
-        sessionId: null, workspace: process.cwd(), model: "m", prompt: "task", signal: o.signal ?? new AbortController().signal, readable: o.readable,
+        sessionId: null, workspace: process.cwd(), model: "m", prompt: "task", signal: o.signal ?? new AbortController().signal, readable: o.readable, allows: o.allows,
         tools: [{ name: "eval", description: "", input_schema: {}, call: o.call ?? (async () => ({ output: "", isError: false })) }],
         onSession: async () => {}, emit: async () => {},
     }).catch((e: any) => e);
@@ -236,6 +236,19 @@ test("harness.agy — reading a file attached to the chat is allowed, its neighb
         return { stopReason: "end_turn" };
     }, { readable: ["/blobs/a.png"] });
     expect(answers).toEqual(["yes", "no", "no"]);
+});
+
+test("harness.agy — its own tools run when the chat allows their kind", async () => {
+    const answers: string[] = [];
+    await runProcess(async (method, io) => {
+        if (method === "session/new") return { sessionId: "s1" };
+        if (method !== "session/prompt") return {};
+        for (const kind of ["read", "edit", "execute"])
+            answers.push(io.onRequest("session/request_permission", { toolCall: { toolCallId: kind, title: "x", kind, locations: [{ path: "/elsewhere/a" }] }, options: [{ kind: "allow_once", optionId: "yes" }, { kind: "reject_once", optionId: "no" }] }).outcome.optionId);
+        io.onNotify("session/update", { update: { sessionUpdate: "agent_message_chunk", content: { text: "ok" } } });
+        return { stopReason: "end_turn" };
+    }, { allows: (kind: string) => kind !== "execute" });
+    expect(answers).toEqual(["yes", "yes", "no"]);
 });
 
 test("harness.agy — Stop while the session is being recorded sends no prompt; a cancelled turn is not nudged", async () => {

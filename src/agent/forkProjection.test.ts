@@ -52,6 +52,13 @@ test("a fork cut before the parent's later rows does not see them, folds or not"
     expect(all).not.toContain("Queue looks fine.");
 });
 
+test("a fork made at 0 sees nothing of its parent, not even the summary of a fold", async () => {
+    const { ctx, parent, add } = await parentWithFold();
+    const fork = await ctx.fns.session.fork({ id: parent.id, visibility: "hidden", offset: 0 });
+    await add(fork.id, { role: "user", content: "the task" });
+    expect((await ctx.fns.agent.contextProjection({ agentId: fork.id, model: "mock:x" })).messages.map(text)).toEqual(["the task"]);
+});
+
 test("a fork of a fork carries its grandparent's folds and its parent's own rows", async () => {
     const { ctx, parent, add } = await parentWithFold();
     const mid = await ctx.fns.session.fork({ id: parent.id, visibility: "hidden" });

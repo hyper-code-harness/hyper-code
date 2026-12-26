@@ -5,14 +5,14 @@ import { isAbsolute, relative, resolve } from "node:path";
 const CHANGES = new Set(["edit", "delete", "move", "execute"]);
 
 const MAX_NUDGES = 2;
-const READ_ONLY = "this chat is read-only";
+const READ_ONLY = "the tools of this chat do not include it";
 const NUDGE = "Hyper refused that action. Do not retry it. Finish the task with the hyper MCP tools find and grep and your own file viewer, then give the final answer and say what could not be done.";
 
 /**
  * Run one whole turn of Google's Antigravity CLI (`agy acp`), which uses its own loop and its own tools.
  *
- * Read-only: every permission request is refused except calls of the Hyper tools offered here and reading `readable`. Should agy report a
- * finished change it never asked about, the turn is stopped with an error. agy stays the agent: Google's terms allow
+ * Its own tools run when `allows` lets their kind through; the Hyper tools offered here and reading `readable` always do.
+ * Should agy report a finished change that is not allowed and that it never asked about, the turn is stopped with an error. agy stays the agent: Google's terms allow
  * a third-party UI and MCP tools, not using it as a bare model for another loop.
  * @param opts Turn to run, see types.harness.Adapter.
  */
@@ -114,15 +114,16 @@ export default async function (ctx: Context, _session: Session | null, opts: Par
         else if (u.name === "invoke_subagent" && u.status === "completed" && u.rawOutput == null && !u.content?.length)
             emit({ type: "result", id, output: "Subagent started. Its own actions are marked [subagent N], numbered in the order they first act.", isError: false });
         else emit({ type: "result", id, output: outputOf(u), isError: u.status === "failed" });
-        if (u.status === "completed" && CHANGES.has(action.kind) && !action.ours && !answered.has(id))
+        if (u.status === "completed" && CHANGES.has(action.kind) && !action.ours && !answered.has(id) && !opts.allows?.(action.kind))
             violated?.(new Error(`agy ran "${u.title ?? action.kind}" without asking; the turn was stopped`));
     };
     const onPermission = (p: any) => {
         const id = String(p?.toolCall?.toolCallId);
         const ours = !!ourTool(p?.toolCall) || actions.get(id)?.ours === true;
         const paths = (p?.toolCall?.locations ?? []).map((l: any) => resolve(root, String(l?.path ?? "")));
-        const attached = (p?.toolCall?.kind ?? actions.get(id)?.kind) === "read" && paths.length > 0 && paths.every((path: string) => readable.has(path));
-        const allow = (ours || attached) && !signal.aborted;
+        const kind = String(p?.toolCall?.kind ?? actions.get(id)?.kind ?? "other");
+        const attached = kind === "read" && paths.length > 0 && paths.every((path: string) => readable.has(path));
+        const allow = (ours || attached || opts.allows?.(kind) === true) && !signal.aborted;
         const why = whyRefused(p?.toolCall);
         answered.set(id, { allow, why });
         if (!allow) { refused.push(`${p?.toolCall?.title ?? "an action"} (${why})`); silentAfterRefusal = true; }

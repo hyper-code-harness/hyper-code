@@ -15,6 +15,8 @@ export type Adapter = (opts: {
     images?: Array<{ data: string; mimeType: string }>;
     /** Files outside the workspace it may read: what the person attached to this chat. */
     readable?: string[];
+    /** Whether the chat lets the agent use its own tools of this ACP kind (read, edit, execute, …); none when omitted. */
+    allows?: (kind: string) => boolean;
     tools: types.harness.HyperTool[];
     signal: AbortSignal;
     /** Awaited with the session id BEFORE the prompt is sent, so a crash cannot lose what was sent where. */

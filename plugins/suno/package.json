@@ -1,0 +1,1 @@
+{"name":"suno","private":true,"type":"module","procs":{"src":"src","label":"Suno","icon":"ph-music-notes","optional":true,"description":"Create songs and instrumentals in Suno through the signed-in Chrome browser, list them and download audio."}}

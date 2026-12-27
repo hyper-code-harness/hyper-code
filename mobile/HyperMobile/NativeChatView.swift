@@ -19,7 +19,10 @@ struct NativeChatView: View {
     let targetMessageIdx: Int?
     let onRead: () -> Void
     let onNextUnread: (() -> Void)?
-    let onShowChats: (() -> Void)?
+    /// iPad only: whether the chat list is open beside the chat.
+    let chatsVisible: Binding<Bool>?
+    /// iPad only: the chat was archived or deleted; there is no screen to go back from.
+    let onRemoved: (() -> Void)?
     @StateObject private var store = ChatStore()
     @StateObject private var canvasEvents = CanvasEventBridge()
     @State private var draft = ""
@@ -42,20 +45,23 @@ struct NativeChatView: View {
     @State private var canvasSheet: CanvasSheetTarget?
     @State private var canvasVisible = false
     @State private var canvasDismissed = false
+    @State private var canvasExpanded = false
+    @State private var regularWidth: CGFloat = 0
     @State private var injectText = ""
     @State private var injectEvery = 1
     @State private var highlightedEventIdx: Int?
     @State private var targetRevision = 0
     @State private var targetEventIdx: Int?
 
-    init(agent: AgentSummary, baseURL: URL, profileID: String? = nil, targetMessageIdx: Int? = nil, onRead: @escaping () -> Void, onNextUnread: (() -> Void)? = nil, onShowChats: (() -> Void)? = nil) {
+    init(agent: AgentSummary, baseURL: URL, profileID: String? = nil, targetMessageIdx: Int? = nil, onRead: @escaping () -> Void, onNextUnread: (() -> Void)? = nil, chatsVisible: Binding<Bool>? = nil, onRemoved: (() -> Void)? = nil) {
         self.agent = agent
         self.baseURL = baseURL
         self.profileID = profileID
         self.targetMessageIdx = targetMessageIdx
         self.onRead = onRead
         self.onNextUnread = onNextUnread
-        self.onShowChats = onShowChats
+        self.chatsVisible = chatsVisible
+        self.onRemoved = onRemoved
         _currentModel = State(initialValue: agent.model)
     }
 
@@ -154,7 +160,7 @@ struct NativeChatView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { swipeTranslation = 0; onNextUnread?() }
                     } else {
                         withAnimation(.snappy(duration: 0.2)) { swipeTranslation = 0 }
-                        if goBack { dismiss() }
+                        if goBack { if let chatsVisible { chatsVisible.wrappedValue = true } else { dismiss() } }
                     }
                 }
         )
@@ -178,7 +184,7 @@ struct NativeChatView: View {
         }
         .onDisappear { MobileStateCache.shared.flush(); store.stopPolling(); canvasEvents.stop(); onRead() }
         .onChange(of: canvasEvents.tabs.isEmpty) { _, isEmpty in
-            if isEmpty { canvasVisible = false }
+            if isEmpty { canvasVisible = false; canvasExpanded = false }
             else if !canvasDismissed { canvasVisible = true }
         }
         .sheet(item: $selectedToolGroup) { group in ToolListSheet(events: group.events) { event in selectedToolGroup = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { selectedTool = event } } }
@@ -202,39 +208,19 @@ struct NativeChatView: View {
     }
     private var chatHeader: some View {
         HStack(spacing: 10) {
-            if horizontalSizeClass == .regular && !canvasVisible {
-                if let onShowChats {
-                    Button(action: onShowChats) { Image(systemName: "sidebar.left") }
-                        .buttonStyle(.plain).frame(width: 34, height: 34)
-                        .accessibilityLabel("Show chats")
-                }
-                if !canvasEvents.tabs.isEmpty {
-                    Button {
-                        canvasDismissed = false
-                        MobileStateCache.shared.updateCanvasHidden(false, profileID: profileID ?? MobileStateCache.fallbackProfileID(for: baseURL), agentID: agent.id)
-                        withAnimation(.snappy(duration: 0.2)) { canvasVisible = true }
-                    } label: { Image(systemName: "rectangle.split.2x1") }
-                        .buttonStyle(.plain).frame(width: 34, height: 34)
-                        .accessibilityLabel("Show Canvas")
-                }
+            if !canvasShown, let chatsVisible {
+                Button { chatsVisible.wrappedValue.toggle() } label: { Image(systemName: "sidebar.left") }
+                    .buttonStyle(.plain).frame(width: 34, height: 34)
+                    .accessibilityLabel(chatsVisible.wrappedValue ? "Hide chats" : "Show chats")
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(agent.title).font(.headline).lineLimit(1)
-                Label(servers.selectedProfile.name, systemImage: "server.rack")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            chatTitle
             AgentActivityStatus(running: store.isRunning)
-            Spacer()
-            Menu {
-                Button { showingModelPicker = true } label: { Label("Change model", systemImage: "cpu") }
-                Button { showingInjectEditor = true } label: { Label("Prompt inject", systemImage: "text.badge.plus") }
-                Button { showingFiles = true } label: { Label("Browse files", systemImage: "folder") }
-                Button { compact() } label: { Label("Compact context", systemImage: "arrow.trianglehead.2.clockwise.rotate.90") }.disabled(store.isRunning || actionInFlight)
-                Divider()
-                Button { archiveChat() } label: { Label("Archive chat", systemImage: "archivebox") }.disabled(actionInFlight)
-                Button(role: .destructive) { showingDeleteConfirmation = true } label: { Label("Delete chat", systemImage: "trash") }.disabled(actionInFlight)
+            Spacer(minLength: 0)
+            Button(action: toggleCanvas) { canvasButtonLabel.frame(minWidth: 34, minHeight: 34).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .foregroundStyle(canvasShown ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                .accessibilityLabel(canvasShown ? "Hide Canvas" : "Canvas, \(canvasEvents.tabs.count) open")
+            Menu { chatActions
             } label: {
                 Image(systemName: "ellipsis").font(.headline).frame(width: 38, height: 38).background(Color(.secondarySystemBackground), in: Circle())
             }
@@ -249,22 +235,20 @@ struct NativeChatView: View {
     var body: some View {
         Group {
             if horizontalSizeClass == .regular {
-                if canvasVisible && !canvasEvents.tabs.isEmpty {
-                    GeometryReader { proxy in
-                        let chatWidth = min(470, max(360, proxy.size.width * 0.38))
-                        HStack(spacing: 0) {
-                            AgentCanvasSurface(baseURL: baseURL, agentID: agent.id, events: canvasEvents, onShowChats: onShowChats) {
-                                canvasDismissed = true
-                                MobileStateCache.shared.updateCanvasHidden(true, profileID: profileID ?? MobileStateCache.fallbackProfileID(for: baseURL), agentID: agent.id)
-                                withAnimation(.snappy(duration: 0.2)) { canvasVisible = false }
-                            }
-                            .frame(width: max(0, proxy.size.width - chatWidth - 1))
+                GeometryReader { proxy in
+                    let chatWidth = canvasShown ? min(470, max(360, proxy.size.width * 0.38)) : proxy.size.width
+                    HStack(spacing: 0) {
+                        if canvasShown {
+                            AgentCanvasSurface(baseURL: baseURL, agentID: agent.id, events: canvasEvents, chatsVisible: chatsVisible, expanded: canvasExpanded, onToggleExpanded: { setCanvasExpanded(!canvasExpanded) }, onClose: { setCanvasVisible(false) })
+                                .frame(width: canvasExpanded ? proxy.size.width : max(0, proxy.size.width - chatWidth - 1))
                             Divider()
-                            chatSurface.frame(width: chatWidth)
                         }
+                        // Full screen pushes the chat past the edge instead of removing it: the scroll position and the draft stay.
+                        chatSurface.frame(width: chatWidth).accessibilityHidden(canvasExpanded)
                     }
-                } else {
-                    chatSurface
+                    .frame(width: proxy.size.width, alignment: .leading)
+                    .clipped()
+                    .onChange(of: proxy.size.width, initial: true) { _, width in regularWidth = width }
                 }
             } else {
                 chatSurface
@@ -286,42 +270,83 @@ struct NativeChatView: View {
         }
     }
 
+    /// One line; the server name gives way to a long chat title.
+    private var chatTitle: some View {
+        ViewThatFits(in: .horizontal) {
+            compactTitle(showsServer: true)
+            compactTitle(showsServer: false)
+        }
+    }
+
+    private var canvasButtonLabel: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "rectangle.on.rectangle")
+            if !canvasEvents.tabs.isEmpty { Text("\(canvasEvents.tabs.count)").monospacedDigit() }
+        }
+        .font(.subheadline.weight(.semibold))
+    }
+
+    @ViewBuilder private var chatActions: some View {
+        Button { showingModelPicker = true } label: { Label("Change model", systemImage: "cpu") }
+        Button { showingInjectEditor = true } label: { Label("Prompt inject", systemImage: "text.badge.plus") }
+        Button { showingFiles = true } label: { Label("Browse files", systemImage: "folder") }
+        Button { compact() } label: { Label("Compact context", systemImage: "arrow.trianglehead.2.clockwise.rotate.90") }.disabled(store.isRunning || actionInFlight)
+        Divider()
+        Button { archiveChat() } label: { Label("Archive chat", systemImage: "archivebox") }.disabled(actionInFlight)
+        Button(role: .destructive) { showingDeleteConfirmation = true } label: { Label("Delete chat", systemImage: "trash") }.disabled(actionInFlight)
+    }
+
     @ToolbarContentBuilder private var chatToolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             if horizontalSizeClass == .compact {
-                // The server name gives way to a long chat title.
-                ViewThatFits(in: .horizontal) {
-                    compactTitle(showsServer: true)
-                    compactTitle(showsServer: false)
-                }
+                chatTitle
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
             if horizontalSizeClass == .compact && !(canvasEvents.tabs.isEmpty && canvasEvents.closedTabs.isEmpty) {
                 Button { focused = false; canvasSheet = CanvasSheetTarget(itemID: nil) } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "rectangle.on.rectangle")
-                        if !canvasEvents.tabs.isEmpty { Text("\(canvasEvents.tabs.count)").monospacedDigit() }
-                    }
-                    .font(.subheadline.weight(.semibold))
+                    canvasButtonLabel
                 }
                 .accessibilityLabel("Canvas, \(canvasEvents.tabs.count) open")
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
             if horizontalSizeClass == .compact {
-                Menu {
-                    Button { showingModelPicker = true } label: { Label("Change model", systemImage: "cpu") }
-                    Button { showingInjectEditor = true } label: { Label("Prompt inject", systemImage: "text.badge.plus") }
-                    Button { showingFiles = true } label: { Label("Browse files", systemImage: "folder") }
-                    Button { compact() } label: { Label("Compact context", systemImage: "arrow.trianglehead.2.clockwise.rotate.90") }.disabled(store.isRunning || actionInFlight)
-                    Divider()
-                    Button { archiveChat() } label: { Label("Archive chat", systemImage: "archivebox") }.disabled(actionInFlight)
-                    Button(role: .destructive) { showingDeleteConfirmation = true } label: { Label("Delete chat", systemImage: "trash") }.disabled(actionInFlight)
+                Menu { chatActions
                 } label: { Image(systemName: "ellipsis").font(.headline).frame(width: 38, height: 38).background(Color(.secondarySystemBackground), in: Circle()) }
                     .accessibilityLabel("Chat actions")
             }
         }
+    }
+
+    /// Beside the chat when both fit; next to an open chat list on a narrow iPad only full screen.
+    private var canvasShown: Bool {
+        canvasVisible && !canvasEvents.tabs.isEmpty && (canvasExpanded || canvasFitsBeside)
+    }
+    private var canvasFitsBeside: Bool { regularWidth >= 700 }
+
+    private func toggleCanvas() {
+        if canvasShown { setCanvasVisible(false) }
+        else if canvasEvents.tabs.isEmpty { focused = false; canvasSheet = CanvasSheetTarget(itemID: nil) }
+        else { setCanvasVisible(true) }
+    }
+
+    private func setCanvasVisible(_ visible: Bool) {
+        canvasDismissed = !visible
+        MobileStateCache.shared.updateCanvasHidden(!visible, profileID: profileID ?? MobileStateCache.fallbackProfileID(for: baseURL), agentID: agent.id)
+        withAnimation(.snappy(duration: 0.2)) { canvasVisible = visible }
+        if visible, !canvasFitsBeside, chatsVisible?.wrappedValue == true, regularWidth + 300 >= 700 {
+            // Folding the chat list frees enough room for both.
+            focused = false
+            chatsVisible?.wrappedValue = false
+        } else {
+            setCanvasExpanded(visible && !canvasFitsBeside)
+        }
+    }
+
+    private func setCanvasExpanded(_ expanded: Bool) {
+        if expanded { focused = false; chatsVisible?.wrappedValue = false }
+        withAnimation(.snappy(duration: 0.2)) { canvasExpanded = expanded }
     }
 
     /// A chip in the chat: a sheet over the chat on iPhone, the side panel on iPad.
@@ -330,9 +355,7 @@ struct NativeChatView: View {
         guard horizontalSizeClass == .regular else { canvasSheet = CanvasSheetTarget(itemID: itemID); return }
         Task {
             guard await canvasEvents.open(itemID, sharing: true, baseURL: baseURL, agentID: agent.id) else { actionMessage = "This Canvas page is no longer available."; return }
-            canvasDismissed = false
-            MobileStateCache.shared.updateCanvasHidden(false, profileID: profileID ?? MobileStateCache.fallbackProfileID(for: baseURL), agentID: agent.id)
-            withAnimation(.snappy(duration: 0.2)) { canvasVisible = true }
+            setCanvasVisible(true)
         }
     }
     private var stopAction: () -> Void { { stop() } }
@@ -377,16 +400,16 @@ struct NativeChatView: View {
             do {
                 _ = try await APIClient(baseURL: baseURL).archiveAgent(agentID: agent.id)
                 onRead()
-                // iPad shows the chat beside the list: there is no screen to go back from.
-                if horizontalSizeClass == .regular { actionMessage = "Chat archived." } else { dismiss() }
+                close()
             } catch { actionMessage = error.localizedDescription }
             actionInFlight = false
         }
     }
+    private func close() { if let onRemoved { onRemoved() } else { dismiss() } }
     private func deleteChat() {
         actionInFlight = true
         Task {
-            do { _ = try await APIClient(baseURL: baseURL).deleteAgent(agentID: agent.id); store.stopPolling(); onRead(); dismiss() }
+            do { _ = try await APIClient(baseURL: baseURL).deleteAgent(agentID: agent.id); store.stopPolling(); onRead(); close() }
             catch { actionMessage = error.localizedDescription }
             actionInFlight = false
         }
@@ -730,7 +753,9 @@ private struct AgentCanvasSurface: View {
     let baseURL: URL
     let agentID: String
     @ObservedObject var events: CanvasEventBridge
-    let onShowChats: (() -> Void)?
+    let chatsVisible: Binding<Bool>?
+    let expanded: Bool
+    let onToggleExpanded: () -> Void
     let onClose: () -> Void
     @State private var isLoading = true
     @State private var canGoBack = false
@@ -740,8 +765,8 @@ private struct AgentCanvasSurface: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if let onShowChats {
-                    canvasControl("sidebar.left", label: "Show chats", action: onShowChats)
+                if let chatsVisible {
+                    canvasControl("sidebar.left", label: chatsVisible.wrappedValue ? "Hide chats" : "Show chats") { chatsVisible.wrappedValue.toggle() }
                 }
                 canvasControl("chevron.left", label: "Previous Canvas", disabled: !events.canSelectPrevious) {
                     events.selectPrevious(baseURL: baseURL, agentID: agentID)
@@ -749,8 +774,10 @@ private struct AgentCanvasSurface: View {
                 canvasControl("chevron.right", label: "Next Canvas", disabled: !events.canSelectNext) {
                     events.selectNext(baseURL: baseURL, agentID: agentID)
                 }
-                Spacer()
+                Text(events.tabs.first { $0.id == events.activeTabID }?.title ?? "Canvas").font(.subheadline.weight(.medium)).lineLimit(1)
+                Spacer(minLength: 0)
                 if isLoading { ProgressView().controlSize(.small) }
+                canvasControl(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", label: expanded ? "Exit full screen" : "Full screen", action: onToggleExpanded)
                 canvasControl("xmark", label: "Close Canvas", action: onClose)
             }
             .padding(.horizontal, 10)

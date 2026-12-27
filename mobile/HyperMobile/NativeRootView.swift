@@ -204,14 +204,7 @@ struct NativeRootView: View {
         .alignmentGuide(.listRowSeparatorLeading) { _ in 50 }
         .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
         .listRowSpacing(0)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) { pendingDelete = agent } label: { Label("Delete", systemImage: "trash") }
-            Button { archive(agent) } label: { Label("Archive", systemImage: "archivebox") }.tint(.orange)
-        }
-        .swipeActions(edge: .leading) {
-            Button { pin(agent, !agent.pinned) } label: { Label(agent.pinned ? "Unpin" : "Pin", systemImage: agent.pinned ? "pin.slash" : "pin") }.tint(.orange)
-        }
-        .contextMenu { Button { pin(agent, !agent.pinned) } label: { Label(agent.pinned ? "Unpin" : "Pin", systemImage: agent.pinned ? "pin.slash" : "pin") } }
+        .agentRowActions(agent, pin: { pin(agent, !agent.pinned) }, archive: { archive(agent) }, delete: { pendingDelete = agent })
     }
 
     private func openMention(_ mention: MobileMention) {
@@ -320,3 +313,22 @@ struct NativeLoginView: View {
 }
 struct DotLoginBackground: View { var body: some View { Color(.systemGroupedBackground).overlay(Canvas { context, size in var path = Path(); for y in stride(from: 8.0, to: size.height, by: 16) { for x in stride(from: 8.0, to: size.width, by: 16) { path.addEllipse(in: .init(x: x-1, y: y-1, width: 2, height: 2)) } }; context.fill(path, with: .color(.secondary.opacity(0.13))) }).ignoresSafeArea() } }
 struct NativeSettingsView: View { @Binding var serverURL: String; let connected: () -> Void; @State private var draft: String; @Environment(\.dismiss) private var dismiss; init(serverURL: Binding<String>, connected: @escaping () -> Void) { _serverURL = serverURL; self.connected = connected; _draft = State(initialValue: serverURL.wrappedValue) }; var body: some View { NavigationStack { Form { TextField("Server", text: $draft).textInputAutocapitalization(.never).autocorrectionDisabled(); Button("Connect") { serverURL = draft; connected(); dismiss() } }.navigationTitle("Connection").toolbar { Button("Cancel") { dismiss() } } } } }
+
+extension View {
+    /// Swipes and the long-press menu of a chat row, the same on iPhone and iPad.
+    func agentRowActions(_ agent: AgentSummary, pin: @escaping () -> Void, archive: @escaping () -> Void, delete: @escaping () -> Void) -> some View {
+        let pinLabel = Label(agent.pinned ? "Unpin" : "Pin", systemImage: agent.pinned ? "pin.slash" : "pin")
+        return self
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button(role: .destructive, action: delete) { Label("Delete", systemImage: "trash") }
+                Button(action: archive) { Label("Archive", systemImage: "archivebox") }.tint(.orange)
+            }
+            .swipeActions(edge: .leading) { Button(action: pin) { pinLabel }.tint(.orange) }
+            .contextMenu {
+                Button(action: pin) { pinLabel }
+                Button(action: archive) { Label("Archive", systemImage: "archivebox") }
+                Divider()
+                Button(role: .destructive, action: delete) { Label("Delete", systemImage: "trash") }
+            }
+    }
+}

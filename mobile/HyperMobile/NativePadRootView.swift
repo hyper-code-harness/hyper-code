@@ -21,6 +21,9 @@ struct NativePadRootView: View {
     @State private var showingSettings = false
     @State private var showingServers = false
     @State private var showingNews = false
+    @State private var showingWeb = false
+    @State private var pendingDelete: AgentSummary?
+    @State private var actionError: String?
     @State private var showingHealth = false
     @State private var showingNewAgent = false
     @State private var newAgentProjectID = ""
@@ -35,6 +38,11 @@ struct NativePadRootView: View {
     @State private var authUser: APIClient.AuthUser?
 
     private var baseURL: URL? { servers.selectedURL }
+    private var chatsVisible: Binding<Bool> {
+        Binding(get: { columnVisibility != .detailOnly }, set: { visible in
+            withAnimation(.snappy(duration: 0.2)) { columnVisibility = visible ? .all : .detailOnly }
+        })
+    }
     private var selectedWorkspace: ServerWorkspaceSnapshot { sessions.workspace(for: servers.selectedID) }
     /// The server owns the order: pinned first, then by last message.
     private var filtered: [AgentSummary] {
@@ -70,7 +78,7 @@ struct NativePadRootView: View {
                     if navigationMode == .recent {
                         ForEach(filtered) { agent in
                             AgentRow(agent: agent).tag(agent)
-                                .contextMenu { Button { pin(agent, !agent.pinned) } label: { Label(agent.pinned ? "Unpin" : "Pin", systemImage: "pin") } }
+                                .agentRowActions(agent, pin: { pin(agent, !agent.pinned) }, archive: { archive(agent) }, delete: { pendingDelete = agent })
                         }
                     } else {
                         ForEach(projectSections, id: \.id) { section in
@@ -92,7 +100,7 @@ struct NativePadRootView: View {
                                     .foregroundStyle(.tint)
                                     ForEach(section.agents) { agent in
                                         AgentRow(agent: agent).tag(agent)
-                                            .contextMenu { Button { pin(agent, !agent.pinned) } label: { Label(agent.pinned ? "Unpin" : "Pin", systemImage: "pin") } }
+                                            .agentRowActions(agent, pin: { pin(agent, !agent.pinned) }, archive: { archive(agent) }, delete: { pendingDelete = agent })
                                     }
                                     if section.agents.isEmpty { Text("No chats").foregroundStyle(.secondary) }
                                 } label: {
@@ -108,9 +116,20 @@ struct NativePadRootView: View {
                 }
             }
             .refreshable { await refreshSelected() }
-            .navigationTitle("Chats")
+            // No title: beside the server name there is room only for a clipped letter.
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "Search chats")
-            .overlay { if selectedWorkspace.isLoading && selectedWorkspace.agents.isEmpty { ProgressView("Connecting…") } }
+            .overlay {
+                if selectedWorkspace.agents.isEmpty {
+                    if selectedWorkspace.isLoading { ProgressView("Connecting…") }
+                    else if let error = selectedWorkspace.error {
+                        ContentUnavailableView("Can’t connect", systemImage: "wifi.exclamationmark", description: Text(error))
+                    }
+                }
+            }
+            // The chat header has the one button that folds this list.
+            .toolbar(removing: .sidebarToggle)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     ServerSwitcherMenu { showingServers = true }
@@ -120,6 +139,7 @@ struct NativePadRootView: View {
                     Menu {
                         if let authUser { Text(authUser.name) }
                         Button("News", systemImage: "newspaper") { showingNews = true }
+                        Button("Open Hyper", systemImage: "safari") { showingWeb = true }
                         Button("Health Sync", systemImage: "heart.text.square") { showingHealth = true }
                         Divider()
                         Button("Manage servers", systemImage: "server.rack") { showingServers = true }
@@ -134,15 +154,21 @@ struct NativePadRootView: View {
             }
         } detail: {
             if let destination = mentionDestination, let baseURL {
-                NativeChatView(agent: destination.agent, baseURL: baseURL, profileID: servers.selectedID, targetMessageIdx: destination.messageIdx, onRead: { Task { await refreshSelected(); await mentionStore.load(baseURL: baseURL, showLoading: false) } }, onShowChats: { withAnimation(.snappy(duration: 0.2)) { columnVisibility = .all } })
+                NativeChatView(agent: destination.agent, baseURL: baseURL, profileID: servers.selectedID, targetMessageIdx: destination.messageIdx, onRead: { Task { await refreshSelected(); await mentionStore.load(baseURL: baseURL, showLoading: false) } }, onNextUnread: openNextUnread, chatsVisible: chatsVisible, onRemoved: { selection = nil; mentionDestination = nil })
                     .id(destination.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let agent = selection, let baseURL {
-                NativeChatView(agent: agent, baseURL: baseURL, profileID: servers.selectedID, onRead: { Task { await refreshSelected() } }, onShowChats: { withAnimation(.snappy(duration: 0.2)) { columnVisibility = .all } })
+                NativeChatView(agent: agent, baseURL: baseURL, profileID: servers.selectedID, onRead: { Task { await refreshSelected() } }, onNextUnread: openNextUnread, chatsVisible: chatsVisible, onRemoved: { selection = nil; mentionDestination = nil })
                     .id(agent.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ContentUnavailableView("Select a chat", systemImage: "bubble.left.and.bubble.right", description: Text("Choose a conversation from the chat list."))
+                ContentUnavailableView {
+                    Label("Select a chat", systemImage: "bubble.left.and.bubble.right")
+                } description: {
+                    Text("Choose a conversation from the chat list.")
+                } actions: {
+                    if columnVisibility == .detailOnly { Button("Show chats") { chatsVisible.wrappedValue = true } }
+                }
                     .background(DotGridBackground())
             }
         }
@@ -173,6 +199,19 @@ struct NativePadRootView: View {
 
         .sheet(isPresented: $showingSettings) { ServerProfilesView() }
         .sheet(isPresented: $showingServers) { ServerProfilesView() }
+        .fullScreenCover(isPresented: $showingWeb) {
+            NavigationStack {
+                HyperWebViewScreen(urlString: servers.selectedProfile.url)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showingWeb = false } } }
+            }
+        }
+        .alert("Delete this chat?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+            Button("Delete", role: .destructive) { if let agent = pendingDelete { delete(agent) }; pendingDelete = nil }
+        } message: { Text("The transcript and attachments will be permanently removed.") }
+        .alert("Chat", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button("OK") { actionError = nil }
+        } message: { Text(actionError ?? "") }
         .sheet(isPresented: $showingHealth) { if let healthURL = servers.trustedHealthURL { HealthSyncView(baseURL: healthURL, serverName: servers.trustedHealthProfile.name) } }
         .fullScreenCover(isPresented: $showingNews) { if let baseURL { NativePadNewsView(baseURL: baseURL) } }
         .sheet(isPresented: $showingNewAgent) { if let baseURL { NewAgentView(baseURL: baseURL, initialProjectID: newAgentProjectID) { created in showingNewAgent = false; Task { await refreshSelected(); selection = store.agents.first { $0.id == created.id } } } } }
@@ -217,5 +256,26 @@ struct NativePadRootView: View {
     }
 
     private func authUserFromSnapshot() -> APIClient.AuthUser? { let auth = servers.auth(for: servers.selectedID); guard auth.status == .authenticated else { return nil }; return APIClient.AuthUser(id: auth.userID, name: auth.userName ?? "Signed in", email: auth.userEmail, role: auth.role ?? "user") }
+    private func openNextUnread() {
+        let currentID = selection?.id
+        Task {
+            await refreshSelected()
+            guard let next = filtered.first(where: { $0.unread > 0 && $0.id != currentID }) else { UINotificationFeedbackGenerator().notificationOccurred(.warning); return }
+            mentionDestination = nil
+            selection = next
+        }
+    }
+    private func archive(_ agent: AgentSummary) { remove(agent) { _ = try await $0.archiveAgent(agentID: agent.id) } }
+    private func delete(_ agent: AgentSummary) { remove(agent) { _ = try await $0.deleteAgent(agentID: agent.id) } }
+    private func remove(_ agent: AgentSummary, request: @escaping (APIClient) async throws -> Void) {
+        guard let baseURL else { return }
+        Task {
+            do {
+                try await request(APIClient(baseURL: baseURL))
+                if selection?.id == agent.id { selection = nil; mentionDestination = nil }
+                await refreshSelected()
+            } catch { actionError = error.localizedDescription }
+        }
+    }
     private func pin(_ agent: AgentSummary, _ value: Bool) { guard let baseURL else { return }; Task { await store.setPinned(agent, pinned: value, baseURL: baseURL); await refreshSelected() } }
 }

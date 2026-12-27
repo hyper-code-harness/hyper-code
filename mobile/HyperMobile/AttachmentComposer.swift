@@ -86,26 +86,32 @@ struct AttachmentComposer: View {
                     }.padding(.horizontal, 10)
                 }
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 4) {
                 Menu {
                     Button { showingCamera = true } label: { Label("Take photo", systemImage: "camera") }
                         .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
                     Button { showingPhotos = true } label: { Label("Photo library", systemImage: "photo.on.rectangle") }
                     Button { showingFiles = true } label: { Label("Choose file", systemImage: "folder") }
                 } label: {
-                    Image(systemName: "plus").font(.headline).frame(width: 40, height: 40).background(Color(.secondarySystemGroupedBackground), in: Circle())
+                    Image(systemName: "plus").font(.system(size: 18, weight: .medium)).foregroundStyle(Color.primary).frame(width: 38, height: 38).contentShape(Circle())
                 }.accessibilityLabel("Add attachment")
-                TextField("Message agent…", text: $text, axis: .vertical).id(resetID).lineLimit(1...6).focused(focused).padding(.horizontal, 13).padding(.vertical, 11).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+                TextField("Message agent…", text: $text, axis: .vertical).id(resetID).lineLimit(1...6).focused(focused).padding(.horizontal, 4).padding(.vertical, 8)
                 if running {
                     Button(action: stop) {
-                        Circle().fill(Color(.secondarySystemBackground)).frame(width: 44, height: 44)
+                        Circle().fill(Color(.tertiarySystemFill)).frame(width: 36, height: 36)
                             .overlay(Image(systemName: "stop.fill").font(.callout.weight(.semibold)).foregroundStyle(.primary))
                             .overlay(Circle().stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
                             .overlay(RunningRing().padding(-3))
-                    }.accessibilityLabel("Stop agent")
+                            .padding(1)
+                    }.padding(.trailing, 4).accessibilityLabel("Stop agent")
                 }
-                Button { submit() } label: { Circle().fill(canSend ? Color.accentColor : Color.secondary.opacity(0.35)).frame(width: 44, height: 44).overlay { if sending { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.headline.bold()).foregroundStyle(.white) } } }.disabled(!canSend)
-            }.padding(.horizontal, 10)
+                Button { submit() } label: { Circle().fill(canSend ? Color.accentColor : Color.secondary.opacity(0.35)).frame(width: 38, height: 38).overlay { if sending { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.headline.bold()).foregroundStyle(.white) } } }.disabled(!canSend)
+            }
+            .padding(5)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.primary.opacity(0.09), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.07), radius: 10, y: 3)
+            .padding(.horizontal, 12)
             if !injectText.isEmpty {
                 Text("↳ \(injectText)\(injectEvery > 1 ? " · every \(injectEvery) turns" : "")")
                     .font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(1)
@@ -114,7 +120,7 @@ struct AttachmentComposer: View {
             }
             if let importError { Text(importError).font(.caption2).foregroundStyle(.red).padding(.horizontal) }
         }
-        .padding(.vertical, 8).background(.bar)
+        .padding(.top, 6).padding(.bottom, 10)
         .onChange(of: photoItems) { _, items in Task { await loadPhotos(items) } }
         .onChange(of: initialText) { _, value in
             guard value != text else { return }

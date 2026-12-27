@@ -263,38 +263,64 @@ struct NativeRootView: View {
 
 struct AgentRow: View {
     let agent: AgentSummary
-    private var folder: String { URL(fileURLWithPath: agent.workspaceDir).lastPathComponent.isEmpty ? "No workspace" : URL(fileURLWithPath: agent.workspaceDir).lastPathComponent }
-    private var projectColor: Color { ProjectColor.color(for: agent.projectId ?? agent.workspaceDir) }
-    private var initial: String { String((agent.projectTitle ?? (folder == "No workspace" ? agent.title : folder)).prefix(1)).uppercased() }
+    private var folder: String { URL(fileURLWithPath: agent.workspaceDir).lastPathComponent }
+    private var place: String { agent.projectTitle ?? (folder.isEmpty ? "No workspace" : folder) }
+    private var isUnread: Bool { agent.unread > 0 || (agent.mentions ?? 0) > 0 }
+    private var initial: String { String(agent.title.first { $0.isLetter || $0.isNumber } ?? "#").uppercased() }
+
+    /// "Project · start of the last message"; only the project on servers without previews.
+    private var detail: Text {
+        let project = Text(place).fontWeight(.medium)
+        guard let preview = agent.preview else { return project }
+        return project + Text(" · " + (preview.role == "user" ? "You: " : "") + preview.text)
+    }
+
+    private var time: String {
+        guard agent.updatedAt > 0 else { return "" }
+        let date = Date(timeIntervalSince1970: agent.updatedAt / 1000)
+        if Calendar.current.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
+        if Date().timeIntervalSince(date) < 6 * 86_400 { return date.formatted(.dateTime.weekday(.abbreviated)) }
+        return date.formatted(.dateTime.day().month(.abbreviated))
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             ZStack {
-                Circle().fill(projectColor.gradient).frame(width: 38, height: 38)
-                Text(initial).font(.headline.weight(.semibold)).foregroundStyle(.white)
+                Circle().fill(ProjectColor.color(for: agent.id).gradient).frame(width: 38, height: 38)
                 if agent.isRunning {
                     TimelineView(.animation(minimumInterval: 0.35)) { timeline in
                         let phase = Int(timeline.date.timeIntervalSinceReferenceDate * 3) % 3
-                        HStack(spacing: 2) { ForEach(0..<3, id: \.self) { index in Circle().fill(projectColor).frame(width: 3.5, height: 3.5).opacity(index == phase ? 1 : 0.25) } }
+                        HStack(spacing: 3) { ForEach(0..<3, id: \.self) { index in Circle().fill(.white).frame(width: 5, height: 5).opacity(index == phase ? 1 : 0.45) } }
                     }
+                    .accessibilityLabel("Running")
+                } else {
+                    Text(initial).font(.headline.weight(.semibold)).foregroundStyle(.white)
                 }
             }
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(agent.title).font(.callout.weight(.semibold)).lineLimit(1)
-                    if (agent.mentions ?? 0) > 0 {
-                        Label("\(agent.mentions ?? 0)", systemImage: "at")
-                            .font(.caption2.bold()).foregroundStyle(.white)
-                            .padding(.horizontal, 6).frame(minHeight: 19).background(.orange, in: Capsule())
-                            .accessibilityLabel("\(agent.mentions ?? 0) unread mentions")
-                    } else if agent.unread > 0 {
-                        Text("\(agent.unread)").font(.caption2.bold()).foregroundStyle(.white).padding(.horizontal, 6).frame(minHeight: 19).background(.blue, in: Capsule())
-                    }
+            .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(agent.title).font(.callout.weight(isUnread ? .bold : .medium)).lineLimit(1)
                     Spacer(minLength: 4)
-                    if agent.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary) }
+                    if agent.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Pinned") }
+                    Text(time).font(.caption).foregroundStyle(isUnread ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)).lineLimit(1).fixedSize()
                 }
-                Text(agent.projectTitle ?? folder).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(alignment: .top, spacing: 6) {
+                    detail.font(.caption).foregroundStyle(isUnread ? .primary : .secondary).lineLimit(2)
+                    Spacer(minLength: 0)
+                    if let mentions = agent.mentions, mentions > 0 {
+                        Label("\(mentions)", systemImage: "at")
+                            .labelStyle(.titleAndIcon)
+                            .font(.caption2.bold()).foregroundStyle(.white)
+                            .padding(.horizontal, 6).frame(minHeight: 18).background(.orange, in: Capsule())
+                            .accessibilityLabel("\(mentions) unread mentions")
+                    } else if agent.unread > 0 {
+                        Circle().fill(.tint).frame(width: 9, height: 9).padding(.top, 4).accessibilityLabel("Unread")
+                    }
+                }
             }
-        }.environment(\.defaultMinListRowHeight, 48)
+        }
+        .padding(.vertical, 4)
     }
 }
 

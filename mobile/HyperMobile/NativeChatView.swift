@@ -110,13 +110,13 @@ struct NativeChatView: View {
                 Group {
                     switch row.kind {
                     case .event(let event) where event.canvas != nil:
-                        if let canvas = event.canvas { CanvasChip(canvas: canvas) { openCanvas(canvas.itemId) } }
+                        if let canvas = event.canvas { CanvasChip(canvas: canvas, isOpen: horizontalSizeClass == .regular && canvasShown && canvasEvents.activeTabID == canvas.itemId) { openCanvas(canvas.itemId) } }
                     case .event(let event), .pending(let event): EventBubble(event: event, agentID: agent.id, baseURL: baseURL, workspacePath: agent.workspaceDir)
                     case .tools(let tools): ToolTray(events: tools) { selectedToolGroup = ToolGroupSelection(events: tools) }
                     case .partial(let partial): LiveAssistantBubble(partial: partial, agentID: agent.id, baseURL: baseURL, workspacePath: agent.workspaceDir)
                     }
                 }
-                .frame(maxWidth: 860)
+                .frame(maxWidth: 720)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 5)
                 .background {
@@ -132,7 +132,7 @@ struct NativeChatView: View {
             }
             .scrollDismissesKeyboard(.immediately)
                 AttachmentComposer(initialText: draft, baseURL: baseURL, attachments: $attachments, focused: $focused, resetID: composerResetID, sending: store.isSending, running: store.isRunning, injectText: injectText, injectEvery: injectEvery, textChanged: saveDraft, send: send, stop: stopAction)
-                    .frame(maxWidth: 860)
+                    .frame(maxWidth: 744)
                     .frame(maxWidth: .infinity)
             }
         }
@@ -209,8 +209,8 @@ struct NativeChatView: View {
     private var chatHeader: some View {
         HStack(spacing: 10) {
             if !canvasShown, let chatsVisible {
-                Button { chatsVisible.wrappedValue.toggle() } label: { Image(systemName: "sidebar.left") }
-                    .buttonStyle(.plain).frame(width: 34, height: 34)
+                Button { chatsVisible.wrappedValue.toggle() } label: { HeaderIcon("sidebar.left") }
+                    .buttonStyle(.plain)
                     .accessibilityLabel(chatsVisible.wrappedValue ? "Hide chats" : "Show chats")
             }
             chatTitle
@@ -222,7 +222,7 @@ struct NativeChatView: View {
                 .accessibilityLabel(canvasShown ? "Hide Canvas" : "Canvas, \(canvasEvents.tabs.count) open")
             Menu { chatActions
             } label: {
-                Image(systemName: "ellipsis").font(.headline).frame(width: 38, height: 38).background(Color(.secondarySystemBackground), in: Circle())
+                HeaderIcon("ellipsis").foregroundStyle(Color.primary)
             }
             .accessibilityLabel("Chat actions")
         }
@@ -281,9 +281,9 @@ struct NativeChatView: View {
     private var canvasButtonLabel: some View {
         HStack(spacing: 4) {
             Image(systemName: "rectangle.on.rectangle")
-            if !canvasEvents.tabs.isEmpty { Text("\(canvasEvents.tabs.count)").monospacedDigit() }
+            if !canvasEvents.tabs.isEmpty { Text("\(canvasEvents.tabs.count)").font(.subheadline.weight(.medium)).monospacedDigit() }
         }
-        .font(.subheadline.weight(.semibold))
+        .font(HeaderIcon.font)
     }
 
     @ViewBuilder private var chatActions: some View {
@@ -305,7 +305,7 @@ struct NativeChatView: View {
         ToolbarItem(placement: .topBarTrailing) {
             if horizontalSizeClass == .compact && !(canvasEvents.tabs.isEmpty && canvasEvents.closedTabs.isEmpty) {
                 Button { focused = false; canvasSheet = CanvasSheetTarget(itemID: nil) } label: {
-                    canvasButtonLabel
+                    canvasButtonLabel.foregroundStyle(Color.primary)
                 }
                 .accessibilityLabel("Canvas, \(canvasEvents.tabs.count) open")
             }
@@ -313,7 +313,7 @@ struct NativeChatView: View {
         ToolbarItem(placement: .topBarTrailing) {
             if horizontalSizeClass == .compact {
                 Menu { chatActions
-                } label: { Image(systemName: "ellipsis").font(.headline).frame(width: 38, height: 38).background(Color(.secondarySystemBackground), in: Circle()) }
+                } label: { HeaderIcon("ellipsis").foregroundStyle(Color.primary) }
                     .accessibilityLabel("Chat actions")
             }
         }
@@ -440,7 +440,7 @@ struct DotGridBackground: View {
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         Canvas { context, size in
-            let color = colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.085)
+            let color = colorScheme == .dark ? Color.white.opacity(0.045) : Color.black.opacity(0.035)
             var path = Path()
             var y: CGFloat = 8
             while y < size.height {
@@ -567,6 +567,19 @@ private struct LiveAssistantBubble: View {
     }
 }
 
+/// A bubble as wide as its content, at most three quarters of the column, at the trailing edge.
+private struct TrailingBubbleLayout: Layout {
+    private func bubble(_ width: CGFloat?) -> ProposedViewSize { .init(width: width.map { max(min($0, 260), $0 * 0.75) }, height: nil) }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(bubble(proposal.width))
+        return CGSize(width: proposal.width ?? size.width, height: size.height)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.maxX, y: bounds.minY), anchor: .topTrailing, proposal: bubble(bounds.width))
+    }
+}
+
 private struct EventBubble: View {
     let event: MobileEvent
     let agentID: String
@@ -580,8 +593,11 @@ private struct EventBubble: View {
     private var otherAttachments: [EventAttachment] { event.attachments.filter { $0.contentType?.hasPrefix("image/") != true } }
 
     var body: some View {
+        if isUser { TrailingBubbleLayout { row } } else { row }
+    }
+
+    private var row: some View {
         HStack(alignment: .bottom) {
-            if isUser { Spacer(minLength: 54) }
             VStack(alignment: .leading, spacing: 7) {
                 if isUser, let author = event.author {
                     Text(author.name)
@@ -591,7 +607,7 @@ private struct EventBubble: View {
                 if !isUser, let html = event.html, html.contains("<svg") || html.contains("<img") {
                     InlineHTMLView(html: html, height: $htmlHeight).frame(height: htmlHeight)
                 } else if let text = event.text, !text.isEmpty {
-                    NativeMessageText(text: text, foreground: isUser ? userTextColor : nil, baseURL: baseURL, workspacePath: workspacePath, mentions: event.mentions ?? [])
+                    NativeMessageText(text: text, foreground: isUser ? userTextColor : nil, baseURL: baseURL, workspacePath: workspacePath, mentions: event.mentions ?? [], fillsWidth: !isUser)
                 }
                 if !imageAttachments.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -610,6 +626,7 @@ private struct EventBubble: View {
                             }
                         }
                     }
+                    .frame(maxWidth: CGFloat(imageAttachments.count) * 119 - 7)
                 }
                 ForEach(Array(otherAttachments.enumerated()), id: \.offset) { _, attachment in Label(attachment.name ?? "Attachment", systemImage: "paperclip").font(.caption) }
             }
@@ -790,10 +807,7 @@ private struct AgentCanvasSurface: View {
     }
     private func canvasControl(_ systemName: String, label: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 15, weight: .semibold))
-                .frame(width: 34, height: 34)
-                .contentShape(Rectangle())
+            HeaderIcon(systemName)
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -805,6 +819,16 @@ private struct AgentCanvasSurface: View {
 }
 
 
+/// One size and weight for every icon in the chat and Canvas headers.
+private struct HeaderIcon: View {
+    static let font = Font.system(size: 17, weight: .medium)
+    let name: String
+    init(_ name: String) { self.name = name }
+    var body: some View {
+        Image(systemName: name).font(Self.font).frame(width: 36, height: 36).contentShape(Rectangle())
+    }
+}
+
 private struct CanvasSheetTarget: Identifiable {
     let id = UUID()
     /// Tab to open at once; nil starts from the list.
@@ -814,22 +838,34 @@ private struct CanvasSheetTarget: Identifiable {
 /// "The agent showed this on the Canvas": one line in the chat that opens the page.
 private struct CanvasChip: View {
     let canvas: EventCanvas
+    /// This page is on the panel beside the chat right now.
+    let isOpen: Bool
     let open: () -> Void
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 10) {
-                Image(systemName: CanvasTab.icon(for: canvas.kind)).foregroundStyle(.tint)
-                Text(canvas.title).font(.subheadline.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
+            HStack(spacing: 12) {
+                Image(systemName: CanvasTab.icon(for: canvas.kind))
+                    .font(.system(size: 18, weight: .medium)).foregroundStyle(.tint)
+                    .frame(width: 42, height: 42)
+                    .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(canvas.title).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(CanvasTab.typeName(for: canvas.kind) + (isOpen ? " · Open" : ""))
+                        .font(.caption).foregroundStyle(isOpen ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 8)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(isOpen ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.primary.opacity(0.08)), lineWidth: isOpen ? 1.5 : 0.5))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .frame(maxWidth: 380)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityLabel("Canvas: \(canvas.title)")
-        .accessibilityHint("Opens over the chat")
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
     }
 }
 
@@ -1022,6 +1058,7 @@ private struct NativeMessageText: View {
     var baseURL: URL? = nil
     var workspacePath: String = ""
     var mentions: [String] = []
+    var fillsWidth = true
     @State private var localFile: LocalFilePreview?
 
     var body: some View {
@@ -1034,7 +1071,7 @@ private struct NativeMessageText: View {
             .markdownImageProvider(HyperMarkdownImageProvider(baseURL: baseURL ?? URL(string: "https://invalid.local")!, workspacePath: workspacePath))
             .markdownTextStyle { ForegroundColor(foreground ?? .primary) }
             .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
             .environment(\.openURL, OpenURLAction { url in
                 if url.scheme == "hyper-mention" { return .handled }
                 guard let baseURL, let file = localFilePreview(for: url, baseURL: baseURL, workspacePath: workspacePath) else { return .systemAction }

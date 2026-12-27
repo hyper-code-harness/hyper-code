@@ -177,7 +177,11 @@ struct NativePadRootView: View {
         .task { sessions.activate(profiles: servers.profiles, serverStore: servers); switchServer() }
         .task(id: servers.selectedID) { if let baseURL { await mentionStore.monitor(baseURL: baseURL) } }
         .onChange(of: servers.profiles) { _, profiles in sessions.activate(profiles: profiles, serverStore: servers) }
-        .onChange(of: selectedWorkspace.agents) { _, agents in store.agents = agents }
+        .onChange(of: selectedWorkspace.agents) { _, agents in
+            store.agents = agents
+            // The list matches rows by the whole value: keep the open chat highlighted after its time or preview changes.
+            if let fresh = agents.first(where: { $0.id == selection?.id }), fresh != selection { selection = fresh }
+        }
         .onChange(of: selectedWorkspace.error) { _, error in store.error = error }
         .onChange(of: selection?.id) { _, value in
             MobileStateCache.shared.updateSelection(profileID: servers.selectedID, agentID: value)

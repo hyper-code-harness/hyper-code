@@ -12,6 +12,7 @@ function mkCtx(opts: { recent: any[]; all?: any[]; pins?: string[] }) {
             return opts.recent.slice(0, o.limit);
         } },
         project: { list: async () => [] },
+        session: { lastPreviews: async () => ({}) },
         mentions: { unreadByAgent: async () => ({}) },
         auth: { pinnedIds: async () => new Set<string>(opts.pins ?? []) },
         procs: { db: { select: async () => [] } },
@@ -25,11 +26,11 @@ describe("GET /api/mobile/v1/agents", () => {
         const ctx: any = { fns: { nav: { agents: async (opts: any) => {
             listOpts = opts;
             return [{ id: "ab", title: "Agent", model: "test:model", runState: "idle", hasUnread: true, turns: 0, lastMessageAt: 10, workspaceDir: "/tmp", delegated: false, visibility: "nav" }];
-        } }, project: { list: async () => [{ id: "p", title: "Mobile", slug: "mobile", defaultDir: "/tmp", defaultHost: "", createdBy: null, createdAt: 1, updatedAt: 1, archivedAt: null, agents: 1 }] }, mentions: { unreadByAgent: async () => ({ ab: 1 }) }, auth: { pinnedIds: async () => new Set<string>() }, procs: { db: { select: async () => [{ id: "ab", projectId: "p" }] } } } };
+        } }, project: { list: async () => [{ id: "p", title: "Mobile", slug: "mobile", defaultDir: "/tmp", defaultHost: "", createdBy: null, createdAt: 1, updatedAt: 1, archivedAt: null, agents: 1 }] }, session: { lastPreviews: async () => ({ ab: { role: "assistant", text: "Done" } }) }, mentions: { unreadByAgent: async () => ({ ab: 1 }) }, auth: { pinnedIds: async () => new Set<string>() }, procs: { db: { select: async () => [{ id: "ab", projectId: "p" }] } } } };
         const response = await route(ctx, null, { req: new Request("http://localhost/api/mobile/v1/agents"), params: {} });
         expect(response.status).toBe(200);
         expect(listOpts).toEqual({ limit: 301 });
-        expect(await response.json()).toEqual({ version: 1, offset: 0, limit: 300, hasMore: false, agents: [{ id: "ab", title: "Agent", model: "test:model", runState: "idle", unread: 1, mentions: 1, turns: 0, updatedAt: 10, workspaceDir: "/tmp", projectId: "p", projectTitle: "Mobile", pinned: false, delegated: false, visibility: "nav" }] });
+        expect(await response.json()).toEqual({ version: 1, offset: 0, limit: 300, hasMore: false, agents: [{ id: "ab", title: "Agent", model: "test:model", runState: "idle", unread: 1, mentions: 1, turns: 0, updatedAt: 10, preview: { role: "assistant", text: "Done" }, workspaceDir: "/tmp", projectId: "p", projectTitle: "Mobile", pinned: false, delegated: false, visibility: "nav" }] });
     });
 
     test("puts pinned sessions first, including those outside the recent window, then the rest by last message", async () => {

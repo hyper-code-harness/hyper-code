@@ -7,6 +7,16 @@ struct CanvasTab: Identifiable, Equatable {
 
     var icon: String { Self.icon(for: kind) }
 
+    static func typeName(for kind: String) -> String {
+        switch kind {
+        case "file": "File"
+        case "url": "Website"
+        case "browser.live": "Live browser"
+        case "svg.drawing", "excalidraw.board", "wireframer.design": "Drawing"
+        default: "Page"
+        }
+    }
+
     static func icon(for kind: String) -> String {
         switch kind {
         case "file": "doc.text"

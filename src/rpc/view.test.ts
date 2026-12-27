@@ -61,6 +61,20 @@ describe("canvas = url", () => {
         expect(ctx.fns.rpc.cleanHtml({ html: "<style>p{}</style><p>x</p>" })).toBe("<p>x</p>");
     });
 
+    test("cleanHtml returns a complete fragment: a stray closing tag cannot close the app's blocks around it", () => {
+        const clean = (html: string, scope?: string) => ctx.fns.rpc.cleanHtml({ html, scope });
+        expect(clean("<div>a</div></div></section><p>b</p>")).toBe("<div>a</div><p>b</p>");
+        expect(clean("<div><b>open")).toBe("<div><b>open</b></div>");
+        // A whole document gives its content; text that only looks like a tag stays text.
+        expect(clean("<!doctype html><html><head><title>t</title></head><body class=x><p>1 &lt; 2 &lt;/div&gt;</p></body></html>")).toBe("<p>1 &lt; 2 &lt;/div&gt;</p>");
+        // Styles inside an svg are scoped too, and the svg keeps its case-sensitive names.
+        const svg = clean('<svg viewBox="0 0 1 1"><style>g > path{fill:red}</style><linearGradient id="a"/><g></g></svg>', "#s");
+        expect(svg).toContain("#s g &gt; path{fill:red}");
+        expect(svg).toContain('viewBox="0 0 1 1"');
+        expect(svg).toContain("<linearGradient");
+        expect(clean("<div>".repeat(5000) + "x")).toContain("x");
+    });
+
     test("a view tab opens the address, moves on links, and steps back and forward", async () => {
         const show = await r.fns.canvas.show({ agentId, kind: "view", args: { url: "/rpc/memory.view?key=notes/a.md" } });
         expect(show.args).toMatchObject({ fn: "memory.view", params: { key: "notes/a.md" }, url: ctx.fns.rpc.url({ fn: "memory.view", params: { key: "notes/a.md" } }) });

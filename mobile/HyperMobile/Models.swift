@@ -16,12 +16,9 @@ struct AgentSummary: Codable, Identifiable, Hashable {
     let delegated: Bool
 
     let visibility: String
-    /// Start of the latest message; missing on older servers.
-    var preview: AgentPreview? = nil
     var isRunning: Bool { runState == "running" || runState == "claimed" }
 }
 
-struct AgentPreview: Codable, Hashable { let role: String; let text: String }
 
 struct NewsResponse: Codable { let version: Int; let items: [NewsItem]; let stats: NewsStats; let sources: [NewsSource] }
 struct NewsStats: Codable { let total: Int; let unread: Int; let liked: Int; let sources: Int }

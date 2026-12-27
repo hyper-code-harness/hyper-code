@@ -6,7 +6,6 @@
  * they fall outside the recent window, de-duplicated.
  * Order is final, clients show it as is: pinned chats first (first page, no `q`), then by the latest message, newest first.
  * With `q` the best matches come first.
- * `preview` is the start of the latest user or assistant message, null for an empty chat.
  */
 export default async function (ctx: Context, _session: Session | null, opts: { req: Request; params: Record<string, string> }) {
     const query = new URL(opts.req.url).searchParams;
@@ -38,7 +37,6 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
             || Number(b.lastMessageAt ?? 0) - Number(a.lastMessageAt ?? 0));
     }
     const ids = agents.map(agent => agent.id);
-    const previews = await ctx.fns.session.lastPreviews({ ids });
     const projectRows = ids.length ? await ctx.fns.procs.db.select({
         sql: `SELECT id, project_id AS "projectId" FROM agents WHERE id IN (${ids.map(() => "?").join(", ")})`,
         params: ids,
@@ -59,7 +57,6 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
             mentions: Number(mentions[agent.id] ?? 0),
             turns: agent.turns ?? 0,
             updatedAt: agent.lastMessageAt ?? 0,
-            preview: previews[agent.id] ?? null,
             workspaceDir: agent.workspaceDir,
             projectId: projectIdByAgent.get(agent.id) ?? null,
             projectTitle: projectIdByAgent.get(agent.id) ? projectById.get(projectIdByAgent.get(agent.id)!)?.title ?? null : null,

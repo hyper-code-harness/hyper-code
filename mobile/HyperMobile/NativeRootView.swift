@@ -113,6 +113,7 @@ struct NativeRootView: View {
                             }
                         }
                         .listStyle(.plain)
+                        .environment(\.defaultMinListRowHeight, 40)
                         .scrollContentBackground(.hidden)
                         .refreshable { await refreshSelected() }
                     }
@@ -201,7 +202,7 @@ struct NativeRootView: View {
         }
         .listRowSeparator(.visible)
         .listRowSeparatorTint(Color.primary.opacity(0.12))
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 50 }
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
         .listRowSpacing(0)
         .agentRowActions(agent, pin: { pin(agent, !agent.pinned) }, archive: { archive(agent) }, delete: { pendingDelete = agent })
@@ -261,19 +262,10 @@ struct NativeRootView: View {
     private func delete(_ agent: AgentSummary) { guard let baseURL else { return }; Task { do { _ = try await APIClient(baseURL: baseURL).deleteAgent(agentID: agent.id); await refreshSelected() } catch { store.error = error.localizedDescription } } }
 }
 
+/// One line per chat: as many chats as possible on the screen.
 struct AgentRow: View {
     let agent: AgentSummary
-    private var folder: String { URL(fileURLWithPath: agent.workspaceDir).lastPathComponent }
-    private var place: String { agent.projectTitle ?? (folder.isEmpty ? "No workspace" : folder) }
     private var isUnread: Bool { agent.unread > 0 || (agent.mentions ?? 0) > 0 }
-    private var initial: String { String(agent.title.first { $0.isLetter || $0.isNumber } ?? "#").uppercased() }
-
-    /// "Project · start of the last message"; only the project on servers without previews.
-    private var detail: Text {
-        let project = Text(place).fontWeight(.medium)
-        guard let preview = agent.preview else { return project }
-        return project + Text(" · " + (preview.role == "user" ? "You: " : "") + preview.text)
-    }
 
     private var time: String {
         guard agent.updatedAt > 0 else { return "" }
@@ -284,52 +276,28 @@ struct AgentRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                Circle().fill(ProjectColor.color(for: agent.id).gradient).frame(width: 38, height: 38)
-                if agent.isRunning {
-                    TimelineView(.animation(minimumInterval: 0.35)) { timeline in
-                        let phase = Int(timeline.date.timeIntervalSinceReferenceDate * 3) % 3
-                        HStack(spacing: 3) { ForEach(0..<3, id: \.self) { index in Circle().fill(.white).frame(width: 5, height: 5).opacity(index == phase ? 1 : 0.45) } }
-                    }
-                    .accessibilityLabel("Running")
-                } else {
-                    Text(initial).font(.headline.weight(.semibold)).foregroundStyle(.white)
+        HStack(spacing: 6) {
+            Text(agent.title).font(.callout.weight(isUnread ? .semibold : .regular)).lineLimit(1)
+            Spacer(minLength: 4)
+            if agent.isRunning {
+                TimelineView(.animation(minimumInterval: 0.35)) { timeline in
+                    let phase = Int(timeline.date.timeIntervalSinceReferenceDate * 3) % 3
+                    HStack(spacing: 2) { ForEach(0..<3, id: \.self) { index in Circle().fill(.tint).frame(width: 4, height: 4).opacity(index == phase ? 1 : 0.3) } }
                 }
+                .accessibilityLabel("Running")
             }
-            .padding(.top, 2)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(agent.title).font(.callout.weight(isUnread ? .bold : .medium)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    if agent.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Pinned") }
-                    Text(time).font(.caption).foregroundStyle(isUnread ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)).lineLimit(1).fixedSize()
-                }
-                HStack(alignment: .top, spacing: 6) {
-                    detail.font(.caption).foregroundStyle(isUnread ? .primary : .secondary).lineLimit(2)
-                    Spacer(minLength: 0)
-                    if let mentions = agent.mentions, mentions > 0 {
-                        Label("\(mentions)", systemImage: "at")
-                            .labelStyle(.titleAndIcon)
-                            .font(.caption2.bold()).foregroundStyle(.white)
-                            .padding(.horizontal, 6).frame(minHeight: 18).background(.orange, in: Capsule())
-                            .accessibilityLabel("\(mentions) unread mentions")
-                    } else if agent.unread > 0 {
-                        Circle().fill(.tint).frame(width: 9, height: 9).padding(.top, 4).accessibilityLabel("Unread")
-                    }
-                }
+            if let mentions = agent.mentions, mentions > 0 {
+                Label("\(mentions)", systemImage: "at")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption2.bold()).foregroundStyle(.white)
+                    .padding(.horizontal, 6).frame(minHeight: 18).background(.orange, in: Capsule())
+                    .accessibilityLabel("\(mentions) unread mentions")
+            } else if agent.unread > 0 {
+                Circle().fill(.tint).frame(width: 8, height: 8).accessibilityLabel("Unread")
             }
+            if agent.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Pinned") }
+            Text(time).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
         }
-        .padding(.vertical, 4)
-    }
-}
-
-private enum ProjectColor {
-    static let palette: [Color] = [.blue, .indigo, .purple, .pink, .orange, .teal, .cyan, .mint, .brown]
-    static func color(for workspace: String) -> Color {
-        var hash: UInt64 = 1469598103934665603
-        for byte in workspace.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
-        return palette[Int(hash % UInt64(palette.count))]
     }
 }
 

@@ -115,6 +115,7 @@ struct NativePadRootView: View {
                     }
                 }
             }
+            .environment(\.defaultMinListRowHeight, 40)
             .refreshable { await refreshSelected() }
             // No title: beside the server name there is room only for a clipped letter.
             .navigationTitle("")
@@ -179,7 +180,7 @@ struct NativePadRootView: View {
         .onChange(of: servers.profiles) { _, profiles in sessions.activate(profiles: profiles, serverStore: servers) }
         .onChange(of: selectedWorkspace.agents) { _, agents in
             store.agents = agents
-            // The list matches rows by the whole value: keep the open chat highlighted after its time or preview changes.
+            // The list matches rows by the whole value: keep the open chat highlighted after its time or state changes.
             if let fresh = agents.first(where: { $0.id == selection?.id }), fresh != selection { selection = fresh }
         }
         .onChange(of: selectedWorkspace.error) { _, error in store.error = error }

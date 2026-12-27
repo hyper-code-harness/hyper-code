@@ -3,7 +3,7 @@ name: suno
 description: Create songs and instrumentals in Suno from a style, lyrics and title, check progress, list the library and download mp3/m4a through the signed-in Chrome.
 ---
 Suno has no public API: everything runs in the background tab `suno-auto` of the shared Chrome, where the
-person must be signed in to suno.com. Site changes can break it.
+person must be signed in to suno.com. A closed tab is opened again by itself. Site changes can break it.
 
 1. `suno.account({})` shows credits left and the monthly download allowance.
 2. `suno.create({ style, lyrics?, title?, exclude? })` fills the form and returns `{ dryRun: true }`. Without lyrics it is an instrumental.

@@ -33,8 +33,8 @@ export default async function (
   if (want.title.length > 100) throw new Error('suno.create: title longer than 100 characters');
   if (want.exclude.length > 1000) throw new Error('suno.create: exclude longer than 1000 characters');
   const ev = (expression: string) => ctx.fns.browser.evaluate({ session: tab, expression, awaitPromise: true }) as Promise<any>;
+  const { creditsLeft } = await ctx.fns.suno.account({}); // also reopens a closed tab
   await ctx.fns.browser.navigate({ session: tab, url: 'https://suno.com/create', settleMs: 5000 });
-  const { creditsLeft } = await ctx.fns.suno.account({});
 
   const filled = await ev(`(async()=>{const want=${JSON.stringify(want)};
 const wait=ms=>new Promise(r=>setTimeout(r,ms)),vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};

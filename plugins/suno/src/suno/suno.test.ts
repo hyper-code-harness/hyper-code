@@ -63,3 +63,13 @@ test("download unlocks the song, then saves the file", async () => {
         expect(seen.findIndex(e => e.includes("download/authorize"))).toBeLessThan(seen.findIndex(e => e.includes("/api/download/clip/")));
     } finally { globalThis.fetch = realFetch; server.stop(true); }
 });
+
+test("a closed tab is forgotten and opened again", async () => {
+    const ctx = (await testCtx({ env: { PROCS_PLUGINS: "./plugins" } })) as any, b = ctx.state.registry.browser;
+    let open = false, forgotten = 0;
+    b.sessionForget = async () => { forgotten++; open = true; return { forgotten: true }; };
+    b.navigate = async () => { if (!open) throw new Error("CDP target was closed"); return ""; };
+    b.evaluate = async () => { if (!open) throw new Error("CDP target was closed"); return { status: 200, body: clip("complete") }; };
+    expect(await ctx.fns.suno.status({ ids: [ID] })).toMatchObject([{ id: ID, done: true }]);
+    expect(forgotten).toBe(1);
+});

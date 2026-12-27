@@ -15,7 +15,8 @@ export default async function (
 ): Promise<any> {
   const tab = 'suno-auto';
   if (!opts.path?.startsWith('/api/')) throw new Error('suno.api: path must start with /api/');
-  const open = () => ctx.fns.browser.navigate({ session: tab, url: 'https://suno.com/create', settleMs: 4000 });
+  const go = () => ctx.fns.browser.navigate({ session: tab, url: 'https://suno.com/create', settleMs: 4000 });
+  const open = () => go().catch(async () => { await ctx.fns.browser.sessionForget({ session: tab }); return go(); }); // the tab was closed: start a new one
   const href = await ctx.fns.browser.evaluate({ session: tab, expression: 'location.href' }).catch(() => '');
   if (!String(href).startsWith('https://suno.com/')) await open();
   const expression = `(async()=>{const ck=n=>{const c=document.cookie.split('; ').find(x=>x.startsWith(n+'='));return c?decodeURIComponent(c.slice(n.length+1)):''};

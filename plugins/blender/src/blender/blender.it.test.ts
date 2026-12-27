@@ -60,4 +60,49 @@ c.data.materials.clear(); c.data.materials.append(m)` });
         expect(gltf.materials.find((x: any) => x.name.startsWith("checks")).pbrMetallicRoughness.baseColorTexture).toBeDefined();
         expect(ctx.fns.blender.exportModel({ blend, out, exclude: ["Nope"] })).rejects.toThrow("no object named Nope");
     }, 120_000);
+
+    test("a heavy figure is lightened, rigged and packed", async () => {
+        const ctx = await mk();
+        const raw = `${dir}/man.glb`, lite = `${dir}/lite.glb`, rigged = `${dir}/rig.glb`, packed = `${dir}/web.glb`;
+        // a man of rounded boxes in an A-pose, two metres tall
+        await ctx.fns.blender.run({ args: { out: raw }, script: `
+import bpy, math
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def box(x, z, sx, sz, turn=0):
+    bpy.ops.mesh.primitive_cube_add(location=(x, 0, z), rotation=(0, turn, 0)); o = bpy.context.object; o.scale = (sx, .1, sz)
+    m = o.modifiers.new('s', 'SUBSURF'); m.levels = 4; m.subdivision_type = 'SIMPLE'
+box(0, 1.25, .2, .37); box(0, 1.8, .12, .2)
+for s in (1, -1): box(s * .12, .47, .08, .47); box(s * .38, 1.3, .06, .32, -s * .6)
+bpy.ops.export_scene.gltf(filepath=ARGS['out'], export_format='GLB', export_apply=True)` });
+        const l = await ctx.fns.blender.lighten({ model: raw, out: lite, faces: 3000 });
+        expect(l.faces).toBeGreaterThan(1000); expect(l.faces).toBeLessThanOrEqual(3100);
+        const r = await ctx.fns.blender.rigHuman({ model: lite, out: rigged });
+        expect(r.bones).toHaveLength(11); expect(r.weighted).toBeGreaterThan(0.9);
+        expect((await ctx.fns.blender.readGlb({ path: rigged })).json.skins).toHaveLength(1);
+        await expect(ctx.fns.blender.rigHuman({ model: rigged, out: `${dir}/again.glb` })).rejects.toThrow("already has a skeleton");
+        await expect(ctx.fns.blender.lighten({ model: lite, out: lite })).rejects.toThrow("differ");
+        if (Bun.which("ffmpeg")) {
+            const w = await ctx.fns.blender.packWeb({ model: rigged, out: packed });
+            expect(w.bytes).toBeLessThan(w.before);
+            expect((await ctx.fns.blender.readGlb({ path: packed })).json.nodes.map((n: any) => n.name)).toContain("armL");
+        }
+    }, 120_000);
+});
+
+test("mergeClips adds clips by bone name, reports missing bones and limits travel", async () => {
+    const ctx = await mk();
+    const f = (...v: number[]) => new Uint8Array(new Float32Array(v).buffer);
+    const model = `${dir}/m.glb`, clip = `${dir}/c.glb`, out = `${dir}/o.glb`;
+    await ctx.fns.blender.writeGlb({ path: model, bin: f(0), json: { asset: { version: "2.0" }, nodes: [{ name: "Hips" }], skins: [{ joints: [0] }], bufferViews: [{ buffer: 0, byteLength: 4 }], accessors: [] } });
+    await ctx.fns.blender.writeGlb({ path: clip, bin: f(1, 2, 10, 5, 0, 14, 6, 0), json: {
+        asset: { version: "2.0" }, nodes: [{ name: "Tail" }, { name: "Hips" }],
+        bufferViews: [{ buffer: 0, byteLength: 8 }, { buffer: 0, byteOffset: 8, byteLength: 24 }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 2, type: "SCALAR" }, { bufferView: 1, componentType: 5126, count: 2, type: "VEC3" }],
+        animations: [{ samplers: [{ input: 0, output: 1 }], channels: [0, 1].map(node => ({ sampler: 0, target: { node, path: "translation" } })) }] } });
+    const r = await ctx.fns.blender.mergeClips({ model, out, travel: 0.5, clips: [{ file: clip, name: "sway" }] });
+    expect(r.clips).toEqual([{ name: "sway", seconds: 1, bones: 1, missing: ["Tail"] }]);
+    const { json, bin } = await ctx.fns.blender.readGlb({ path: out });
+    const a = json.accessors[json.animations[0].samplers[0].output], at = bin.byteOffset + json.bufferViews[a.bufferView].byteOffset;
+    expect([...new Float32Array(bin.buffer.slice(at, at + 24))]).toEqual([-1, 5, 0, 1, 6, 0]);
+    await expect(ctx.fns.blender.mergeClips({ model: clip, out, clips: [{ file: clip, name: "x" }] })).rejects.toThrow("no skeleton");
 });

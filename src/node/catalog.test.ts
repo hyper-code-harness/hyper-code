@@ -21,6 +21,13 @@ describe("node relay catalogue capabilities", () => {
             { id: "gpt-test", api: "responses", provider: "codex", account: "default", kind: "subscription" },
         ]);
     });
+    test("pooled Claude names the account that serves now, not the first one listed", async () => {
+        const ctx = await fixture({ "anthropic-oauth": ["anthropic-oauth/spent:claude-opus-5-5", "anthropic-oauth/fresh:claude-opus-5-5"] });
+        ctx.state.registry.llm.resolveEndpoint = async () => ({ provider: "anthropic-oauth", account: "fresh", pooled: true, api: "anthropic", kind: "subscription" });
+        expect(await ctx.fns.node.catalog({})).toEqual([
+            { id: "claude-opus-5-5", api: "anthropic", provider: "anthropic-oauth", account: "fresh", kind: "subscription" },
+        ]);
+    });
     test("a subscription wins over a paid API key for the same model id", async () => {
         const ctx = await fixture({ openai: ["openai:gpt-6.3-astra"], codex: ["codex:gpt-6.3-astra", "codex/persona:gpt-6.3-astra"] });
         ctx.state.registry.llm.resolveEndpoint = async (_c: unknown, _s: unknown, opts: { model: string }) =>

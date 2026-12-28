@@ -57,7 +57,10 @@ export default async function (
                 } else continue;
             }
             if ((ep.api !== "anthropic" && ep.api !== "responses" && ep.api !== "openai" && ep.api !== "interactions") || ep.provider === "cursor" || ep.kind === "local") continue;
-            const entry = { id, api: ep.api, provider, account, kind: ep.kind };
+            // Pooled Claude: name the account that serves now, not the first one listed. The client greys a model
+            // out by the quota of the account named here, so a spent first account hid every Claude model.
+            const serving = "pooled" in ep && ep.pooled && ep.account ? ep.account : account;
+            const entry = { id, api: ep.api, provider, account: serving, kind: ep.kind };
             if (seen.has(id)) {
                 // Same id from a paid API key and a subscription: the subscription serves it.
                 const at = out.findIndex((e) => e.id === id);

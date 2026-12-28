@@ -12,6 +12,7 @@
  * HTTP transports implemented by node.relay are exported. Cursor uses a local
  * SDK, not a relay endpoint, even when its model id matches a native provider.
  * Cached chained entries are subject to the same transport restriction.
+ * When a model id is served both by a subscription and by a paid API key, the subscription wins.
  * @param opts.providers Provider allow-list; empty means every shareable provider.
  * @param opts.excludeNode Node name not to chain back into (the requesting client).
  * @param opts.hops Current hop count; chained entries are omitted at the limit.
@@ -55,9 +56,16 @@ export default async function (
                     ep = { api: "anthropic" as const, provider, kind: "subscription" as const };
                 } else continue;
             }
-            if ((ep.api !== "anthropic" && ep.api !== "responses" && ep.api !== "openai" && ep.api !== "interactions") || ep.provider === "cursor" || ep.kind === "local" || seen.has(id)) continue;
+            if ((ep.api !== "anthropic" && ep.api !== "responses" && ep.api !== "openai" && ep.api !== "interactions") || ep.provider === "cursor" || ep.kind === "local") continue;
+            const entry = { id, api: ep.api, provider, account, kind: ep.kind };
+            if (seen.has(id)) {
+                // Same id from a paid API key and a subscription: the subscription serves it.
+                const at = out.findIndex((e) => e.id === id);
+                if (ep.kind === "subscription" && out[at]?.kind === "api") out[at] = entry;
+                continue;
+            }
             seen.add(id);
-            out.push({ id, api: ep.api, provider, account, kind: ep.kind });
+            out.push(entry);
         }
     }
     // Chained: what our own nodes offer, from their cached catalogue only, one

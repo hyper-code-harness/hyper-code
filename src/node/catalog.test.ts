@@ -21,6 +21,21 @@ describe("node relay catalogue capabilities", () => {
             { id: "gpt-test", api: "responses", provider: "codex", account: "default", kind: "subscription" },
         ]);
     });
+    test("a subscription wins over a paid API key for the same model id", async () => {
+        const ctx = await fixture({ openai: ["openai:gpt-6.3-astra"], codex: ["codex:gpt-6.3-astra", "codex/persona:gpt-6.3-astra"] });
+        ctx.state.registry.llm.resolveEndpoint = async (_c: unknown, _s: unknown, opts: { model: string }) =>
+            ({ provider: opts.model.split(/[/:]/)[0]!, api: "responses", kind: opts.model.startsWith("openai") ? "api" : "subscription" });
+        expect(await ctx.fns.node.catalog({})).toEqual([{ id: "gpt-6.3-astra", api: "responses", provider: "codex", account: "default", kind: "subscription" }]);
+    });
+    test("upstream resolves the wire api for the requested model, not for the provider", async () => {
+        const ctx = await fixture({});
+        ctx.state.registry.llm.resolveEndpoint = async (_c: unknown, _s: unknown, opts: { model: string }) => {
+            const api = opts.model === "openai:gpt-6.3-astra" ? "responses" : "openai";
+            return { provider: "openai", account: "default", api, kind: "api", apiKey: "k", url: `https://api.openai.com/v1/${api}` };
+        };
+        const up = await ctx.fns.node.upstream({ provider: "openai", api: "responses", model: "gpt-6.3-astra" });
+        expect(up?.url).toBe("https://api.openai.com/v1/responses");
+    });
     test("Claude disappearance does not promise same-id Cursor, including stale cached api", async () => {
         const ctx = await fixture({ cursor: ["cursor:claude-opus-5-5"] }, [
             { id: "claude-opus-5-5", provider: "cursor", api: "anthropic", account: "default", kind: "subscription" },

@@ -95,6 +95,26 @@ describe("llm.listModels", () => {
         }
     });
 
+    test("a Codex outage keeps the last good list; a refused login clears it", async () => {
+        const realFetch = globalThis.fetch;
+        let answer: () => Response = () => Response.json({ models: [{ slug: "gpt-x" }] });
+        globalThis.fetch = (async (input: any, init?: any) => String(input?.url ?? input).includes("/codex/models") ? answer() : realFetch(input, init)) as typeof fetch;
+        try {
+            const ctx = offline([account("codex", "default")], { codexCliVersion: async () => "0.0.0", refreshCodex: async () => "tok" });
+            (ctx as any).state = {};
+            const list = async () => { delete (ctx.state as any).llmModelCatalog; return (await listModels(ctx, null, { skipNodes: true })).codex; };
+            expect(await list()).toEqual(["codex:gpt-x"]);
+            answer = () => { throw new Error("timeout"); };
+            expect(await list()).toEqual(["codex:gpt-x"]);
+            answer = () => new Response("down", { status: 503 });
+            expect(await list()).toEqual(["codex:gpt-x"]);
+            answer = () => new Response("no", { status: 401 });
+            expect(await list()).toBeUndefined();
+        } finally {
+            globalThis.fetch = realFetch;
+        }
+    });
+
     // The contract that keeps this class of bug out: every provider llm.listAccounts can report gets a catalogue
     // for a NAMED account (no default login present), and each route resolves back to that provider and account.
     test("contract: every provider listAccounts reports has a per-account catalogue that resolveEndpoint routes", async () => {

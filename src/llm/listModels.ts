@@ -193,19 +193,25 @@ const CLAUDE_MODELS = [
  */
 const SUBSCRIPTIONS: Record<string, (ctx: Context, a: Account) => Promise<string[]>> = {
     codex: async (ctx, a) => {
-        if (a.needsReconnect) return [];
-        const tok = await ctx.fns.llm.refreshCodex({ account: a.account });
-        if (!tok) return [];
-        const version = await ctx.fns.llm.codexCliVersion({});
-        const r = await fetch(`https://chatgpt.com/backend-api/codex/models?client_version=${encodeURIComponent(version)}`, {
-            headers: { "authorization": `Bearer ${tok}`, "originator": "codex_cli_rs" },
-            signal: AbortSignal.timeout(3000),
-        });
-        if (!r.ok) return [];
-        const j: any = await r.json();
-        return (j.models ?? [])
-            .filter((m: any) => m.visibility !== "hidden" && m.visibility !== "hide" && m.supported_in_api !== false)
-            .map((m: any) => String(m.slug));
+        // The last good list per account. A timeout or a 5xx says nothing about the plan, and dropping the
+        // models would make node.relay answer 404 to clients that are using them. A refused login does clear it.
+        const lastGood: Record<string, string[]> = (ctx as any).state ? ((ctx.state as any).llmCodexModels ??= {}) : {};
+        if (a.needsReconnect) { delete lastGood[a.account]; return []; }
+        try {
+            const tok = await ctx.fns.llm.refreshCodex({ account: a.account });
+            if (!tok) return lastGood[a.account] ?? [];
+            const version = await ctx.fns.llm.codexCliVersion({});
+            const r = await fetch(`https://chatgpt.com/backend-api/codex/models?client_version=${encodeURIComponent(version)}`, {
+                headers: { "authorization": `Bearer ${tok}`, "originator": "codex_cli_rs" },
+                signal: AbortSignal.timeout(3000),
+            });
+            if (r.status === 401 || r.status === 403) { delete lastGood[a.account]; return []; }
+            if (!r.ok) return lastGood[a.account] ?? [];
+            const j: any = await r.json();
+            return lastGood[a.account] = (j.models ?? [])
+                .filter((m: any) => m.visibility !== "hidden" && m.visibility !== "hide" && m.supported_in_api !== false)
+                .map((m: any) => String(m.slug));
+        } catch { return lastGood[a.account] ?? []; }
     },
     // kimiCodingModels returns full routes (its own per-account cache); strip them back to ids.
     "kimi-coding": async (ctx, a) => a.needsReconnect ? [] : (await ctx.fns.llm.kimiCodingModels({ account: a.account })).map(id => id.slice(id.indexOf(":") + 1)),

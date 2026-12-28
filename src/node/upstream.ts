@@ -13,6 +13,7 @@
  * @param opts.provider Own provider name, e.g. "claude-code".
  * @param opts.account Credential account within the provider. @default "default"
  * @param opts.api Wire api of the request being relayed.
+ * @param opts.model Requested model id; one provider may speak different wire apis per model (openai: gpt-6* is responses).
  * @param opts.sessionId Client-supplied session id forwarded to providers that key caches on it.
  */
 export default async function (
@@ -25,12 +26,14 @@ export default async function (
         account?: string;
         /** Wire api of the request being relayed. */
         api: "anthropic" | "responses" | "openai" | "interactions";
+        /** Requested model id: the wire api and URL may depend on it. */
+        model?: string;
         /** Client session id forwarded to cache-keyed providers. */
         sessionId?: string;
     },
 ): Promise<{ url: string; headers: Record<string, string>; kind: string; provider: string; account: string } | null> {
     const requestedAccount = opts.account ?? "default";
-    const ep = await ctx.fns.llm.resolveEndpoint({ model: `${opts.provider}${requestedAccount === "default" ? "" : `/${requestedAccount}`}:x` });
+    const ep = await ctx.fns.llm.resolveEndpoint({ model: `${opts.provider}${requestedAccount === "default" ? "" : `/${requestedAccount}`}:${opts.model || "x"}` });
     const account = ep.account;
     if (ep.api !== opts.api) throw new Error(`model api mismatch: ${opts.provider} speaks ${ep.api}, request is ${opts.api}`);
     let apiKey: string | null = ep.apiKey;

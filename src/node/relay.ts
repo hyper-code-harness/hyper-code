@@ -65,7 +65,7 @@ export default async function (
             headers: withBeta({ "content-type": "application/json", authorization: `Bearer ${token}`, "x-hyper-hops": String(auth.hops + 1), accept: opts.req.headers.get("accept") ?? "*/*" }) });
     } else {
         const send = async (): Promise<Response> => {
-            const up = await ctx.fns.node.upstream({ provider: entry.provider, account: entry.account, api: opts.api, sessionId: opts.req.headers.get("session_id") ?? undefined });
+            const up = await ctx.fns.node.upstream({ provider: entry.provider, account: entry.account, api: opts.api, model, sessionId: opts.req.headers.get("session_id") ?? undefined });
             if (!up) return Response.json({ error: `${entry.provider}: no credentials on the host` }, { status: 503 });
             const init = { method: "POST", headers: withBeta(up.headers), body, signal: opts.req.signal };
             // fetchClaude observes each actual send, including quota/401 retries.

@@ -32,6 +32,12 @@ These modify the real Zulip account. Do not call them without a clear user reque
 
 `zulip.api` is the low-level escape hatch. Prefer the wrappers above and treat non-GET calls as writes.
 
+## Confidential channels and topics
+
+`zulip.api` refuses requests aimed at a closed channel or topic and removes closed ones from message, channel, topic and event answers. Closed means: the topic name, channel name or channel description contains the word from the setting `zulip.confidentialMarker` (default `confidential`, any case), or the setting `zulip.blocklist` lists it: `[{ instance, streamId? | channel?, topic?, note? }]`, an entry without `topic` closes the whole channel. If the channel list or the stop-list cannot be read, the request fails.
+
+Keep the stop-list in `~/.hyper/settings/$settings_zulip.json`, never in this repository: topic names may name clients. Before linking a channel or topic to anything, call `zulip.blocked({ instance, items: [{ streamId?, channel?, topic? }] })`.
+
 ## Examples
 
 ```ts

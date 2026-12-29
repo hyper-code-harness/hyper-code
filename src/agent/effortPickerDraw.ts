@@ -15,7 +15,7 @@ export default function (ctx: Context, _session: Session | null, opts: {
     model: string;
     /** The levels this model offers, in order. */
     levels: Array<{
-        /** Value the row sets: auto, off, minimal, low, medium, high, xhigh. */ effort: string;
+        /** Value the row sets: auto, off, minimal, low, medium, high, xhigh, max. */ effort: string;
         /** On the row: "High", "Max". */ label: string;
         /** Under it: "Hard debugging and planning". */ detail: string;
         /** Phosphor icon of the row: "brain". */ icon: string;

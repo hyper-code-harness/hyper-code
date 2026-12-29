@@ -15,9 +15,11 @@ test("the model is named in words, with its route in the tooltip; the effort chi
     });
     agent.reasoningEffort = "high";
     expect((await chips()).effort).toEqual({ name: "High", title: "Reasoning effort · high", label: "Change reasoning effort: high" });
-    // The top level reads Max.
+    // xhigh and max are two levels with two names.
     agent.reasoningEffort = "xhigh";
-    expect((await chips()).effort).toEqual({ name: "Max", title: "Reasoning effort · xhigh", label: "Change reasoning effort: xhigh" });
+    expect((await chips()).effort).toEqual({ name: "xHigh", title: "Reasoning effort · xhigh", label: "Change reasoning effort: xhigh" });
+    agent.reasoningEffort = "max";
+    expect((await chips()).effort).toEqual({ name: "Max", title: "Reasoning effort · max", label: "Change reasoning effort: max" });
 });
 
 test("a model with no levels to choose from has no effort chip; an unknown agent has no chips", async () => {

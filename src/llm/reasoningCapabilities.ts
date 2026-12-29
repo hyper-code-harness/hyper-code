@@ -41,15 +41,29 @@ export default async function (
         return { supported: ["auto", "off", "minimal", "low", "medium", "high", "xhigh"], defaultEffort: "medium", mode: "openai-effort" };
     }
 
+    // Anthropic's Models API says which levels a Claude model takes and whether its thinking can be turned off.
+    // The two hand-written Claude rules below are the fallback for when that catalogue is unavailable.
+    if (provider === "claude-code" || provider === "anthropic-oauth" || provider === "anthropic") {
+        const account = /^[a-z][\w-]*\/([\w.-]+):/.exec(model)?.[1];
+        const live = await ctx.fns?.llm?.claudeModelCapabilities?.({ modelId, provider, account }).catch(() => null);
+        if (live && live.adaptive && live.effort.length) return {
+            supported: ["auto", ...(live.canDisable ? ["off" as const] : []), ...live.effort],
+            // "auto" keeps its meaning: 4.6 asks for medium, every other model gets no effort and decides itself.
+            defaultEffort: /(opus|sonnet)-4-6/.test(modelId) ? "medium" : "off",
+            mode: "anthropic-adaptive",
+        };
+        if (live) return { supported: ["auto", "off"], defaultEffort: "off", mode: "none" };
+    }
+
     // Claude 5: adaptive thinking is always on (the API rejects thinking.type "disabled"), only its effort is
     // chosen — low…max. "auto" sends no effort and lets the model decide, as before levels existed.
     if ((provider === "claude-code" || provider === "anthropic-oauth" || provider === "anthropic") && /(opus|sonnet)-5/.test(modelId)) {
         const max = /opus-5/.test(modelId);
-        return { supported: ["auto", "low", "medium", "high", ...(max ? ["xhigh" as const] : [])], defaultEffort: "off", mode: "anthropic-adaptive" };
+        return { supported: ["auto", "low", "medium", "high", ...(max ? ["xhigh" as const, "max" as const] : [])], defaultEffort: "off", mode: "anthropic-adaptive" };
     }
     if ((provider === "claude-code" || provider === "anthropic-oauth" || provider === "anthropic") && /(opus|sonnet)-4-6/.test(modelId)) {
         const max = /opus-4-6/.test(modelId);
-        return { supported: ["auto", "off", "low", "medium", "high", ...(max ? ["xhigh" as const] : [])], defaultEffort: "medium", mode: "anthropic-adaptive" };
+        return { supported: ["auto", "off", "low", "medium", "high", ...(max ? ["max" as const] : [])], defaultEffort: "medium", mode: "anthropic-adaptive" };
     }
     return { supported: ["auto", "off"], defaultEffort: "off", mode: "none" };
 }

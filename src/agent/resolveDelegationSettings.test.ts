@@ -33,7 +33,7 @@ describe("delegation settings preflight", () => {
     test("keeps every requested effort even when the model cannot apply it", async () => {
         const ctx = await mkTestCtx();
         const parent = await ctx.fns.agent.start({ model: "mock:parent" });
-        for (const reasoningEffort of ["auto", "off", "minimal", "low", "medium", "high", "xhigh"] as const) {
+        for (const reasoningEffort of ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const) {
             expect(await ctx.fns.agent.resolveDelegationSettings({ parent, model: "mock:reviewer", reasoningEffort })).toEqual({ model: "mock:reviewer", reasoningEffort });
         }
     });

@@ -26,6 +26,8 @@ in `src/canvas/$script_canvas.js` (`canvasTarget` + `howOpen`, and `viewFormAddr
 | inside a tab | `target="_blank"`, `data-canvas-open="browser"`, a Hyper page without a kind | **new browser tab** |
 | inside a tab | Shift/Alt click | the browser's own behaviour |
 | in the chat | plain click on an address with a kind | new canvas tab, or switches to the tab already showing it; never touches another tab's history |
+| in the chat | plain click on a Hyper page without a kind (`/settings`, another chat) | **new browser tab**; the chat stays |
+| in the chat | plain click on a message of the same chat (`/agent/<id>#m-12`) | left to the browser: it scrolls to the message if that is loaded; no new tab |
 | in the chat | modifier/middle click, `target="_blank"` | the browser's own behaviour |
 | tab chrome | ↗ in the address bar | new browser tab |
 

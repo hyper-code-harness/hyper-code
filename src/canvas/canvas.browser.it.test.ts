@@ -465,3 +465,72 @@ test.skipIf(!CDP)("a view form's fields go over its action's params as strings; 
         await tab.close();
     }
 }, 60_000);
+
+// Links in the chat (docs/canvas-links.md, "in the chat"). The handler looked for .prose only while answers are drawn
+// as .w-markdown, so the browser followed every link of an answer in the chat's own tab and the chat was gone.
+test.skipIf(!CDP)("a link in an agent's answer never replaces the chat: canvas tab, else a new browser tab", async () => {
+    const site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => new Response("<p>site</p>", { headers: { "content-type": "text/html", ...(new URL(req.url).pathname === "/deny" ? { "x-frame-options": "DENY" } : {}) } }) });
+    const origin = `http://127.0.0.1:${site.port}`;
+    const agent = await ctx.fns.agent.start({ model: "mock:test" });
+    const links: Record<string, string> = {
+        view: "/rpc/skills.page?%7B%7D", file: `/files/absolute${process.cwd()}/README.md`, site: `${origin}/ok`, deny: `${origin}/deny`,
+        settings: "/settings", other: "/agent/someone-else", own: `/agent/${agent.id}#m-0`,
+    };
+    // mkTestCtx renders Markdown as is, so the answer is written as the HTML it would become.
+    const html = Object.entries(links).map(([name, href]) => `<p><a href="${href}">${name}</a></p>`).join("") + `<p><a href="/settings" target="_blank">blank</a></p>`;
+    await ctx.fns.session.appendAssistantEvent({ id: agent.id, payload: { text: html, messageIdx: 0 } });
+    const address = `/agent/${agent.id}`;
+    const tab = await openTab(`http://127.0.0.1:${server.port}${address}`);
+    try {
+        const ready = "!!(window.__hyperCanvasInstalled && document.querySelector('[data-canvas-agent]') && document.querySelector('#chat-panel .w-markdown a[href]'))";
+        for (let i = 0; i < 100 && !(await tab.evaluate(ready)); i++) await Bun.sleep(50);
+        expect(await tab.evaluate(ready)).toBe(true);
+        // __stay is lost when the page is left, even for a page that looks the same.
+        await tab.evaluate("window.__stay = true; window.__opened = []; window.open = url => { window.__opened.push(String(url)); return null; }; true");
+        const now = () => tab.evaluate("({ stay: !!window.__stay, path: location.pathname, tabs: document.querySelectorAll('[data-canvas-tab]').length, opened: window.__opened })");
+        const click = (name: string) => tab.evaluate(`[...document.querySelectorAll('#chat-panel .w-markdown a[href]')].find(a => a.textContent === '${name}').click(); true`);
+        const opened: string[] = [];
+        let tabs = 0;
+        for (const [name, where] of [["view", "canvas"], ["file", "canvas"], ["site", "canvas"], ["deny", "browser"], ["settings", "browser"], ["other", "browser"], ["own", "here"]] as const) {
+            await click(name);
+            if (where === "canvas") tabs++;
+            if (where === "browser") opened.push(new URL(links[name]!, `http://127.0.0.1:${server.port}`).href);
+            const want = { stay: true, path: address, tabs, opened };
+            let state: any = null;
+            for (let i = 0; i < 100; i++) { state = await now(); if (!state?.stay || Bun.deepEquals(state, want)) break; await Bun.sleep(50); }
+            expect({ name, ...state }).toEqual({ name, ...want });
+        }
+
+        // The browser's own clicks stay the browser's: the handler must not cancel them.
+        const cancelled = await tab.evaluate(`(() => {
+            const seen = {};
+            const last = e => { seen.now = e.defaultPrevented; e.preventDefault(); };
+            window.addEventListener('click', last);
+            const press = (name, init) => { [...document.querySelectorAll('#chat-panel .w-markdown a[href]')].find(a => a.textContent === name).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })); return seen.now; };
+            const out = { blank: press('blank', {}), ctrl: press('view', { ctrlKey: true }), meta: press('settings', { metaKey: true }), plain: press('settings', {}) };
+            window.removeEventListener('click', last);
+            return out;
+        })()`);
+        expect(cancelled).toEqual({ blank: false, ctrl: false, meta: false, plain: true });
+    } finally {
+        await tab.close();
+        site.stop(true);
+    }
+}, 60_000);
+
+test.skipIf(!CDP)("a link in the text of an input card opens on the canvas too", async () => {
+    const agent = await ctx.fns.agent.start({ model: "mock:test" });
+    await ctx.fns.input.request({ agentId: agent.id, kind: "confirm", title: "Send?", message: '<a href="/rpc/skills.page?%7B%7D">view</a>', spec: {} });
+    const tab = await openTab(`http://127.0.0.1:${server.port}/agent/${agent.id}`);
+    try {
+        const ready = "!!(window.__hyperCanvasInstalled && document.querySelector('[data-canvas-agent]') && document.querySelector('#chat-panel .prose a[href]'))";
+        for (let i = 0; i < 100 && !(await tab.evaluate(ready)); i++) await Bun.sleep(50);
+        expect(await tab.evaluate(ready)).toBe(true);
+        await tab.evaluate("window.__stay = true; document.querySelector('#chat-panel .prose a[href]').click(); true");
+        let state: any = null;
+        for (let i = 0; i < 100; i++) { state = await tab.evaluate("({ stay: !!window.__stay, tabs: document.querySelectorAll('[data-canvas-tab]').length })"); if (!state?.stay || state.tabs === 1) break; await Bun.sleep(50); }
+        expect(state).toEqual({ stay: true, tabs: 1 });
+    } finally {
+        await tab.close();
+    }
+}, 30_000);

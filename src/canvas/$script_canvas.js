@@ -640,18 +640,28 @@
         return !href || href.startsWith('#') || /^(javascript|mailto|tel|data|blob):/i.test(href) || a.hasAttribute('download') ? null : href;
     };
 
-    // In the chat: a plain click opens the link as a canvas tab (or switches to the tab already showing it).
-    // A modifier or middle click keeps the browser's own behaviour, and so does a link with no canvas kind.
+    // A Hyper page the canvas has no kind for (/settings, another chat). This chat's own address (a link to one of
+    // its messages, /agent/<id>#m-12) is not one: the browser handles it without leaving the page.
+    const otherHyperPage = (href, root) => {
+        let u;
+        try { u = new URL(href, location.href); } catch { return false; }
+        return u.origin === location.origin && u.pathname !== location.pathname && u.pathname !== `/agent/${encodeURIComponent(agentOf(root))}`;
+    };
+
+    // In the chat (an agent's answer is .w-markdown, the text of an input card .prose): a plain click opens the link
+    // as a canvas tab (or switches to the tab already showing it), and a Hyper page with no canvas kind in a new
+    // browser tab: a link never replaces the chat. A modifier or middle click keeps the browser's own behaviour.
     document.addEventListener('click', event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        const a = event.target.closest?.('#chat-panel .prose a[href]');
+        const a = event.target.closest?.('#chat-panel :is(.w-markdown, .prose) a[href]');
         const root = page();
         if (!a || !root || a.target === '_blank' || a.getAttribute('data-canvas-open') === 'browser') return;
         const href = plainHref(a);
         const show = href && canvasTarget(href);
-        if (!show) return;
+        if (!show && !(href && otherHyperPage(href, root))) return;
         event.preventDefault();
-        showTab(root, show, href);
+        if (show) showTab(root, show, href);
+        else openBrowser(href);
     });
 
     // Inside a tab (a view's fragment, the Files viewer): a plain click moves this tab and adds a history step;

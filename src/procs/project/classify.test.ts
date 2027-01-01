@@ -23,3 +23,9 @@ test("classify: types and .test.ts are not registered", () => {
     expect(ctx.fns.procs.project.classify({ rel: "billing/$type_Invoice.ts" }).kind).toBe("type");
     expect(ctx.fns.procs.project.classify({ rel: "billing/add.test.ts" }).kind).toBe("skip");
 });
+
+test("classify: $toolhook_<name>.ts → toolhook kind", () => {
+    expect(ctx.fns.procs.project.classify({ rel: "rtk/$toolhook_rtk.ts" }))
+        .toMatchObject({ kind: "toolhook", name: "rtk", moduleDir: "rtk" });
+    expect(ctx.fns.procs.project.classify({ rel: "rtk/$toolhook_rtk.test.ts" }).kind).toBe("skip");
+});

@@ -54,3 +54,18 @@ test('storage failure is explicit, bounded and never claims a readable reference
         expect(r.content.length).toBeLessThan(3200);
     }
 });
+
+test('retains full pre-hook output in result storage even when compressed output fits inline', async () => {
+    const h = harness();
+    const rawOutput = 'RAW_' + 'x'.repeat(9000);
+    const r = await stashResult(
+        { fns: { resultStore: { write: async (args: any) => { h.writes.push(args); return h.ref; }, prepare: (o: any) => prepare({ fns: { resultStore: { write: async () => h.ref } } } as any, null, o) } } } as any,
+        null,
+        { agent: h.agent, output: 'short compressed summary', kind: 'bash', rawOutput },
+    );
+    expect(h.writes).toEqual([{ ownerAgentId: 'test', kind: 'bash', text: rawOutput }]);
+    expect(r.result_ref).toEqual(h.ref);
+    expect(r.content).toContain('short compressed summary');
+    expect(r.content).toContain(h.ref.id);
+    expect(r.content).toContain('readResult(');
+});

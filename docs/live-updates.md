@@ -126,6 +126,31 @@ Current subscribers:
 For server-rendered fragments prefer a live region (`ui.live`, see ui-live-rendering.md): it gets
 re-fetching on events and on gaps for free.
 
+## When the server goes away: the reconnect pill
+
+`client.js` also reports the state of the stream: `hyperLive.connection(fn)` calls `fn(up, { restarted })` when the
+stream breaks by itself (`up` false) and when the server greets it again (`up` true; `restarted` when the greeting
+comes from a different process than the one that rendered the page). A close the tab asked for (a topic change, a
+hidden HTTP/1.1 tab) is neither. `hyperLive.connected()` reads the state, `hyperLive.reconnect()` skips the retry
+back-off.
+
+`ui/controlScript.ts` turns that into `#hyper-reconnect-loader`, a small pill at the top centre with a native
+indeterminate `<progress class="w-spin">`:
+
+- It appears only when the stream has been down for 800 ms; a shorter glitch shows nothing.
+- Text: `Reconnecting…`, or `Updating… reconnecting` when `/update` set the restart flag, or `Updated. Reloading…` when
+  the server that answers is a new process (the page then reloads, as before).
+- While the stream is down the page asks the server every 400 ms and calls `hyperLive.reconnect()` as soon as it
+  answers, so recovery does not wait for the 1 s to 10 s retry back-off.
+- It goes the moment the stream is back. It is hidden on `/update` while that page's own loader is up.
+- Screen readers: one polite status region per page, created at start (`window.hyperAnnounce(text)`), written when
+  the pill appears, changes text or goes, never per tick. The spinner is a `<progress>` and announces itself.
+
+`/update` (`src/update/$script_update.js`) applies the update without leaving the page and follows the restart through
+`GET /update/state` (`{ boot, head }`): `Updating Hyper…`, `Restarting server…`, `Reconnecting…`, then `Updated` only
+when the new process runs the staged commit; a rollback shows an error. The work in flight lives in `sessionStorage`
+so a reload by `client.js` in the middle does not lose it. Test: `src/update/loader.browser.it.test.ts`.
+
 ## Guard rails
 
 - **`code.quality` rule `live-subscribe` (error).** `addEventListener('hyper-events' | 'hyper-ui-event')`

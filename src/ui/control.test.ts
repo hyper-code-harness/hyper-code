@@ -82,4 +82,28 @@ describe('ui control helpers', () => {
     expect(html).toContain('hx-popup-params=');
   });
 
+  test('reconnect pill: shown after an 800 ms grace, one polite status region, native progress, never per tick', async () => {
+    const { ctx } = await mkCtx();
+    const script: string = await ctx.fns.ui.controlScript({});
+    expect(script).toContain("const GRACE_MS = 800;");
+    expect(script).toContain("pill.id = 'hyper-reconnect-loader'");
+    expect(script).toContain("document.createElement('progress')");
+    expect(script).toContain("window.hyperLive?.connection?.(");
+    // The three texts of the pill.
+    for (const text of ['Reconnecting…', 'Updating… reconnecting', 'Updated. Reloading…']) expect(script).toContain(text);
+    // One live region, written on transitions only (show, text change, hide), cleared by a timer.
+    expect(script.match(/setAttribute\('aria-live', 'polite'\)/g)?.length).toBe(1);
+    expect(script.match(/announcer\.textContent =/g)?.length).toBe(2);
+    expect(script).toContain('window.hyperAnnounce = announce;');
+    expect(() => new Function(script)).not.toThrow();
+  });
+
+  test('client.js reports the stream state and lets the shell ask for an immediate reconnect', async () => {
+    const client = await Bun.file(import.meta.dir + '/../procs/events/client.js').text();
+    expect(client).toContain('connection: fn =>');
+    expect(client).toContain('reconnect: () =>');
+    // Down only when the stream breaks by itself; up on the greeting, with `restarted` when the process changed.
+    expect(client).toMatch(/es\.onerror = \(\) => \{\s*setConnection\(false\);/);
+    expect(client).toContain('setConnection(true, { restarted, serverStart: data.serverStart });');
+  });
 });

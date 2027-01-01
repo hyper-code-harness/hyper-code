@@ -161,6 +161,17 @@ div.w-divider > span { display: inline-flex; align-items: center; gap: var(--w-s
 .w-arc { display: inline-block; width: var(--w-icon); height: var(--w-icon); border-radius: var(--w-radius-round); border: var(--w-focus-width) solid var(--w-border); border-top-color: var(--w-ink); animation: w-spin var(--w-motion-spin) linear infinite; }
 .w-arc[data-size="12"] { width: var(--w-icon-small); height: var(--w-icon-small) } .w-arc[data-size="20"] { width: var(--w-icon-large); height: var(--w-icon-large) } .w-arc[data-size="28"] { width: var(--w-control); height: var(--w-control) }
 @keyframes w-spin { to { transform: rotate(360deg) } }
+/* The indeterminate spinner on a native <progress>: no value, so assistive technology announces a busy progressbar. The ring is a
+   conic arc over a track, hollowed by a mask (works everywhere). Used by the update page and the reconnect pill. */
+progress.w-spin { --spin-arc: var(--w-live); --spin-track: var(--w-border); appearance: none; border: 0; box-sizing: border-box; flex: none; width: var(--w-icon); height: var(--w-icon); border-radius: var(--w-radius-round); background: conic-gradient(var(--spin-arc) 0 30%, transparent 0) var(--spin-track); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--w-focus-width)), #000 calc(100% - var(--w-focus-width))); mask: radial-gradient(farthest-side, transparent calc(100% - var(--w-focus-width)), #000 calc(100% - var(--w-focus-width))); animation: w-spin var(--w-motion-spin) linear infinite; }
+progress.w-spin[data-size="20"] { width: var(--w-icon-large); height: var(--w-icon-large); }
+progress.w-spin:indeterminate::-webkit-progress-bar { display: none; background: none; }
+progress.w-spin:indeterminate::-webkit-progress-value { display: none; background: none; }
+progress.w-spin:indeterminate::-moz-progress-bar { display: none; background: none; }
+/* Forced colours drop gradients: draw the arc and track in system colours instead of letting the ring vanish. */
+@media (forced-colors: active) { progress.w-spin { forced-color-adjust: none; --spin-arc: CanvasText; --spin-track: Canvas; } }
+/* Reduced motion slows the turn, never stops it: a still ring reads as a frozen page. Beats the blanket rule below. */
+@media (prefers-reduced-motion: reduce) { progress.w-spin { animation: w-spin 6s linear infinite !important; } }
 .w-glow { animation: w-pulse var(--w-motion-slow) ease-in-out infinite; }
 .w-skeleton { display: grid; gap: var(--w-s2); width: 100%; } .w-skeleton span { height: var(--w-s3); border-radius: var(--w-radius-item); background: linear-gradient(90deg, var(--w-hover), var(--w-border), var(--w-hover)); background-size: 200% 100%; animation: w-shimmer var(--w-motion-slow) linear infinite; }
 .w-skeleton span:nth-child(3n) { width: 60% } .w-skeleton span:nth-child(3n+2) { width: 85% }
@@ -297,6 +308,10 @@ div.w-divider > span { display: inline-flex; align-items: center; gap: var(--w-s
 .w-record-cell[data-tone="info"] { color: var(--w-live); } .w-record-cell[data-tone="success"] { color: var(--w-success); } .w-record-cell[data-tone="warning"] { color: var(--w-warning); } .w-record-cell[data-tone="danger"] { color: var(--w-danger); }
 @media (max-width: 64rem) { .w-record-cell[data-wide] { display: none; } }
 .w-record-end { display: inline-flex; align-items: center; gap: var(--w-s1); margin-left: auto; flex: none; }
+/* The shell's reconnect pill: shown by ui/controlScript when the live stream stays down, hidden again when it is back. */
+.w-reconnect { position: fixed; top: var(--w-s3); left: 50%; translate: -50% 0; z-index: var(--w-layer-popup); display: flex; align-items: center; gap: var(--w-s2); max-width: calc(100vw - var(--w-s6)); padding: var(--w-s1) var(--w-s3) var(--w-s1) var(--w-s2); border: var(--w-rule); border-radius: var(--w-radius-round); background: var(--w-surface-raised); box-shadow: var(--w-shadow-raised); font-size: var(--w-text-small); line-height: var(--w-line-small); color: var(--w-ink); }
+.w-reconnect[hidden] { display: none; }
+.w-reconnect-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 } }
 
 @layer components { @layer w-organisms {

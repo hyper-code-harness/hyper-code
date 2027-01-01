@@ -3,6 +3,120 @@
  * Return the browser control script markup.
  */
 export default async function (_ctx: Context, _session: Session | null, _opts?: {}) {
+    // Plain text, no backslashes or interpolation: it goes to the browser as it is.
+    const RECONNECT = `  // ── Reconnect pill ──────────────────────────────────────────────────────
+  // While the live stream is down (a restart, a deploy, the network) the page would sit there
+  // looking alive and fail on the next click. After a short grace — a glitch under it must not
+  // flicker — a pill says so; the moment the stream is back it goes. A different server process
+  // on the other side means the page it holds is stale: client.js reloads it, the pill says so first.
+  // Announced once per transition through one polite status region, never per tick: the spinner
+  // is a native <progress> and says "busy" by itself.
+  const GRACE_MS = 800;
+  const PROBE_MS = 400;
+  const EXPECT_KEY = 'hyper-restart-expected';
+  let pill = null;
+  let pillText = null;
+  let announcer = null;
+  let graceTimer = null;
+  let probeTimer = null;
+  let announceTimer = null;
+  let pillShown = false;
+
+  // /update sets this just before it restarts the server, so the pill can say why.
+  const restartExpected = () => {
+    try { return Date.now() - Number(sessionStorage.getItem(EXPECT_KEY) || 0) < 180000; }
+    catch { return false; /* storage blocked: the pill just says Reconnecting */ }
+  };
+  const suppressed = () => !!document.querySelector('[data-update-loader]:not([hidden])');
+
+  // The page's one polite region, there from the start so the first message is read. Other scripts
+  // (the update page) say things through window.hyperAnnounce instead of adding regions of their own.
+  const ensureAnnouncer = () => {
+    if (announcer) return;
+    announcer = document.createElement('div');
+    announcer.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap';
+    announcer.setAttribute('role', 'status');
+    announcer.setAttribute('aria-live', 'polite');
+    document.body.append(announcer);
+  };
+
+  const ensurePill = () => {
+    if (pill) return;
+    pill = document.createElement('div');
+    pill.id = 'hyper-reconnect-loader';
+    pill.className = 'w-reconnect';
+    pill.hidden = true;
+    const bar = document.createElement('progress');
+    bar.className = 'w-spin';
+    bar.setAttribute('aria-label', 'Reconnecting to Hyper');
+    pillText = document.createElement('span');
+    pillText.className = 'w-reconnect-text';
+    pill.append(bar, pillText);
+    document.body.append(pill);
+  };
+
+  const announce = (text) => {
+    ensureAnnouncer();
+    clearTimeout(announceTimer);
+    announcer.textContent = text;
+    announceTimer = setTimeout(() => { announcer.textContent = ''; }, 4000);
+  };
+
+  const showPill = (text) => {
+    ensurePill();
+    const changed = !pillShown || pillText.textContent !== text;
+    pillText.textContent = text;
+    pill.hidden = false;
+    pillShown = true;
+    if (changed) announce(text);
+  };
+
+  const hidePill = (announceBack) => {
+    if (!pillShown) return;
+    pillShown = false;
+    pill.hidden = true;
+    if (announceBack) announce('Reconnected');
+  };
+
+  const stopProbe = () => { clearInterval(probeTimer); probeTimer = null; };
+  // The stream retries on its own back-off (1 s, doubling to 10 s). Ask the server directly while
+  // the stream is down and, once it answers, tell the stream to stop waiting. One probe at a time.
+  let probing = false;
+  const startProbe = () => {
+    if (probeTimer) return;
+    probeTimer = setInterval(async () => {
+      if (probing) return;
+      probing = true;
+      try {
+        const res = await fetch('/ui/control.js', { cache: 'no-store', signal: AbortSignal.timeout(2000) });
+        if (res.ok) window.hyperLive.reconnect();
+      } catch { /* still down: try again at the next probe */ }
+      probing = false;
+    }, PROBE_MS);
+  };
+
+  ensureAnnouncer();
+  window.hyperAnnounce = announce;
+  window.hyperReconnect = {
+    expectRestart: () => { try { sessionStorage.setItem(EXPECT_KEY, String(Date.now())); } catch { /* best effort */ } },
+    shown: () => pillShown,
+  };
+
+  window.hyperLive?.connection?.((up, info) => {
+    clearTimeout(graceTimer);
+    graceTimer = null;
+    if (!up) {
+      startProbe();
+      graceTimer = setTimeout(() => {
+        graceTimer = null;
+        if (window.hyperLive.connected() === false && !suppressed()) showPill(restartExpected() ? 'Updating… reconnecting' : 'Reconnecting…');
+      }, GRACE_MS);
+      return;
+    }
+    stopProbe();
+    if (info.restarted) { if (pillShown) showPill('Updated. Reloading…'); return; }
+    hidePill(true);
+  });`;
     return [
         "(() => {",
         "  if (window.__hyperUiControlInstalled) return;",
@@ -238,6 +352,8 @@ export default async function (_ctx: Context, _session: Session | null, _opts?: 
         "  };",
         "",
         "  window.__hyperUiApplyEvent = applyEvent;",
+        "",
+        ...RECONNECT.split("\n"),
         "",
         "  // One-shot instructions from the server (navigate, toast, run code, chat tick)",
         "  // arrive through procs/events/client.js. They are commands, not state: one",

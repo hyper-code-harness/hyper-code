@@ -40,11 +40,13 @@ async function page(ctx: Context, session: Session | null, opts: any, status = 2
         && session?.req?.headers.get("hx-history-restore-request") !== "true"
         && !wantsFrame;
     const dressed = { ...opts, main: await pane(ctx, session, opts) };
-    // hyper-code2: a page swapped into #main (menu jumps, Back/Forward) keeps the tab title in step: htmx takes
-    // a <title> in the fragment as the new document.title and removes it from the swapped content. Only for the
-    // main pane; small fragments (badges, live regions) must not rename the tab.
-    const intoMain = partial && session?.req?.headers.get("hx-target") === "main#main" && typeof opts.title === "string" && opts.title;
-    const title = intoMain ? `<title>${Bun.escapeHTML(`${opts.title} · hyper-code2`)}</title>` : "";
+    // hyper-code2: a page swapped into #main (tabs, links, menu jumps, Back/Forward) keeps the tab title in step:
+    // htmx takes a <title> in the fragment as the new document.title and removes it from the swapped content.
+    // Only for the main pane; small fragments (badges, live regions) must not rename the tab.
+    const hxTarget = session?.req?.headers.get("hx-target");
+    const intoMain = partial && (hxTarget === "main#main" || hxTarget === "#main");
+    const pageTitle = typeof opts.title === "string" && opts.title ? `${opts.title} · hyper-code2` : "hyper-code2";
+    const title = intoMain ? `<title>${Bun.escapeHTML(pageTitle)}</title>` : "";
     const body = partial ? title + dressed.main : await layoutOf(ctx)!(ctx, session, dressed);
     return new Response(body, { status, headers: html() });
 }

@@ -89,8 +89,13 @@ test("a module's pane dresses the main of its own routes, on both paths", async 
 // Other fragments (badges, live regions) carry none, so they never rename it.
 test("a page fragment swapped into #main carries the tab title; other fragments do not", async () => {
     ctx.state.procs.http.routes["/titled"] = { GET: () => ({ title: "Agent <x>", main: "<p>page</p>" }) };
+    ctx.state.procs.http.routes["/untitled"] = { GET: () => ({ main: "<p>plain</p>" }) };
     const intoMain = await (await ctx.fns.procs.http.dispatch({ url: "/titled", headers: { "hx-request": "true", "hx-target": "main#main" } })).text();
     expect(intoMain).toBe("<title>Agent &lt;x&gt; · hyper-code2</title><p>page</p>");
+    const shortTarget = await (await ctx.fns.procs.http.dispatch({ url: "/titled", headers: { "hx-request": "true", "hx-target": "#main" } })).text();
+    expect(shortTarget).toBe("<title>Agent &lt;x&gt; · hyper-code2</title><p>page</p>");
+    const untitled = await (await ctx.fns.procs.http.dispatch({ url: "/untitled", headers: { "hx-request": "true", "hx-target": "main#main" } })).text();
+    expect(untitled).toBe("<title>hyper-code2</title><p>plain</p>");
     const badge = await (await ctx.fns.procs.http.dispatch({ url: "/titled", headers: { "hx-request": "true", "hx-target": "span#badge" } })).text();
     expect(badge).toBe("<p>page</p>");
 });

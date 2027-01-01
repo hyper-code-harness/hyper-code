@@ -166,3 +166,132 @@ describe("GET /settings and POST /settings/env", () => {
         expect(safeHtml).not.toContain("javascript:");
     });
 });
+
+interface ClaudeAccountFixture {
+    readonly provider: string;
+    readonly account: string;
+    readonly label: string;
+    readonly planType: string | null;
+    readonly needsReconnect: boolean;
+}
+
+interface ClaudeOAuthFixture {
+    readonly connected: boolean;
+    readonly expiresAt: number | null;
+    readonly needsReconnect: boolean;
+    readonly loginStatus: "idle" | "pending" | "exchanging" | "failed";
+    readonly error: string | null;
+}
+
+const idleOAuth: ClaudeOAuthFixture = { connected: false, expiresAt: null, needsReconnect: false, loginStatus: "idle", error: null };
+
+function claudeAccount(over: Partial<ClaudeAccountFixture>): ClaudeAccountFixture {
+    return { provider: "claude-code", account: "default", label: "claude-code", planType: null, needsReconnect: false, ...over };
+}
+
+async function renderClaudeSection(opts: {
+    readonly accounts?: readonly ClaudeAccountFixture[];
+    readonly oauth?: Partial<ClaudeOAuthFixture>;
+    readonly listError?: Error;
+}): Promise<string> {
+    const ctx = await mkTestCtx();
+    const registry = ctx.state.registry.llm;
+    registry.anthropicOAuthStatus = async () => ({ ...idleOAuth, ...opts.oauth });
+    registry.listAccounts = async () => {
+        if (opts.listError) throw opts.listError;
+        return [...(opts.accounts ?? [])];
+    };
+    const res = await ctx.fns.procs.http.dispatch({ url: "/settings" });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const start = html.indexOf("Claude (Claude Code subscription)");
+    expect(start).toBeGreaterThan(-1);
+    const next = html.indexOf('<section class="settings-section"', start);
+    return html.slice(start, next === -1 ? undefined : next);
+}
+
+describe("GET /settings - Claude subscription section", () => {
+    test("renders not logged in state with a link to /llms inside the aligned card framing", async () => {
+        const section = await renderClaudeSection({});
+
+        expect(section).toContain('class="w-card"');
+        expect(section).toContain('class="w-dot" data-state="idle"');
+        expect(section).toContain("Not logged in");
+        expect(section).not.toContain("Logged in</span>");
+        expect(section).toContain('href="/llms"');
+        expect(section).toContain("Connect in LLMs");
+    });
+
+    test("renders logged in state with account and plan label", async () => {
+        const section = await renderClaudeSection({ accounts: [claudeAccount({ planType: "max" })] });
+
+        expect(section).toContain('class="w-dot" data-state="done"');
+        expect(section).toContain("Logged in");
+        expect(section).toContain("main (Max)");
+        expect(section).toContain("Manage in LLMs");
+    });
+
+    test("renders multiple Claude accounts, marks partial reconnect, and escapes labels", async () => {
+        const section = await renderClaudeSection({
+            oauth: { connected: true, expiresAt: Date.now() + 3600_000 },
+            accounts: [
+                claudeAccount({ planType: "max" }),
+                claudeAccount({ provider: "anthropic-oauth", account: "personal", label: "<script>Personal</script>", planType: "pro", needsReconnect: true }),
+            ],
+        });
+
+        expect(section).toContain('data-state="done"');
+        expect(section).toContain("2 accounts · main (Max), &lt;script&gt;Personal&lt;/script&gt; (Pro) · reconnect required");
+        expect(section).not.toContain("<script>Personal");
+    });
+
+    test("renders reconnect required when all Claude accounts need reconnect", async () => {
+        const section = await renderClaudeSection({
+            accounts: [claudeAccount({ provider: "anthropic-oauth", label: "Claude managed", planType: "pro", needsReconnect: true })],
+        });
+
+        expect(section).toContain('data-state="warning"');
+        expect(section).toContain("Reconnect required");
+        expect(section).toContain("Claude managed (Pro)");
+        expect(section).not.toContain("Claude managed (Pro) · reconnect required");
+        expect(section).toContain("Manage in LLMs");
+    });
+
+    test("falls back to anthropicOAuth status when listAccounts fails", async () => {
+        const section = await renderClaudeSection({
+            oauth: { connected: true, expiresAt: Date.now() + 600_000 },
+            listError: new Error("inventory unavailable"),
+        });
+
+        expect(section).toContain("Logged in");
+        expect(section).toMatch(/\d+s left/);
+        expect(section).toContain("Manage in LLMs");
+    });
+
+    test("shows only Login pending, never Not logged in, while the first login is pending", async () => {
+        const section = await renderClaudeSection({ oauth: { loginStatus: "pending" } });
+
+        expect(section).toContain('class="w-dot" data-state="running"');
+        expect(section).toContain("Login pending");
+        expect(section).not.toContain("Not logged in");
+        expect(section).not.toContain("login pending</span>");
+    });
+
+    test("shows login pending beside the existing account when a second account is being added", async () => {
+        const section = await renderClaudeSection({
+            oauth: { loginStatus: "pending" },
+            accounts: [claudeAccount({ planType: "max" })],
+        });
+
+        expect(section).toContain("Logged in");
+        expect(section).toContain("main (Max) · login pending");
+        expect(section).not.toContain("Not logged in");
+    });
+
+    test("renders a failed login as a danger notice with the escaped error", async () => {
+        const section = await renderClaudeSection({ oauth: { loginStatus: "failed", error: "<b>denied</b>" } });
+
+        expect(section).toContain('data-tone="danger"');
+        expect(section).toContain("Login failed: &lt;b&gt;denied&lt;/b&gt;");
+    });
+});

@@ -8,12 +8,16 @@ export default {
     config: { limit: { type: "number", default: 50, description: "How many recent chats to list" } },
     async render(ctx: Context, _session: Session | null, opts: { size: types.nav.Size; config: Record<string, unknown> }): Promise<types.nav.WidgetOutput> {
         const limit = Math.max(1, Math.min(200, Number(opts.config.limit ?? 50) || 50));
-        const [agents, mentions, pinnedIds] = await Promise.all([
-            ctx.fns.nav.agents({ limit }).catch(() => [] as any[]),
+        const pinnedIds = await ctx.fns.auth.pinnedIds({}).catch(() => new Set<string>());
+        // A pinned chat is listed once, under Pinned: ask for that many more recent chats, so the list stays `limit` long.
+        const [recent, mentions, pinned] = await Promise.all([
+            ctx.fns.nav.agents({ limit: Math.min(500, limit + pinnedIds.size) }).catch(() => [] as any[]),
             ctx.fns.mentions.list({ unreadOnly: true, limit: 10 }).catch(() => []),
-            ctx.fns.auth.pinnedIds({}).catch(() => new Set<string>()),
+            pinnedIds.size ? ctx.fns.nav.agents({ ids: [...pinnedIds], limit: Math.min(500, pinnedIds.size) }).catch(() => [] as any[]) : [],
         ]);
-        const pinnedAgents = pinnedIds.size ? (await ctx.fns.nav.agents({ limit: 500 }).catch(() => [] as any[])).filter((a: any) => pinnedIds.has(String(a.id))) : [];
+        const pinnedAgents = (pinned as any[]).filter(a => pinnedIds.has(String(a.id)));
+        const shownPinned = new Set(pinnedAgents.map(a => String(a.id)));
+        const agents = (recent as any[]).filter(a => !shownPinned.has(String(a.id))).slice(0, limit);
         // Each chat shows its project quietly at the right (the row's grey hint); chats without one show nothing.
         const ids = [...new Set([...agents, ...pinnedAgents].map((a: any) => String(a.id)))];
         const [projects, owners] = await Promise.all([

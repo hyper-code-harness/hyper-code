@@ -19,3 +19,16 @@ test("chats widget: a chat in a project carries the project title as its grey hi
     const html = await ctx.fns.nav.rows({ items: rows });
     expect(html).toContain('<span class="w-row-hint">hyper-design</span>');
 });
+
+test("chats widget: a pinned chat is listed only under Pinned, and recent chats still fill the limit", async () => {
+    const ctx: any = await mkTestCtx();
+    const all = ["a", "b", "c", "d"].map(id => ({ id, title: id, model: "m", runState: "idle", hasUnread: false }));
+    ctx.fns.project.list = async () => [];
+    ctx.fns.nav.agents = async (o: any) => (o.ids ? all.filter(a => o.ids.includes(a.id)) : all).slice(0, o.limit);
+    ctx.fns.mentions.list = async () => [];
+    ctx.fns.auth.pinnedIds = async () => new Set(["b"]);
+    const out: any = await widget.render(ctx, null, { size: "tall", config: { limit: 2 } });
+    const ids = (s: any) => s.items.map((i: any) => i.id);
+    expect(ids(out.sections.find((s: any) => s.title === "Pinned"))).toEqual(["agent:b"]);
+    expect(ids(out.sections.at(-1))).toEqual(["agent:a", "agent:c"]);
+});

@@ -24,6 +24,6 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
     });
     return Response.json(out, {
         status: out.ok ? 200 : 400,
-        headers: { "HX-Trigger": JSON.stringify(out.tab ? { "nav-tab": { id: out.tab } } : { "nav-refresh": null }), "cache-control": "no-store" },
+        headers: { "HX-Trigger": JSON.stringify(out.tab ? { "nav-tab": { id: out.tab } } : { "nav-refresh": {} }), "cache-control": "no-store" },
     });
 }

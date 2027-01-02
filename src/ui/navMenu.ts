@@ -24,6 +24,8 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
             { commands: ["nav.open"], label: "open", end: true },
         ],
     }) + `
+<!-- Saves the order of pinned chats. Its own request queue: of several quick moves the last order is the one saved. -->
+<form id="nav-pins-form" hidden hx-post="/nav/pins/order" hx-target="this" hx-swap="none" hx-sync="this:queue last"><input type="hidden" name="ids"></form>
 <script>
 (function () {
   let sel = 0;
@@ -121,6 +123,60 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     if (beside || row.getAttribute('target') === '_blank' || row.hasAttribute('data-nav-new-tab')) window.open(href, '_blank', 'noopener');
     else go(href);
   };
+  // Pinned chats keep the person's own order: drag a row, or Alt+↑ / Alt+↓ on the selected one.
+  const sortRows = box => Array.from(box.querySelectorAll('[data-nav-sort]'));
+  const wrapOf = row => row.closest('.w-row-wrap') || row;
+  const pinOrder = box => sortRows(box).map(row => row.getAttribute('data-nav-sort')).join(',');
+  const savePins = box => {
+    const form = document.getElementById('nav-pins-form');
+    form.elements.ids.value = pinOrder(box);
+    form.requestSubmit();
+  };
+  const movePin = delta => {
+    const row = rows()[sel];
+    if (!row?.hasAttribute('data-nav-sort')) return;
+    const box = wrapOf(row).parentElement;
+    const list = sortRows(box);
+    const other = list[list.indexOf(row) + delta];
+    if (!other) return;
+    if (delta < 0) wrapOf(other).before(wrapOf(row)); else wrapOf(other).after(wrapOf(row));
+    sel = rows().indexOf(row);
+    mark();
+    savePins(box);
+  };
+  let drag = null;
+  document.addEventListener('dragstart', event => {
+    const row = event.target.closest?.('[data-nav-sort]');
+    if (!row) return;
+    const item = wrapOf(row);
+    drag = { item, box: item.parentElement, before: pinOrder(item.parentElement), next: item.nextSibling, dropped: false };
+    event.dataTransfer.effectAllowed = 'move';
+    item.style.opacity = '.4';
+  });
+  document.addEventListener('dragover', event => {
+    if (!drag) return;
+    const over = event.target.closest?.('[data-nav-sort]');
+    if (!drag.box.contains(event.target)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    if (!over || wrapOf(over) === drag.item) return;
+    const r = over.getBoundingClientRect();
+    if (event.clientY < r.top + r.height / 2) wrapOf(over).before(drag.item); else wrapOf(over).after(drag.item);
+  });
+  document.addEventListener('drop', event => {
+    if (!drag || !drag.box.contains(event.target)) return;
+    event.preventDefault();
+    drag.dropped = true;
+  });
+  document.addEventListener('dragend', () => {
+    if (!drag) return;
+    const { item, box, before, next, dropped } = drag;
+    drag = null;
+    item.style.opacity = '';
+    if (!box.isConnected) return;
+    if (!dropped) { box.insertBefore(item, next); return; }   // Escape or a drop elsewhere: back to its place
+    if (pinOrder(box) !== before) savePins(box);
+  });
   const tabs = () => Array.from(document.querySelectorAll('#nav-results [data-nav-tab]'));
   const showTab = id => {
     window.__navSelId = '';
@@ -199,6 +255,8 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
   command('menu.prevWidget', 'Menu: previous widget', () => jump(-1));
   command('menu.right', 'Menu: column to the right', () => column(1));
   command('menu.left', 'Menu: column to the left', () => column(-1));
+  command('menu.pinUp', 'Menu: move the pinned chat up', () => movePin(-1));
+  command('menu.pinDown', 'Menu: move the pinned chat down', () => movePin(1));
   command('menu.open', 'Menu: open the selected row', () => openSelected(false));
   command('menu.openBeside', 'Menu: open the selected row in a new tab', () => openSelected(true));
   command('menu.close', 'Close the menu', () => window.__navClose());

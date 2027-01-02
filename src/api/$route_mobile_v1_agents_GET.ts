@@ -4,7 +4,7 @@
  * Query: `q` (search text, as nav.agents), `limit` (default 300, max 500), `offset` (paging), `projectId` (only that
  * project's chats). The first page (offset 0) always includes the viewer's pinned chats matching q/projectId, even when
  * they fall outside the recent window, de-duplicated.
- * Order is final, clients show it as is: pinned chats first (first page, no `q`), then by the latest message, newest first.
+ * Order is final, clients show it as is: pinned chats first in the person's own order (first page, no `q`), then by the latest message, newest first.
  * With `q` the best matches come first.
  */
 export default async function (ctx: Context, _session: Session | null, opts: { req: Request; params: Record<string, string> }) {
@@ -33,7 +33,9 @@ export default async function (ctx: Context, _session: Session | null, opts: { r
         for (const agent of pinned) if (!shown.has(String(agent.id))) { shown.add(String(agent.id)); agents.push(agent); }
     }
     if (offset === 0 && !q) {
-        agents.sort((a, b) => Number(pins.has(String(b.id))) - Number(pins.has(String(a.id)))
+        const place = new Map([...pins].map((id, index) => [id, index]));
+        const at = (agent: any) => place.get(String(agent.id)) ?? place.size;
+        agents.sort((a, b) => at(a) - at(b)
             || Number(b.lastMessageAt ?? 0) - Number(a.lastMessageAt ?? 0));
     }
     const ids = agents.map(agent => agent.id);

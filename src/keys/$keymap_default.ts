@@ -38,6 +38,8 @@ export default {
             "Ctrl-l": "menu.right",
             "Mod-ArrowRight": "menu.nextWidget",
             "Mod-ArrowLeft": "menu.prevWidget",
+            "Alt-ArrowUp": "menu.pinUp",
+            "Alt-ArrowDown": "menu.pinDown",
             ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => [`Mod-${n}`, { command: "menu.tab", args: [n] }])),
         },
     },

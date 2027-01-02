@@ -60,7 +60,7 @@ export default async function (
             dot: item.unread ? "unread" : undefined,
             action: { href: safeHref },
             current: !!opts.current && item.id === opts.current,
-            attrs: { ...attrs, "data-nav-pinned": isPinned || undefined, "data-nav-new-tab": item.newTab || undefined },
+            attrs: { ...attrs, "data-nav-pinned": isPinned || undefined, "data-nav-sort": item.sortable && agentPin ? agentPin : undefined, "data-nav-new-tab": item.newTab || undefined },
             end,
         });
     }).join("");

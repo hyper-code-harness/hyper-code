@@ -32,13 +32,13 @@ describe("GET /api/mobile/v1/agents", () => {
         expect(await response.json()).toEqual({ version: 1, offset: 0, limit: 300, hasMore: false, agents: [{ id: "ab", title: "Agent", model: "test:model", runState: "idle", unread: 1, mentions: 1, turns: 0, updatedAt: 10, workspaceDir: "/tmp", projectId: "p", projectTitle: "Mobile", pinned: false, delegated: false, visibility: "nav" }] });
     });
 
-    test("puts pinned sessions first, including those outside the recent window, then the rest by last message", async () => {
+    test("puts pinned sessions first, including those outside the recent window, in the person's own order, then the rest by last message", async () => {
         const recent = [card("r1", 30), card("r2", 20), card("pn", 15)];
         const { ctx, calls } = mkCtx({ recent, all: [...recent, card("old", 1)], pins: ["old", "pn"] });
         const response = await route(ctx, null, { req: new Request("http://localhost/api/mobile/v1/agents?limit=3"), params: {} });
         const body: any = await response.json();
-        expect(body.agents.map((a: any) => a.id)).toEqual(["pn", "old", "r1", "r2"]);
-        expect(body.agents.filter((a: any) => a.pinned).map((a: any) => a.id)).toEqual(["pn", "old"]);
+        expect(body.agents.map((a: any) => a.id)).toEqual(["old", "pn", "r1", "r2"]);
+        expect(body.agents.filter((a: any) => a.pinned).map((a: any) => a.id)).toEqual(["old", "pn"]);
         expect(calls[1]).toEqual({ ids: ["old"], limit: 500 });
     });
 

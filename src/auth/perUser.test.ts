@@ -93,3 +93,22 @@ test("fork and delegated child belong to the parent chat's owner, not to whoever
     const [mine] = await ctx.fns.procs.db.select({ sql: "SELECT created_by FROM agents WHERE id = ?", params: [own.id] });
     expect(mine.created_by).toBe(anna.id);
 });
+
+test("pins keep the person's manual order; a new pin goes last, re-pinning keeps the place", async () => {
+    const ctx = await mkTestCtx();
+    const check = async (c: any) => {
+        const ids: string[] = [];
+        for (let i = 0; i < 4; i++) { const a = await c.fns.agent.start({ model: "mock:echo" }); await c.fns.session.save({ agent: a }); ids.push(a.id); }
+        const [a, b, d, e] = ids as [string, string, string, string];
+        for (const id of [a, b, d]) { await c.fns.auth.setPinned({ agentId: id, pinned: true }); await Bun.sleep(2); }
+        expect([...await c.fns.auth.pinnedIds({})]).toEqual([a, b, d]);
+        expect(await c.fns.auth.reorderPins({ agentIds: [d, "nope", a] })).toEqual([d, a, b]);
+        await c.fns.auth.setPinned({ agentId: d, pinned: true });
+        await c.fns.auth.setPinned({ agentId: e, pinned: true });
+        expect([...await c.fns.auth.pinnedIds({})]).toEqual([d, a, b, e]);
+        for (const id of ids) await c.fns.auth.setPinned({ agentId: id, pinned: false });
+    };
+    await check(ctx); // no users yet: legacy kv
+    const nik = await ctx.fns.auth.createUser({ name: "Nikolai", password: "password-123" });
+    await check(await asUser(ctx, nik));
+});

@@ -26,9 +26,9 @@ test("chats widget: a pinned chat is listed only under Pinned, and recent chats 
     ctx.fns.project.list = async () => [];
     ctx.fns.nav.agents = async (o: any) => (o.ids ? all.filter(a => o.ids.includes(a.id)) : all).slice(0, o.limit);
     ctx.fns.mentions.list = async () => [];
-    ctx.fns.auth.pinnedIds = async () => new Set(["b"]);
+    ctx.fns.auth.pinnedIds = async () => new Set(["d", "b"]);
     const out: any = await widget.render(ctx, null, { size: "tall", config: { limit: 2 } });
     const ids = (s: any) => s.items.map((i: any) => i.id);
-    expect(ids(out.sections.find((s: any) => s.title === "Pinned"))).toEqual(["agent:b"]);
+    expect(ids(out.sections.find((s: any) => s.title === "Pinned"))).toEqual(["agent:d", "agent:b"]); // the person's order, not by time
     expect(ids(out.sections.at(-1))).toEqual(["agent:a", "agent:c"]);
 });

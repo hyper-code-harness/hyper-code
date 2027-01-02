@@ -15,7 +15,9 @@ export default {
             ctx.fns.mentions.list({ unreadOnly: true, limit: 10 }).catch(() => []),
             pinnedIds.size ? ctx.fns.nav.agents({ ids: [...pinnedIds], limit: Math.min(500, pinnedIds.size) }).catch(() => [] as any[]) : [],
         ]);
-        const pinnedAgents = (pinned as any[]).filter(a => pinnedIds.has(String(a.id)));
+        // The person's own order (auth.reorderPins), not the time of the last message.
+        const pinnedById = new Map((pinned as any[]).map(a => [String(a.id), a]));
+        const pinnedAgents = [...pinnedIds].map(id => pinnedById.get(id)).filter(Boolean);
         const shownPinned = new Set(pinnedAgents.map(a => String(a.id)));
         const agents = (recent as any[]).filter(a => !shownPinned.has(String(a.id))).slice(0, limit);
         // Each chat shows its project quietly at the right (the row's grey hint); chats without one show nothing.
@@ -33,7 +35,7 @@ export default {
             items: [{ id: "chats:new", label: "New agent", href: "/agent/new", icon: "ph-plus", action: true }, ...await ctx.fns.nav.newAgentActionItems({ prefix: "chats" })],
             sections: [
                 ...(mentions.length ? [{ title: `Mentions · ${mentions.length}`, html: mentionsHtml, tone: "primary" as const }] : []),
-                ...(pinnedAgents.length ? [{ title: "Pinned", items: withProject(await ctx.fns.nav.chatItems({ agents: pinnedAgents })), tone: "warning" as const }] : []),
+                ...(pinnedAgents.length ? [{ title: "Pinned", items: withProject(await ctx.fns.nav.chatItems({ agents: pinnedAgents })).map(item => ({ ...item, sortable: true })), tone: "warning" as const }] : []),
                 { title: "", items: chatItems },
             ],
         };
